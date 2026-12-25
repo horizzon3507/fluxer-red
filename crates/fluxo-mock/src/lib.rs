@@ -83,6 +83,11 @@ impl Mock {
         self.state().sessions.len()
     }
 
+    /// How many sessions ever started.
+    pub fn sessions_made(&self) -> usize {
+        self.state().tokens_made
+    }
+
     /// Ends every session, as "sign out everywhere" does.
     pub fn revoke_all(&self) {
         self.state().sessions.clear();

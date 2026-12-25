@@ -58,6 +58,25 @@ fn cancelling_just_after_the_approval_leaves_no_session_behind() {
 }
 
 #[test]
+fn cancelling_an_approved_login_waits_out_a_rate_limit() {
+    let (mock, _, handoff) = start();
+    mock.settle_login("completed");
+    mock.refuse(Some((
+        429,
+        json!({ "code": "RATE_LIMITED", "retry_after": 0.3 }),
+    )));
+    std::thread::scope(|scope| {
+        let cancel = scope.spawn(|| handoff.cancel());
+        std::thread::sleep(Duration::from_millis(100));
+        mock.refuse(None);
+        cancel.join().unwrap().unwrap();
+    });
+    // The token was handed over, and its session ended.
+    assert_eq!(mock.sessions_made(), 1);
+    assert_eq!(mock.sessions(), 0);
+}
+
+#[test]
 fn a_refusal_keeps_its_code_and_wait() {
     let (mock, _, handoff) = start();
     mock.refuse(Some((

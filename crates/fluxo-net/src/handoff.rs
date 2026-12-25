@@ -1,8 +1,14 @@
+use std::{thread, time::Duration};
+
 use serde::Deserialize;
 use serde_json::json;
 use ureq::http::Method;
 
 use crate::{Instance, NetError, Secret, User};
+
+const CANCEL_TRIES: usize = 3;
+const CANCEL_WAIT: Duration = Duration::from_millis(500);
+const CANCEL_WAIT_LIMIT: Duration = Duration::from_secs(10);
 
 /// A login that waits for the person to approve it in the browser.
 #[derive(Debug, Clone)]
@@ -87,9 +93,22 @@ impl Handoff {
     }
 
     /// Withdraws the code. If the person had already approved it, this ends the new session.
+    ///
+    /// Withdrawing throws away a token that is ready without ending its session, so this first
+    /// asks for the token, and asks again if the server is busy.
     pub fn cancel(&self) -> Result<(), NetError> {
-        if let Ok(HandoffStatus::Completed { token, .. }) = self.status() {
-            return self.instance.sign_out(&token);
+        for _ in 0..CANCEL_TRIES {
+            match self.status() {
+                Ok(HandoffStatus::Completed { token, .. }) => {
+                    return self.instance.sign_out(&token);
+                }
+                Ok(HandoffStatus::Denied | HandoffStatus::Expired) => return Ok(()),
+                Ok(HandoffStatus::Pending) => break,
+                Err(NetError::Api { retry_after, .. }) => {
+                    thread::sleep(retry_after.unwrap_or(CANCEL_WAIT).min(CANCEL_WAIT_LIMIT));
+                }
+                Err(_) => thread::sleep(CANCEL_WAIT),
+            }
         }
         self.instance.http.empty(
             Method::DELETE,
