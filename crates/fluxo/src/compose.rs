@@ -182,8 +182,29 @@ impl State {
         }
     }
 
+    fn open_channel(&self) -> Option<&fluxo_net::Channel> {
+        let id = &self.chat.as_ref()?.channel;
+        let dir = self.directory()?;
+        dir.communities
+            .iter()
+            .flat_map(|c| &c.channels)
+            .chain(&dir.direct)
+            .find(|c| c.id == *id)
+    }
+
+    /// Whether the account can send messages in the open channel.
+    pub fn can_write(&self) -> bool {
+        self.open_channel().is_some_and(|c| c.can_write)
+    }
+
     fn is_mine(&self, message: &Message) -> bool {
         message::is_normal(message) && self.me() == Some(&message.author.id)
+    }
+
+    /// Whether the account can delete this message: its own, or any normal message as a moderator.
+    fn can_delete(&self, message: &Message) -> bool {
+        self.is_mine(message)
+            || (message::is_normal(message) && self.open_channel().is_some_and(|c| c.can_delete))
     }
 
     fn message(&self, id: &str) -> Option<&Message> {
@@ -193,6 +214,9 @@ impl State {
 
     fn answer(&mut self, id: &str, tx: &mut Tx) {
         self.desk.menu = None;
+        if !self.can_write() {
+            return;
+        }
         let Some(message) = self.message(id) else {
             return;
         };
@@ -209,6 +233,9 @@ impl State {
 
     fn edit(&mut self, id: &str, tx: &mut Tx) {
         self.desk.menu = None;
+        if !self.can_write() {
+            return;
+        }
         let Some(message) = self.message(id) else {
             return;
         };
@@ -226,6 +253,9 @@ impl State {
     }
 
     fn edit_last(&mut self, tx: &mut Tx) -> bool {
+        if !self.can_write() {
+            return false;
+        }
         let page = self.chat.as_ref().and_then(Chat::page);
         let mut messages = page.into_iter().flat_map(|p| p.messages.iter().rev());
         let Some(id) = messages.find(|m| self.is_mine(m)).map(|m| m.id.clone()) else {
@@ -248,6 +278,9 @@ impl State {
     }
 
     fn submit(&mut self, tx: &mut Tx) {
+        if !self.can_write() {
+            return;
+        }
         let Some(channel) = self.chat.as_ref().map(|c| c.channel.clone()) else {
             return;
         };
@@ -491,6 +524,24 @@ fn why(refusal: Refusal) -> String {
 /// The field, with what it is for above it when that isn't a new message.
 pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
     let compose = s.desk.channels.get(&chat.channel)?;
+    if !s.can_write() {
+        return Some(
+            col()
+                .key("read-only")
+                .w_full()
+                .shrink_by(0.0)
+                .px(16.0)
+                .py(10.0)
+                .child(
+                    text("Você não pode enviar mensagens neste canal.")
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .role("status")
+                        .w_full()
+                        .wrap(),
+                ),
+        );
+    }
     let mut out = col()
         .key("compose-place")
         .w_full()
@@ -710,33 +761,39 @@ pub fn actions(s: &State, message: &Message, k: &Kit) -> El {
 pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if let Some(message) = s.desk.menu.as_ref().and_then(|id| s.message(id)) {
         let id = || message.id.clone();
-        let (answered, reacted) = (id(), id());
-        let mut menu =
-            Menu::new(menu_key(&message.id))
-                .open(true)
-                .on_close(|s: &mut State| s.desk.menu = None)
-                .item(
-                    MenuItem::new("Responder")
-                        .key("answer")
-                        .on_select_tx(move |s: &mut State, tx: &mut Tx| s.answer(&answered, tx)),
-                )
-                .item(MenuItem::new("Reagir…").key("react").on_select_tx(
-                    move |s: &mut State, tx: &mut Tx| s.choose_reaction(&reacted, tx),
-                ));
-        if s.is_mine(message) {
-            let (edited, deleted) = (id(), id());
-            menu = menu
-                .item(
-                    MenuItem::new("Editar")
-                        .key("edit")
-                        .on_select_tx(move |s: &mut State, tx: &mut Tx| s.edit(&edited, tx)),
-                )
-                .item(
-                    MenuItem::new("Apagar…")
-                        .key("delete")
-                        .danger(true)
-                        .on_select(move |s: &mut State| s.ask_to_delete(&deleted)),
-                );
+        let reacted = id();
+        let mut menu = Menu::new(menu_key(&message.id))
+            .open(true)
+            .on_close(|s: &mut State| s.desk.menu = None);
+        if s.can_write() {
+            let answered = id();
+            menu = menu.item(
+                MenuItem::new("Responder")
+                    .key("answer")
+                    .on_select_tx(move |s: &mut State, tx: &mut Tx| s.answer(&answered, tx)),
+            );
+        }
+        menu = menu.item(
+            MenuItem::new("Reagir…")
+                .key("react")
+                .on_select_tx(move |s: &mut State, tx: &mut Tx| s.choose_reaction(&reacted, tx)),
+        );
+        if s.is_mine(message) && s.can_write() {
+            let edited = id();
+            menu = menu.item(
+                MenuItem::new("Editar")
+                    .key("edit")
+                    .on_select_tx(move |s: &mut State, tx: &mut Tx| s.edit(&edited, tx)),
+            );
+        }
+        if s.can_delete(message) {
+            let deleted = id();
+            menu = menu.item(
+                MenuItem::new("Apagar…")
+                    .key("delete")
+                    .danger(true)
+                    .on_select(move |s: &mut State| s.ask_to_delete(&deleted)),
+            );
         }
         menu.build_overlay(k, layer);
     }
@@ -798,6 +855,9 @@ pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
 impl State {
     fn ask_to_delete(&mut self, id: &str) {
         self.desk.menu = None;
+        if !self.message(id).is_some_and(|m| self.can_delete(m)) {
+            return;
+        }
         if let Some(chat) = &self.chat {
             self.desk.deletion = Some(Deletion {
                 channel: chat.channel.clone(),
@@ -806,6 +866,11 @@ impl State {
             });
         }
     }
+}
+
+/// Opens the action menu on one message, for scenes.
+pub fn sample_menu(s: &mut State, id: &str) {
+    s.desk.menu = Some(id.into());
 }
 
 /// Every way of writing at once, for scenes.

@@ -375,7 +375,7 @@ pub fn standing(directory: Directory, reads: Reads, frame: str) -> (bool, u64) f
 }
 
 /// The moment this many milliseconds after 1970 starts.
-priv fn instant(ms: u64) -> std.time.Timestamp fails { std.Malformed } {
+pub fn instant(ms: u64) -> std.time.Timestamp fails { std.Malformed } {
     let start = std.time.parse_rfc3339("1970-01-01T00:00:00Z")?
     try { std.time.add(start, std.time.millis(ms.to_i64()))? } catch { std.Overflow { .. } => start }
 }

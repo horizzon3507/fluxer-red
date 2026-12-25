@@ -561,3 +561,52 @@ fn a_published_message_does_not_stay_as_sending_while_confirmation_waits() {
     assert_eq!(sent(&rt), ["Dois"]);
     assert_eq!(compose(&rt).first, Phase::Busy);
 }
+
+#[test]
+fn a_readonly_channel_hides_the_compose_field_and_blocks_writing() {
+    let mut rt = start("chat-readonly");
+    assert!(rt.find(FIELD).is_none());
+    assert!(rt.find("send").is_none());
+    assert!(rt.find("attach").is_none());
+    assert!(rt.find("read-only").is_some());
+    press(&mut rt, "more-3");
+    assert!(rt.find("answer").is_none());
+    assert!(rt.find("edit").is_none());
+    assert!(rt.find("delete").is_none());
+    assert!(rt.find("react").is_some());
+}
+
+#[test]
+fn a_moderator_can_delete_other_peoples_messages_without_editing_them() {
+    let mut rt = start("chat-moderator");
+    // Menu is open on message "3" (authored by Caio, not Marina).
+    assert!(rt.find("edit").is_none());
+    assert!(rt.find("delete").is_some());
+    press(&mut rt, "delete");
+    press(&mut rt, "delete-now");
+    assert_eq!(rt.state.desk.deletion.as_ref().unwrap().phase, Phase::Busy);
+    rt.update(|s, _| s.on_written("102", &Write::Delete { id: "3".into() }, Ok(())));
+    assert!(rt.state.desk.deletion.is_none());
+}
+
+#[test]
+fn a_moderator_in_a_readonly_channel_cannot_write_but_can_delete() {
+    let mut rt = start("chat-readonly");
+    rt.update(|s, _| {
+        if let crate::session::Session::SignedIn {
+            link: crate::session::Link::Live(dir),
+            ..
+        } = &mut s.session
+        {
+            dir.communities[0].channels[0].can_delete = true;
+        }
+    });
+    assert!(rt.find(FIELD).is_none());
+    assert!(rt.find("read-only").is_some());
+    press(&mut rt, "more-3");
+    assert!(rt.find("answer").is_none());
+    assert!(rt.find("edit").is_none());
+    assert!(rt.find("delete").is_some());
+    press(&mut rt, "delete");
+    assert!(rt.state.desk.deletion.is_some());
+}

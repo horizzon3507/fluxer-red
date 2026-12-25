@@ -405,3 +405,33 @@ fn files_are_read_and_the_ones_that_cannot_be_are_named() {
     assert!(files.is_empty() && matches!(refused, Some(Trouble::Unreadable(_))));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn permissions_from_the_local_instance_control_writing_and_moderation() {
+    let mut bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    bench.service.follow(Attempt(1), token);
+    let Answer::Live(dir) = bench.next() else {
+        panic!("expected live directory");
+    };
+    let find = |id: &str| {
+        dir.communities
+            .iter()
+            .flat_map(|c| &c.channels)
+            .chain(&dir.direct)
+            .find(|c| c.id == id)
+            .unwrap()
+    };
+    // #avisos denies SEND_MESSAGES to @everyone; Marina is in Equipe (MANAGE_MESSAGES).
+    assert!(!find("100").can_write);
+    assert!(find("100").can_delete);
+    // #geral allows writing and Marina moderates it.
+    assert!(find("102").can_write);
+    assert!(find("102").can_delete);
+    // #leituras in Clube do Livro: Marina is a regular member.
+    assert!(find("110").can_write);
+    assert!(!find("110").can_delete);
+    // Direct messages: can write, cannot delete others' messages.
+    assert!(find("200").can_write);
+    assert!(!find("200").can_delete);
+}

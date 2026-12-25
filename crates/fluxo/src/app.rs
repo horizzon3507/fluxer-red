@@ -344,6 +344,26 @@ pub fn spec() -> AppSpec<State> {
                 s.chat = Some(sample_chat(chat::samples()));
                 compose::sample_deletion(s);
             }),
+            ("chat-readonly", |s| {
+                signed_in(s, "Marina", true, Link::Live(directory()));
+                s.home.open(Some("10".into()), "100".into());
+                s.desk.open("100");
+                let mut chat = Chat::new(Attempt(0), "100".into());
+                chat.on(RoomNews::Page(Page {
+                    messages: chat::samples(),
+                    more: false,
+                }));
+                s.chat = Some(chat);
+            }),
+            ("chat-moderator", |s| {
+                let mut places = directory();
+                places.communities[0].channels[2].can_delete = true;
+                signed_in(s, "Marina", true, Link::Live(places));
+                s.home.open(Some("10".into()), "102".into());
+                s.desk.open("102");
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::sample_menu(s, "3");
+            }),
             ("unread", |s| {
                 let mut places = directory();
                 let channels = &mut places.communities[0].channels;
@@ -444,6 +464,8 @@ fn directory() -> Directory {
         seen: String::new(),
         unread: false,
         mentions: 0,
+        can_write: true,
+        can_delete: false,
     };
     let direct = |id: &str, kind, people: &[&str]| Channel {
         people: people
@@ -468,7 +490,10 @@ fn directory() -> Directory {
                 "Fluxer em Português",
                 true,
                 vec![
-                    channel("100", 5, "avisos", ""),
+                    Channel {
+                        can_write: false,
+                        ..channel("100", 5, "avisos", "")
+                    },
                     channel("101", 4, "Conversa", ""),
                     channel("102", 0, "geral", "101"),
                     channel("103", 0, "ajuda-com-nome-bem-comprido-para-caber", "101"),

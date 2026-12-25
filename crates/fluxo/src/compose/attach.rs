@@ -60,6 +60,9 @@ impl State {
 
     /// Reads these files for the next message.
     pub fn attach(&mut self, paths: &[PathBuf]) {
+        if !self.can_write() {
+            return;
+        }
         let Some(channel) = self.chat.as_ref().map(|c| c.channel.clone()) else {
             return;
         };

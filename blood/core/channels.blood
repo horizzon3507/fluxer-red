@@ -24,6 +24,12 @@ pub struct Channel {
     pub unread: bool
     /// How many unread messages are for the account.
     pub mentions: u64
+    /// Role and member overwrites, kept only in the gateway state.
+    pub overwrites: Vec<Overwrite>
+    /// Whether the account can send messages here. Only a directory from `arranged` has this.
+    pub can_write: bool
+    /// Whether the account can delete other people's messages here. Only a directory from `arranged` has this.
+    pub can_delete: bool
 }
 
 @derive(std.Json)
@@ -47,6 +53,7 @@ priv struct WireChannel {
     priv last_message_id: Option<str>
     priv url: Option<str>
     priv recipients: Option<Vec<WireUser>>
+    priv permission_overwrites: Option<Vec<WireOverwrite>>
 }
 
 @derive(std.Json)
@@ -88,6 +95,12 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
     } else if at is Some(i) {
         people = list[i].people.clone()
     }
+    let overwrites: Vec<Overwrite> = Vec.new()
+    if wire.permission_overwrites is Some(sent) {
+        for i in 0..sent.len() { overwrites.push(read_overwrite(sent[i])) }
+    } else if at is Some(i) {
+        overwrites = list[i].overwrites.clone()
+    }
     let last = (wire.last_message_id ?? "").clone()
     // An update can carry an older message than the one already seen.
     if at is Some(i) {
@@ -105,6 +118,9 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
         seen: ""
         unread: false
         mentions: 0
+        overwrites: move overwrites
+        can_write: false
+        can_delete: false
     }
     if at is Some(i) { list[i] = move channel } else { list.push(move channel) }
 }

@@ -19,17 +19,28 @@ pub struct Community {
     pub large: bool
     /// Every role here.
     pub titles: Vec<Title>
+    /// The community owner's user ID, or empty.
+    pub owner: str
+    /// When the account's timeout ends, as RFC 3339, or empty.
+    pub timed_out: str
 }
 
-/// A role, by its name.
+/// A role, with its name and permission bitfield.
 @derive(std.Json)
-pub struct Title { pub id: str, pub name: str }
+pub struct Title { pub id: str, pub name: str, pub permissions: u64 }
+
+@derive(std.Json)
+priv struct WireRole {
+    priv id: str
+    priv name: Option<str>
+    priv permissions: Option<str>
+}
 
 @derive(std.Json)
 priv struct TitleChange {
     priv guild_id: str
-    priv role: Option<Title>
-    priv roles: Option<Vec<Title>>
+    priv role: Option<WireRole>
+    priv roles: Option<Vec<WireRole>>
     priv role_id: Option<str>
 }
 
@@ -46,15 +57,25 @@ pub struct Directory {
 @derive(std.Json)
 priv struct GuildName {
     priv name: str
+    priv owner_id: Option<str>
     priv default_message_notifications: Option<u64>
     priv features: Option<Vec<str>>
 }
 
 @derive(std.Json)
-priv struct Member { priv user: Option<WireUser>, priv roles: Option<Vec<str>> }
+priv struct Member {
+    priv user: Option<WireUser>
+    priv roles: Option<Vec<str>>
+    priv communication_disabled_until: Option<str>
+}
 
 @derive(std.Json)
-priv struct MemberUpdate { priv guild_id: str, priv user: WireUser, priv roles: Option<Vec<str>> }
+priv struct MemberUpdate {
+    priv guild_id: str
+    priv user: WireUser
+    priv roles: Option<Vec<str>>
+    priv communication_disabled_until: Option<str>
+}
 
 @derive(std.Json)
 priv struct MemberUpdateFrame { priv d: MemberUpdate }
@@ -66,10 +87,11 @@ priv const LARGE: u64 = 250
 @derive(std.Json)
 priv struct Guild {
     priv id: str
+    priv owner_id: Option<str>
     priv properties: Option<GuildName>
     priv channels: Option<Vec<WireChannel>>
     priv members: Option<Vec<Member>>
-    priv roles: Option<Vec<Title>>
+    priv roles: Option<Vec<WireRole>>
     priv member_count: Option<u64>
     priv joined_at: Option<str>
     priv unavailable: Option<bool>
@@ -83,6 +105,7 @@ priv struct GuildFrame { priv d: Guild }
 priv struct GuildUpdate {
     priv id: str
     priv name: str
+    priv owner_id: Option<str>
     priv default_message_notifications: Option<u64>
     priv features: Option<Vec<str>>
 }
@@ -109,18 +132,20 @@ pub fn read_directory(frame: str, me: str) -> Directory fails { std.json.Bad } {
     directory
 }
 
-/// A copy in the order the app shows it, with what is unread.
+/// A copy in the order the app shows it, with what is unread and the account's permissions.
 pub fn arranged(directory: Directory, reads: Reads) -> Directory {
     let communities: Vec<Community> = Vec.new()
     for i in 0..directory.communities.len() {
         let c = directory.communities[i].clone()
         c.channels = arrange(c.channels)
-        // Only the member list shows them.
+        set_permissions(mut c.channels, directory.communities[i], reads.me, reads.now)
+        // Only the member list and permission calculation need them.
         c.titles = Vec.new()
         mark_channels(mut c.channels, c.id, c.joined, reads)
         communities.push(move c)
     }
     let direct = arrange_direct(directory.direct)
+    set_direct_permissions(mut direct)
     mark_channels(mut direct, "", "", reads)
     Directory { communities: move communities, direct: move direct }
 }
@@ -135,6 +160,7 @@ pub fn update_communities(mut list: Vec<Community>, event: str, frame: str, me: 
         let updated = std.json.decode<GuildUpdateFrame>(frame)?
         if find(list, updated.d.id) is Some(at) {
             list[at].name = updated.d.name.clone()
+            if updated.d.owner_id is Some(owner) { list[at].owner = owner.clone() }
             list[at].level = usual_level(list[at].large, updated.d.features, updated.d.default_message_notifications)
         }
         true
@@ -151,20 +177,30 @@ pub fn update_communities(mut list: Vec<Community>, event: str, frame: str, me: 
         if changed.d.user.id == me {
             if find(list, changed.d.guild_id) is Some(at) {
                 if changed.d.roles is Some(roles) { list[at].roles = roles.clone() }
+                list[at].timed_out = (changed.d.communication_disabled_until ?? "").clone()
+                return true
             }
         }
-        // Only later mentions depend on it.
         false
     } else if event.starts_with("GUILD_ROLE_") {
         let change = std.json.decode<TitleChangeFrame>(frame)?.d
         if find(list, change.guild_id) is Some(at) {
-            if change.role is Some(role) { put_title(mut list[at].titles, role) }
-            for role in change.roles ?? Vec.new() { put_title(mut list[at].titles, role) }
+            if change.role is Some(role) { put_title(mut list[at].titles, read_role(role)) }
+            for role in change.roles ?? Vec.new() { put_title(mut list[at].titles, read_role(role)) }
             if change.role_id is Some(gone) { list[at].titles.retain(|t: Title| -> bool { t.id != gone }) }
+            return true
         }
         false
     } else {
         false
+    }
+}
+
+priv fn read_role(wire: WireRole) -> Title {
+    Title {
+        id: wire.id.clone()
+        name: (wire.name ?? "").clone()
+        permissions: parse_bits(wire.permissions ?? "")
     }
 }
 
@@ -203,24 +239,36 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
     let level: u64 = 0
     let large = false
     let titles: Vec<Title> = Vec.new()
+    let owner = ""
+    let timed_out = ""
     if at is Some(i) {
         roles = list[i].roles.clone()
         joined = list[i].joined.clone()
         level = list[i].level
         large = list[i].large
         titles = list[i].titles.clone()
+        owner = list[i].owner.clone()
+        timed_out = list[i].timed_out.clone()
     }
+    if guild.owner_id is Some(id) { owner = id.clone() }
     if guild.members is Some(members) {
         for member in members {
             if member.user is Some(user) {
-                if user.id == me { roles = (member.roles ?? Vec.new()).clone() }
+                if user.id == me {
+                    roles = (member.roles ?? Vec.new()).clone()
+                    timed_out = (member.communication_disabled_until ?? "").clone()
+                }
             }
         }
     }
-    if guild.roles is Some(sent) { titles = sent.clone() }
+    if guild.roles is Some(sent) {
+        titles = Vec.new()
+        for role in sent { titles.push(read_role(role)) }
+    }
     if guild.joined_at is Some(since) { joined = since.clone() }
     if guild.member_count is Some(count) { large = count > LARGE }
     if guild.properties is Some(properties) {
+        if properties.owner_id is Some(id) { owner = id.clone() }
         level = usual_level(large, properties.features, properties.default_message_notifications)
     }
     let community = Community {
@@ -233,6 +281,8 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         level: level
         large: large
         titles: move titles
+        owner: owner
+        timed_out: timed_out
     }
     if at is Some(i) { list[i] = move community } else { list.push(move community) }
 }

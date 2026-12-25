@@ -70,33 +70,54 @@ struct Session {
 
 impl Default for State {
     fn default() -> Self {
-        let guild = |id: &str, name: &str, channels: Value| json!({ "id": id, "properties": { "name": name }, "channels": channels, "roles": [{ "id": "90", "name": "Equipe" }] });
         let channel = |id: &str, kind: u64, name: &str, parent: Option<&str>, position: u64| json!({ "id": id, "type": kind, "name": name, "parent_id": parent, "position": position });
+        // VIEW_CHANNEL (1024) | SEND_MESSAGES (2048) | READ_MESSAGE_HISTORY (65536) | ADD_REACTIONS (64) | ATTACH_FILES (32768)
+        let everyone = "101440";
+        // MANAGE_MESSAGES (8192)
+        let moderator = "8192";
         Self {
             url: String::new(),
             sessions: HashMap::new(),
             sessions_made: 0,
             guilds: vec![
-                guild(
-                    "10",
-                    "Fluxer em Português",
-                    json!([
-                        channel("100", 5, "avisos", None, 0),
+                json!({
+                    "id": "10",
+                    "properties": { "name": "Fluxer em Português", "owner_id": "2" },
+                    "roles": [
+                        { "id": "10", "name": "@everyone", "permissions": everyone },
+                        { "id": "90", "name": "Equipe", "permissions": moderator },
+                    ],
+                    "members": [{ "user": { "id": "1" }, "roles": ["90"] }],
+                    "channels": [
+                        {
+                            "id": "100", "type": 5, "name": "avisos", "parent_id": null, "position": 0,
+                            "permission_overwrites": [
+                                { "id": "10", "type": 0, "allow": "0", "deny": "2048" },
+                            ],
+                        },
                         channel("101", 4, "Conversa", None, 1),
                         channel("102", 0, "geral", Some("101"), 0),
                         channel("103", 0, "ajuda", Some("101"), 1),
                         channel("104", 2, "Sala de voz", Some("101"), 0),
                         channel("105", 4, "Projetos", None, 2),
                         channel("106", 0, "bots", Some("105"), 0),
-                        json!({ "id": "107", "type": 998, "name": "Site do Fluxer", "parent_id": "105", "position": 1, "url": "https://fluxer.com" }),
-                    ]),
-                ),
-                guild(
-                    "11",
-                    "Clube do Livro",
-                    json!([channel("110", 0, "leituras", None, 0)]),
-                ),
-                guild("12", "Rust Brasil", json!([])),
+                        { "id": "107", "type": 998, "name": "Site do Fluxer", "parent_id": "105", "position": 1, "url": "https://fluxer.com" },
+                    ],
+                }),
+                json!({
+                    "id": "11",
+                    "properties": { "name": "Clube do Livro", "owner_id": "2" },
+                    "roles": [{ "id": "11", "name": "@everyone", "permissions": everyone }],
+                    "members": [{ "user": { "id": "1" }, "roles": [] }],
+                    "channels": [channel("110", 0, "leituras", None, 0)],
+                }),
+                json!({
+                    "id": "12",
+                    "properties": { "name": "Rust Brasil", "owner_id": "1" },
+                    "roles": [{ "id": "12", "name": "@everyone", "permissions": everyone }],
+                    "members": [{ "user": { "id": "1" }, "roles": [] }],
+                    "channels": [],
+                }),
             ],
             direct: vec![
                 json!({

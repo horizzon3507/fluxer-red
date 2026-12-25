@@ -66,6 +66,12 @@ pub struct Channel {
     pub unread: bool,
     /// How many unread messages are for the account.
     pub mentions: u64,
+    /// Whether the account can send messages here.
+    #[serde(default)]
+    pub can_write: bool,
+    /// Whether the account can delete other people's messages here.
+    #[serde(default)]
+    pub can_delete: bool,
 }
 
 /// A new message to tell the account about.
@@ -318,6 +324,30 @@ mod tests {
         assert_eq!((notice.channel.as_str(), notice.text), ("200", text));
         let direct = &gateway.directory().unwrap().direct[0];
         assert_eq!((direct.unread, direct.mentions), (true, 1));
+    }
+
+    #[test]
+    fn channel_permissions_come_through_the_directory() {
+        let mut gateway = Gateway::new().unwrap();
+        let ready = br#"{"op":0,"s":1,"t":"READY","d":{"session_id":"abc","user":{"id":"1"},"guilds":[{"id":"10","properties":{"name":"Com","owner_id":"2"},"roles":[{"id":"10","name":"@everyone","permissions":"3072"},{"id":"90","name":"Equipe","permissions":"8192"}],"members":[{"user":{"id":"1"},"roles":["90"]}],"channels":[{"id":"100","type":5,"name":"avisos","position":0,"permission_overwrites":[{"id":"10","type":0,"allow":"0","deny":"2048"}]},{"id":"102","type":0,"name":"geral","position":1}]}],"private_channels":[{"id":"200","type":1}]}}"#;
+        assert_eq!(gateway.receive(ready), Ok(Step::Ready));
+        let directory = gateway.directory().unwrap();
+        let channels = &directory.communities[0].channels;
+        assert_eq!(
+            (channels[0].can_write, channels[0].can_delete),
+            (false, true)
+        );
+        assert_eq!(
+            (channels[1].can_write, channels[1].can_delete),
+            (true, true)
+        );
+        assert_eq!(
+            (
+                directory.direct[0].can_write,
+                directory.direct[0].can_delete
+            ),
+            (true, false)
+        );
     }
 
     #[test]

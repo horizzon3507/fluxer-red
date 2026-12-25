@@ -1,0 +1,102 @@
+namespace fluxo_core
+
+priv fn ready_frame(body: str) -> Vec<u8> {
+    std.bytes.of_str("{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"s\",\"user\":{\"id\":\"1\"},${body}}}")
+}
+
+priv fn dispatch_frame(seq: str, event: str, data: str) -> Vec<u8> {
+    std.bytes.of_str("{\"op\":0,\"s\":${seq},\"t\":\"${event}\",\"d\":${data}}")
+}
+
+test "everyone role and channel overwrites control writing and moderation" {
+    let g = new_gateway()
+    // VIEW_CHANNEL (1024) | SEND_MESSAGES (2048) = 3072
+    // MANAGE_MESSAGES = 8192
+    let guilds = "\"guilds\":[{\"id\":\"10\",\"properties\":{\"name\":\"Com\",\"owner_id\":\"2\"},\"roles\":[{\"id\":\"10\",\"name\":\"@everyone\",\"permissions\":\"3072\"},{\"id\":\"90\",\"name\":\"Mod\",\"permissions\":\"8192\"}],\"members\":[{\"user\":{\"id\":\"1\"},\"roles\":[\"90\"]}],\"channels\":[{\"id\":\"100\",\"type\":0,\"name\":\"avisos\",\"position\":0,\"permission_overwrites\":[{\"id\":\"10\",\"type\":0,\"allow\":\"0\",\"deny\":\"2048\"}]},{\"id\":\"101\",\"type\":0,\"name\":\"geral\",\"position\":1},{\"id\":\"102\",\"type\":0,\"name\":\"equipe\",\"position\":2,\"permission_overwrites\":[{\"id\":\"10\",\"type\":0,\"allow\":\"0\",\"deny\":\"2048\"},{\"id\":\"90\",\"type\":0,\"allow\":\"2048\",\"deny\":\"0\"}]}]}]"
+    let dms = ",\"private_channels\":[{\"id\":\"200\",\"type\":1,\"recipients\":[{\"id\":\"2\",\"username\":\"bia\"}]}]"
+    assert receive(mut g, ready_frame("${guilds}${dms}"), 1000)? == .Ready
+    let dir = arranged(g.directory, g.reads)
+    let chans = dir.communities[0].channels
+    // #avisos: @everyone denies SEND_MESSAGES, Mod does not override it -> cannot write, can still delete
+    assert chans[0].id == "100"
+    assert !chans[0].can_write
+    assert chans[0].can_delete
+    assert chans[0].overwrites.len() == 0
+    // #geral: base permissions -> can write and delete
+    assert chans[1].id == "101"
+    assert chans[1].can_write
+    assert chans[1].can_delete
+    // #equipe: Mod allow overrides @everyone deny -> can write and delete
+    assert chans[2].id == "102"
+    assert chans[2].can_write
+    assert chans[2].can_delete
+    // DM: always can_write, never can_delete
+    assert dir.direct[0].can_write
+    assert !dir.direct[0].can_delete
+}
+
+test "role overwrites combine allow over deny and member overwrite wins last" {
+    let g = new_gateway()
+    let guilds = "\"guilds\":[{\"id\":\"10\",\"properties\":{\"name\":\"Com\",\"owner_id\":\"2\"},\"roles\":[{\"id\":\"10\",\"name\":\"@everyone\",\"permissions\":\"1024\"},{\"id\":\"90\",\"name\":\"A\",\"permissions\":\"0\"},{\"id\":\"91\",\"name\":\"B\",\"permissions\":\"0\"}],\"members\":[{\"user\":{\"id\":\"1\"},\"roles\":[\"90\",\"91\"]}],\"channels\":[{\"id\":\"100\",\"type\":0,\"name\":\"c1\",\"position\":0,\"permission_overwrites\":[{\"id\":\"90\",\"type\":0,\"allow\":\"0\",\"deny\":\"2048\"},{\"id\":\"91\",\"type\":0,\"allow\":\"2048\",\"deny\":\"0\"}]},{\"id\":\"101\",\"type\":0,\"name\":\"c2\",\"position\":1,\"permission_overwrites\":[{\"id\":\"91\",\"type\":0,\"allow\":\"2048\",\"deny\":\"0\"},{\"id\":\"1\",\"type\":1,\"allow\":\"8192\",\"deny\":\"2048\"}]}]}]"
+    assert receive(mut g, ready_frame(guilds), 1000)? == .Ready
+    let chans = arranged(g.directory, g.reads).communities[0].channels
+    // Role B allow beats Role A deny
+    assert chans[0].can_write
+    assert !chans[0].can_delete
+    // Member overwrite denies SEND_MESSAGES and allows MANAGE_MESSAGES
+    assert !chans[1].can_write
+    assert chans[1].can_delete
+}
+
+test "administrator and owner bypass overwrites while timeout blocks writing and moderating" {
+    let g = new_gateway()
+    let guilds = "\"guilds\":[{\"id\":\"10\",\"properties\":{\"name\":\"Owner\",\"owner_id\":\"1\"},\"roles\":[{\"id\":\"10\",\"name\":\"@everyone\",\"permissions\":\"0\"}],\"members\":[{\"user\":{\"id\":\"1\"},\"roles\":[]}],\"channels\":[{\"id\":\"100\",\"type\":0,\"name\":\"c\",\"position\":0,\"permission_overwrites\":[{\"id\":\"1\",\"type\":1,\"allow\":\"0\",\"deny\":\"10240\"}]}]},{\"id\":\"11\",\"properties\":{\"name\":\"Admin\",\"owner_id\":\"2\"},\"roles\":[{\"id\":\"11\",\"name\":\"@everyone\",\"permissions\":\"0\"},{\"id\":\"90\",\"name\":\"Adm\",\"permissions\":\"8\"}],\"members\":[{\"user\":{\"id\":\"1\"},\"roles\":[\"90\"]}],\"channels\":[{\"id\":\"110\",\"type\":0,\"name\":\"c\",\"position\":0,\"permission_overwrites\":[{\"id\":\"11\",\"type\":0,\"allow\":\"0\",\"deny\":\"10240\"}]}]},{\"id\":\"12\",\"properties\":{\"name\":\"Muted\",\"owner_id\":\"2\"},\"roles\":[{\"id\":\"12\",\"name\":\"@everyone\",\"permissions\":\"11264\"}],\"members\":[{\"user\":{\"id\":\"1\"},\"roles\":[],\"communication_disabled_until\":\"2026-06-01T00:00:00Z\"}],\"channels\":[{\"id\":\"120\",\"type\":0,\"name\":\"c\",\"position\":0}]}]"
+    // now = 2026-05-01T00:00:00Z -> 1777593600000 ms (before timeout)
+    assert receive(mut g, ready_frame(guilds), 1777593600000)? == .Ready
+    let dir = arranged(g.directory, g.reads)
+    assert dir.communities[0].channels[0].can_write
+    assert dir.communities[0].channels[0].can_delete
+    assert dir.communities[1].channels[0].can_write
+    assert dir.communities[1].channels[0].can_delete
+    assert !dir.communities[2].channels[0].can_write
+    assert !dir.communities[2].channels[0].can_delete
+
+    // After timeout expires (2026-07-01T00:00:00Z -> 1782864000000 ms), permissions return
+    g.reads.now = 1782864000000
+    let after = arranged(g.directory, g.reads)
+    assert after.communities[2].channels[0].can_write
+    assert after.communities[2].channels[0].can_delete
+}
+
+test "member, role and channel updates recalculate permissions live" {
+    let g = new_gateway()
+    let guilds = "\"guilds\":[{\"id\":\"10\",\"properties\":{\"name\":\"Com\",\"owner_id\":\"2\"},\"roles\":[{\"id\":\"10\",\"name\":\"@everyone\",\"permissions\":\"3072\"},{\"id\":\"90\",\"name\":\"Mod\",\"permissions\":\"8192\"}],\"members\":[{\"user\":{\"id\":\"1\"},\"roles\":[]}],\"channels\":[{\"id\":\"100\",\"type\":0,\"name\":\"geral\",\"position\":0}]}]"
+    assert receive(mut g, ready_frame(guilds), 1000)? == .Ready
+    let c0 = arranged(g.directory, g.reads).communities[0].channels[0]
+    assert c0.can_write
+    assert !c0.can_delete
+
+    // Promote user to Mod via GUILD_MEMBER_UPDATE
+    assert receive(mut g, dispatch_frame("2", "GUILD_MEMBER_UPDATE", "{\"guild_id\":\"10\",\"user\":{\"id\":\"1\"},\"roles\":[\"90\"]}"), 1000)? == .Directory
+    let c1 = arranged(g.directory, g.reads).communities[0].channels[0]
+    assert c1.can_write
+    assert c1.can_delete
+
+    // Remove MANAGE_MESSAGES from Mod role via GUILD_ROLE_UPDATE
+    assert receive(mut g, dispatch_frame("3", "GUILD_ROLE_UPDATE", "{\"guild_id\":\"10\",\"role\":{\"id\":\"90\",\"name\":\"Mod\",\"permissions\":\"0\"}}"), 1000)? == .Directory
+    let c2 = arranged(g.directory, g.reads).communities[0].channels[0]
+    assert c2.can_write
+    assert !c2.can_delete
+
+    // Deny SEND_MESSAGES on #geral via CHANNEL_UPDATE
+    assert receive(mut g, dispatch_frame("4", "CHANNEL_UPDATE", "{\"id\":\"100\",\"guild_id\":\"10\",\"type\":0,\"name\":\"geral\",\"position\":0,\"permission_overwrites\":[{\"id\":\"10\",\"type\":0,\"allow\":\"0\",\"deny\":\"2048\"}]}"), 1000)? == .Directory
+    let c3 = arranged(g.directory, g.reads).communities[0].channels[0]
+    assert !c3.can_write
+    assert !c3.can_delete
+
+    // Deny VIEW_CHANNEL clears every channel permission
+    assert receive(mut g, dispatch_frame("5", "CHANNEL_UPDATE", "{\"id\":\"100\",\"guild_id\":\"10\",\"type\":0,\"name\":\"geral\",\"position\":0,\"permission_overwrites\":[{\"id\":\"10\",\"type\":0,\"allow\":\"10240\",\"deny\":\"1024\"}]}"), 1000)? == .Directory
+    let c4 = arranged(g.directory, g.reads).communities[0].channels[0]
+    assert !c4.can_write
+    assert !c4.can_delete
+}

@@ -20,6 +20,8 @@ fn channel(id: &str, last: &str, seen: &str) -> Channel {
         seen: seen.into(),
         unread: compare(last, seen).is_gt(),
         mentions: 0,
+        can_write: true,
+        can_delete: false,
     }
 }
 

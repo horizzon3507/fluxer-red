@@ -219,7 +219,7 @@ pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
             s.desk.over = false;
             s.attach(paths);
         })
-        .on_drop_hover(|s: &mut State, over, _| s.desk.over = over)
+        .on_drop_hover(|s: &mut State, over, _| s.desk.over = over && s.can_write())
         .child(
             // Another channel is another list, which opens at its end.
             col()

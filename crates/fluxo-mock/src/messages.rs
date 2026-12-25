@@ -66,6 +66,17 @@ impl State {
         join["mentions"] = json!([person("4", "davi", "Davi")]);
         state.put("201", join);
         state.add("201", &caio, "Bem-vindo, Davi");
+        state.add(
+            "100",
+            &bia,
+            "Bem-vindos ao canal de avisos. Somente administradores publicam aqui.",
+        );
+        state.add(
+            "100",
+            &caio,
+            "A versão 1 do Fluxo já está disponível para testes na instância local.",
+        );
+        state.add("110", &bia, "Qual livro vamos ler neste mês?");
         state
     }
 }

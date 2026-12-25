@@ -1,0 +1,117 @@
+/// Effective channel permissions, following the Fluxer bitfield and overwrite rules.
+namespace fluxo_core
+
+/// One role or member overwrite on a channel.
+@derive(std.Json)
+pub struct Overwrite {
+    pub id: str
+    /// 0 for a role (including @everyone), 1 for a member.
+    pub kind: u64
+    pub allow: u64
+    pub deny: u64
+}
+
+@derive(std.Json)
+pub struct WireOverwrite {
+    pub id: str
+    @std.Json(rename: "type") pub kind: u64
+    pub allow: Option<str>
+    pub deny: Option<str>
+}
+
+pub const ADMINISTRATOR: u64 = 8
+pub const VIEW_CHANNEL: u64 = 1024
+pub const SEND_MESSAGES: u64 = 2048
+pub const MANAGE_MESSAGES: u64 = 8192
+pub const READ_MESSAGE_HISTORY: u64 = 65536
+priv const ALL_PERMISSIONS: u64 = 18446744073709551615
+priv const ROLE_OVERWRITE: u64 = 0
+priv const MEMBER_OVERWRITE: u64 = 1
+
+/// Parses a decimal bitfield string. Returns 0 when empty or malformed.
+pub fn parse_bits(text: str) -> u64 {
+    let trimmed = text.trim()
+    if trimmed == "" { return 0 }
+    try { std.num.parse_u64(trimmed)? } catch {
+        std.Malformed { .. } => 0
+        std.Overflow { .. } => 0
+    }
+}
+
+pub fn read_overwrite(wire: WireOverwrite) -> Overwrite {
+    Overwrite {
+        id: wire.id.clone()
+        kind: wire.kind
+        allow: parse_bits(wire.allow ?? "")
+        deny: parse_bits(wire.deny ?? "")
+    }
+}
+
+/// Computes the account's effective permission bitfield in one channel of `community` at `now`.
+pub fn channel_permissions(community: Community, channel: Channel, me: str, now: u64) -> u64 {
+    if me != "" && community.owner == me { return ALL_PERMISSIONS }
+    let perms: u64 = 0
+    for title in community.titles {
+        if title.id == community.id || community.roles.contains(title.id) {
+            perms = perms | title.permissions
+        }
+    }
+    if (perms & ADMINISTRATOR) != 0 { return ALL_PERMISSIONS }
+    // @everyone overwrite first.
+    for ow in channel.overwrites {
+        if ow.kind == ROLE_OVERWRITE && ow.id == community.id {
+            perms = apply_overwrite(perms, ow.allow, ow.deny)
+        }
+    }
+    // All other role overwrites combine together, with allow winning over deny.
+    let role_allow: u64 = 0
+    let role_deny: u64 = 0
+    for ow in channel.overwrites {
+        if ow.kind == ROLE_OVERWRITE && ow.id != community.id && community.roles.contains(ow.id) {
+            role_allow = role_allow | ow.allow
+            role_deny = role_deny | ow.deny
+        }
+    }
+    perms = apply_overwrite(perms, role_allow, role_deny)
+    // Member-specific overwrite last.
+    if me != "" {
+        for ow in channel.overwrites {
+            if ow.kind == MEMBER_OVERWRITE && ow.id == me {
+                perms = apply_overwrite(perms, ow.allow, ow.deny)
+            }
+        }
+    }
+    if (perms & VIEW_CHANNEL) == 0 { return 0 }
+    if is_timed_out(community.timed_out, now) {
+        return perms & (VIEW_CHANNEL | READ_MESSAGE_HISTORY)
+    }
+    perms
+}
+
+priv fn apply_overwrite(perms: u64, allow: u64, deny: u64) -> u64 {
+    (perms & (ALL_PERMISSIONS ^ deny)) | allow
+}
+
+priv fn is_timed_out(until: str, now: u64) -> bool {
+    if until == "" { return false }
+    try { instant(now)? < std.time.parse_rfc3339(until)? } catch { std.Malformed { .. } => false }
+}
+
+/// Fills `can_write` and `can_delete` on each channel of a community and drops raw overwrites.
+pub fn set_permissions(mut channels: Vec<Channel>, community: Community, me: str, now: u64) {
+    for channel in mut channels {
+        let perms = channel_permissions(community, channel, me, now)
+        channel.can_write = (perms & SEND_MESSAGES) != 0
+        channel.can_delete = (perms & MANAGE_MESSAGES) != 0
+        channel.overwrites = Vec.new()
+    }
+}
+
+/// In direct messages the account can always write, and can only delete its own messages.
+pub fn set_direct_permissions(mut channels: Vec<Channel>) {
+    for channel in mut channels {
+        channel.can_write = true
+        channel.can_delete = false
+        channel.overwrites = Vec.new()
+    }
+}
