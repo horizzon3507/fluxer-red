@@ -5,7 +5,7 @@ use std::{
     hash::{BuildHasher, RandomState},
     io::{self, ErrorKind},
     net::{TcpStream, ToSocketAddrs},
-    sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError},
+    sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
     time::{Duration, Instant},
 };
 
@@ -62,6 +62,46 @@ impl Default for Pace {
     }
 }
 
+/// The community that is open in the app, or `None`. The other end changes it, and dropping that
+/// end stops the connection.
+#[derive(Debug)]
+pub struct Watch {
+    changes: Receiver<Option<String>>,
+    open: Option<String>,
+}
+
+impl Watch {
+    pub fn new() -> (Sender<Option<String>>, Self) {
+        let (send, changes) = mpsc::channel();
+        let open = None;
+        (send, Self { changes, open })
+    }
+
+    /// Takes in what changed. False means stop.
+    fn catch_up(&mut self) -> bool {
+        loop {
+            match self.changes.try_recv() {
+                Ok(open) => self.open = open,
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+    }
+
+    /// Waits this long, whatever changes. False means stop.
+    pub fn pause(&mut self, wait: Duration) -> bool {
+        let end = Instant::now() + wait;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.changes.recv_timeout(left) {
+                Ok(open) => self.open = open,
+                Err(RecvTimeoutError::Timeout) => return true,
+                Err(RecvTimeoutError::Disconnected) => return false,
+            }
+        }
+    }
+}
+
 enum Outcome {
     Stopped,
     Dropped { code: Option<u16>, why: String },
@@ -70,13 +110,13 @@ enum Outcome {
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 
 impl Instance {
-    /// Stays connected and reports to `tell`, until `stop` is dropped or the server refuses for
-    /// good. It blocks, so give it a thread.
+    /// Stays connected and reports to `tell`, until `watch` says to stop or the server refuses
+    /// for good. It blocks, so give it a thread.
     pub fn follow(
         &self,
         token: &Secret,
         pace: Pace,
-        stop: &Receiver<()>,
+        watch: &mut Watch,
         tell: &mut dyn FnMut(News),
     ) -> Result<End, CoreError> {
         let mut gateway = Gateway::new()?;
@@ -84,7 +124,7 @@ impl Instance {
         let mut address = self.gateway().to_owned();
         loop {
             let start = Instant::now();
-            let (code, why) = match connection(&address, &mut gateway, token, stop, tell)? {
+            let (code, why) = match connection(&address, &mut gateway, token, watch, tell)? {
                 Outcome::Stopped => return Ok(End::Stopped),
                 Outcome::Dropped { code, why } => (code, why),
             };
@@ -103,7 +143,7 @@ impl Instance {
             } else {
                 spread(wait)
             };
-            if stop.recv_timeout(now) == Err(RecvTimeoutError::Disconnected) {
+            if !watch.pause(now) {
                 return Ok(End::Stopped);
             }
             wait = (wait * 2).min(LONGEST_WAIT);
@@ -120,7 +160,7 @@ fn connection(
     address: &str,
     gateway: &mut Gateway,
     token: &Secret,
-    stop: &Receiver<()>,
+    watch: &mut Watch,
     tell: &mut dyn FnMut(News),
 ) -> Result<Outcome, CoreError> {
     let dropped = |error: Error| Outcome::Dropped {
@@ -134,10 +174,23 @@ fn connection(
     let mut interval = None;
     // Until Hello, this is when to give up. After it, when to send a heartbeat.
     let mut due = Instant::now() + PATIENCE;
+    // The open community the server knows of, once there is a session.
+    let mut told: Option<Option<String>> = None;
     loop {
-        if stop.try_recv() == Err(TryRecvError::Disconnected) {
+        if !watch.catch_up() {
             goodbye(&mut socket);
             return Ok(Outcome::Stopped);
+        }
+        if let Some(last) = &mut told
+            && *last != watch.open
+        {
+            let message = Gateway::subscribe(last.as_deref(), watch.open.as_deref())?;
+            last.clone_from(&watch.open);
+            if let Some(message) = message
+                && let Err(error) = socket.send(Message::text(message))
+            {
+                return Ok(dropped(error));
+            }
         }
         let mut out = None;
         let left = due.saturating_duration_since(Instant::now());
@@ -185,14 +238,20 @@ fn connection(
                     due = Instant::now() + every;
                     out = Some(gateway.hail(token.expose(), os())?);
                 }
-                Ok(Step::Lost) => out = Some(gateway.hail(token.expose(), os())?),
+                Ok(Step::Lost) => {
+                    told = None;
+                    out = Some(gateway.hail(token.expose(), os())?);
+                }
                 Ok(Step::Beat) => {
                     out = gateway.beat(true)?;
                     if let Some(every) = interval {
                         due = Instant::now() + every;
                     }
                 }
-                Ok(Step::Ready | Step::Resumed) => {
+                Ok(step @ (Step::Ready | Step::Resumed | Step::Synced)) => {
+                    if step != Step::Synced {
+                        told = Some(None);
+                    }
                     tell(News::Live(gateway.directory()?));
                     tell(News::Up);
                 }

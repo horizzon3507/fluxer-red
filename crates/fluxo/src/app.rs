@@ -90,6 +90,10 @@ impl State {
 
     /// Opens the messages of the channel on the screen, or closes them if there is none.
     pub fn follow_home(&mut self, tx: &mut Tx) {
+        if let (Some(service), Some(directory)) = (&self.service, self.directory()) {
+            let community = self.home.community(directory);
+            service.watch(community.map(|c| c.id.clone()));
+        }
         let open = self
             .directory()
             .and_then(|directory| self.home.channel(directory))

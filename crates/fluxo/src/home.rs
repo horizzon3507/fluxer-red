@@ -69,7 +69,7 @@ impl Home {
         self.pane.toggle();
     }
 
-    fn community<'a>(&self, directory: &'a Directory) -> Option<&'a Community> {
+    pub fn community<'a>(&self, directory: &'a Directory) -> Option<&'a Community> {
         let id = self.community.as_ref()?;
         directory.communities.iter().find(|c| c.id == *id)
     }

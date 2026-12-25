@@ -10,7 +10,7 @@ use std::{
 };
 
 use fluxo_net::{
-    Ask, End, Handoff, HandoffStatus, Instance, NetError, News, Pace, RoomNews, Secret,
+    Ask, End, Handoff, HandoffStatus, Instance, NetError, News, Pace, RoomNews, Secret, Watch,
 };
 use rune::{credentials::Credentials, machine::Attempt};
 
@@ -35,7 +35,7 @@ pub struct Service {
     /// Dropping it cancels the login in progress.
     login: Option<Sender<()>>,
     /// Dropping it closes the live connection.
-    live: Option<Sender<()>>,
+    live: Option<Sender<Option<String>>>,
     /// Work that has to end before the app does.
     running: Vec<JoinHandle<()>>,
 }
@@ -92,14 +92,22 @@ impl Service {
 
     pub fn follow(&mut self, attempt: Attempt, token: Secret) {
         let (work, report) = (self.work.clone(), self.report.clone());
-        let (keep, stop) = mpsc::channel();
+        let (keep, mut watch) = Watch::new();
         self.live = Some(keep);
         self.keep(spawn("live connection", move || {
             let show = |answer| report(attempt, answer);
-            if let Some(answer) = work.follow(&token, &stop, &show) {
+            if let Some(answer) = work.follow(&token, &mut watch, &show) {
                 show(answer);
             }
         }));
+    }
+
+    /// Says which community is open, so the server sends everything that happens in it.
+    pub fn watch(&self, community: Option<String>) {
+        if let Some(live) = &self.live {
+            // It fails when the connection ended for good.
+            let _ = live.send(community);
+        }
     }
 
     /// Reads a channel until another one opens or it closes.
@@ -281,12 +289,7 @@ impl Work {
     }
 
     /// Returns `None` if it was told to stop.
-    fn follow(
-        &self,
-        token: &Secret,
-        stop: &mpsc::Receiver<()>,
-        show: &dyn Fn(Answer),
-    ) -> Option<Answer> {
+    fn follow(&self, token: &Secret, watch: &mut Watch, show: &dyn Fn(Answer)) -> Option<Answer> {
         loop {
             match Instance::discover(&self.address) {
                 Ok(instance) => {
@@ -296,7 +299,7 @@ impl Work {
                         News::Up => self.ask_room(Ask::Refresh),
                         News::Event(frame) => self.ask_room(Ask::Frame(frame)),
                     };
-                    match instance.follow(token, Pace::default(), stop, &mut tell) {
+                    match instance.follow(token, Pace::default(), watch, &mut tell) {
                         Ok(End::Stopped) => return None,
                         Ok(End::Outdated) => return Some(Answer::Outdated),
                         // The login is only forgotten if the API agrees that it ended.
@@ -312,7 +315,7 @@ impl Work {
                 Err(error) => eprintln!("fluxo: can't find the live connection: {error}"),
             }
             show(Answer::Down);
-            if stop.recv_timeout(self.lost) == Err(RecvTimeoutError::Disconnected) {
+            if !watch.pause(self.lost) {
                 return None;
             }
         }

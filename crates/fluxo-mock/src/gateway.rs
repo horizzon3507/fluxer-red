@@ -1,7 +1,7 @@
 //! The WebSocket side of the instance. It keeps sessions and replays what a client missed.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::ErrorKind,
     net::{SocketAddr, TcpListener, TcpStream},
     sync::{
@@ -31,6 +31,8 @@ pub(crate) struct State {
     sessions_made: usize,
     guilds: Vec<Value>,
     direct: Vec<Value>,
+    /// Communities with so many members that a session only gets everything from the ones it opened.
+    large: HashSet<String>,
     /// Milliseconds, as Hello says it.
     interval: u64,
     seen: Seen,
@@ -55,6 +57,8 @@ struct Session {
     token: String,
     /// Every Dispatch so far. The first has sequence 1.
     log: Vec<Value>,
+    /// The communities it opened.
+    active: HashSet<String>,
 }
 
 impl Default for State {
@@ -100,6 +104,7 @@ impl Default for State {
                     ],
                 }),
             ],
+            large: HashSet::from(["10".into()]),
             interval: 41_250,
             seen: Seen::default(),
             cut: (0, None),
@@ -153,8 +158,51 @@ impl Mock {
 
 impl State {
     pub fn dispatch(&mut self, event: &str, body: &Value) {
+        let community = self.large_community_of(event, body);
         for session in self.sessions.values_mut() {
-            session.push(event, body.clone());
+            if community
+                .as_ref()
+                .is_none_or(|id| session.active.contains(id))
+            {
+                session.push(event, body.clone());
+            }
+        }
+    }
+
+    /// The large community a session has to open to get this event.
+    fn large_community_of(&self, event: &str, body: &Value) -> Option<String> {
+        let me = &crate::user()["id"];
+        if !event.starts_with("MESSAGE_") {
+            return None;
+        }
+        let mine = event == "MESSAGE_CREATE" && body["author"]["id"] == *me;
+        let mut mentions = body["mentions"].as_array().into_iter().flatten();
+        if mine || mentions.any(|person| person["id"] == *me) {
+            return None;
+        }
+        let guild = self.guilds.iter().find(|guild| {
+            let mut channels = guild["channels"].as_array().into_iter().flatten();
+            channels.any(|channel| channel["id"] == body["channel_id"])
+        })?;
+        let id = guild["id"].as_str()?;
+        self.large.contains(id).then(|| id.to_owned())
+    }
+
+    fn subscribe(&mut self, session: &str, body: &Value) {
+        let Some(session) = self.sessions.get_mut(session) else {
+            return;
+        };
+        for (id, wants) in body["subscriptions"].as_object().into_iter().flatten() {
+            match wants["active"].as_bool() {
+                Some(true) => drop(session.active.insert(id.clone())),
+                Some(false) => drop(session.active.remove(id)),
+                None => {}
+            }
+            if wants["sync"] == true
+                && let Some(guild) = self.guilds.iter().find(|guild| guild["id"] == **id)
+            {
+                session.push("GUILD_SYNC", guild.clone());
+            }
         }
     }
 }
@@ -323,6 +371,7 @@ fn hear(message: &Value, state: &mut crate::State, session: &mut Option<(String,
             let mut new = Session {
                 token,
                 log: Vec::new(),
+                active: HashSet::new(),
             };
             new.push(
                 "READY",
@@ -356,6 +405,13 @@ fn hear(message: &Value, state: &mut crate::State, session: &mut Option<(String,
             }
             old.push("RESUMED", Value::Null);
             *session = Some((id.to_owned(), seq));
+            Heard::Nothing
+        }
+        Some(14) => {
+            let Some((id, _)) = session else {
+                return Heard::Close(4003);
+            };
+            gateway.subscribe(id, body);
             Heard::Nothing
         }
         _ => Heard::Close(4001),

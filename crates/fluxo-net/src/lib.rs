@@ -13,7 +13,7 @@ pub use fluxo_core::{
     Block, BlockKind, Channel, Community, CoreError, Directory, Message, Page, Person, Reply, Run,
     RunKind,
 };
-pub use gateway::{End, News, Pace};
+pub use gateway::{End, News, Pace, Watch};
 pub use handoff::{Handoff, HandoffStatus};
 pub use http::NetError;
 pub use instance::Instance;
