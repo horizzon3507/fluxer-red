@@ -18,8 +18,9 @@ use crate::{service::Service, session::Event};
 
 const APP_ID: &str = "io.github.horizzon3507.fluxo";
 const INSTANCE: &str = "https://fluxer.com";
-/// How long a logout can hold the app after its windows close.
-const QUIT_LIMIT: Duration = Duration::from_secs(5);
+/// How long a logout or a message can hold the app after its windows close. Sending files is what
+/// takes the longest, and has its own limit.
+const QUIT_LIMIT: Duration = Duration::from_secs(150);
 
 fn main() {
     rune::prewarm_gpu();
