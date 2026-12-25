@@ -58,17 +58,11 @@ pub(crate) struct Http(Agent);
 impl Http {
     /// `https_only` also applies to redirects.
     pub fn new(https_only: bool) -> Self {
-        let system = match std::env::consts::OS {
-            "linux" => "Linux",
-            "macos" => "Macintosh",
-            "windows" => "Windows NT 10.0",
-            other => other,
-        };
         let config = Agent::config_builder()
             .https_only(https_only)
             .http_status_as_error(false)
             .timeout_global(Some(TIMEOUT))
-            .user_agent(format!("Fluxo/{} ({system})", env!("CARGO_PKG_VERSION")))
+            .user_agent(user_agent())
             .build();
         Self(config.into())
     }
@@ -138,6 +132,16 @@ impl Http {
             retry_after: wait.and_then(|s| Duration::try_from_secs_f64(s).ok()),
         })
     }
+}
+
+pub(crate) fn user_agent() -> String {
+    let system = match std::env::consts::OS {
+        "linux" => "Linux",
+        "macos" => "Macintosh",
+        "windows" => "Windows NT 10.0",
+        other => other,
+    };
+    format!("Fluxo/{} ({system})", env!("CARGO_PKG_VERSION"))
 }
 
 fn read(answer: &mut Response<Body>) -> Result<Vec<u8>, NetError> {
