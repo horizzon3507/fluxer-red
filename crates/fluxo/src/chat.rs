@@ -161,7 +161,8 @@ pub fn view(chat: &Chat, name: String, k: &Kit) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(
             page.messages.len() + 1,
-            48.0,
+            // The shortest a row gets. A higher guess would build too few of them.
+            24.0,
             |s: &State, i| match messages(s).get(i.wrapping_sub(1)) {
                 Some(message) => message.id.as_str().into(),
                 None => "top".into(),
@@ -202,11 +203,13 @@ pub fn view(chat: &Chat, name: String, k: &Kit) -> El {
             .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(id.clone()))
             .build(k)
             .key("jump");
-        let bottom = if stale { 56.0 } else { 12.0 };
+        // Below the list, where it covers no message.
         view = view.child(
             row()
                 .key("jump-place")
-                .pin(None, None, Some(16.0), Some(bottom))
+                .w_full()
+                .justify_center()
+                .py(6.0)
                 .child(jump),
         );
     }

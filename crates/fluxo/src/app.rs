@@ -120,10 +120,12 @@ impl State {
         if let Some(chat) = &mut self.chat
             && chat.attempt == attempt
         {
-            if matches!(news, RoomNews::Older(_))
-                && let Some(message) = chat.reading_place()
-            {
-                tx.keep_on_screen(message);
+            if matches!(news, RoomNews::Older(_)) {
+                // Rows that grew in would push the ones below out of the screen for a moment.
+                tx.instant();
+                if let Some(message) = chat.reading_place() {
+                    tx.keep_on_screen(message);
+                }
             }
             chat.on(news);
         }
@@ -580,6 +582,34 @@ mod tests {
         press(&mut rt, "jump");
         settle(&mut rt);
         assert!(at(&rt, "60") < 720.0);
+    }
+
+    #[test]
+    fn the_page_stays_still_from_wherever_older_messages_were_asked() {
+        for notches in [1, 4, 8, 14, 30] {
+            let mut rt = reading(30);
+            for _ in 0..notches {
+                rt.wheel(700.0, 300.0, 30.0);
+                rt.frame(1.0 / 60.0);
+            }
+            settle(&mut rt);
+            let seen: Vec<_> = (31..=60)
+                .filter_map(|i| Some((i, rt.find(&i.to_string())?.1)))
+                .filter(|(_, y)| (60.0..640.0).contains(y))
+                .collect();
+            assert!(!seen.is_empty());
+            rt.update(|s, tx| tell(s, tx, RoomNews::Older(numbered(1))));
+            // The first frame can still miss a row at the bottom.
+            rt.frame(1.0 / 60.0);
+            for _ in 0..20 {
+                rt.frame(1.0 / 60.0);
+                for (i, y) in &seen {
+                    let now = at(&rt, &i.to_string());
+                    let moved = (now - y).abs();
+                    assert!(moved < 1.0, "{notches}: {i} went from {y} to {now}");
+                }
+            }
+        }
     }
 
     #[test]
