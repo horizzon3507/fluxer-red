@@ -512,3 +512,18 @@ fn someone_writing_shows_until_their_message_or_ten_seconds() {
     rt.state.desk.typing.sent("2");
     assert!(!rt.state.poll_typing(120.0));
 }
+
+#[test]
+fn a_draft_that_comes_back_after_an_edit_is_not_new() {
+    let mut rt = start("chat-mine");
+    write(&mut rt, "Rascunho");
+    rt.state.started_writing(0.0);
+    press(&mut rt, "more-5");
+    press(&mut rt, "edit");
+    assert_eq!(rt.state.started_writing(20.0), None);
+    key(&mut rt, Key::Escape, false);
+    assert_eq!(field(&rt), "Rascunho");
+    assert_eq!(rt.state.started_writing(40.0), None);
+    rt.state.compose().unwrap().text = TextEdit::new("Rascunho!");
+    assert!(rt.state.started_writing(60.0).is_some());
+}

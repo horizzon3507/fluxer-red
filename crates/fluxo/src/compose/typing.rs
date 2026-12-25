@@ -61,16 +61,21 @@ impl State {
         let compose = self.desk.channels.get(channel)?;
         let typing = &mut self.desk.typing;
         let words = &compose.text.text;
+        // The draft that comes back after an edit wasn't written now.
+        if compose.edit.is_some() {
+            typing.seen = None;
+            return None;
+        }
         if let Some((of, seen)) = &typing.seen
             && of == channel
             && seen == words
         {
             return None;
         }
-        // The text of another channel, or of an edit, is there without anyone writing it.
+        // The text of another channel is there without anyone writing it.
         let here = typing.seen.as_ref().is_some_and(|(of, _)| of == channel);
         typing.seen = Some((channel.clone(), words.clone()));
-        if !here || compose.edit.is_some() || words.trim().is_empty() {
+        if !here || words.trim().is_empty() {
             return None;
         }
         if let Some((of, at)) = &typing.told
