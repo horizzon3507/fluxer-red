@@ -196,6 +196,7 @@ fn answer(mut request: Request, state: &mut State, address: &str) {
     }
     if let Some((_, file)) = path
         .strip_prefix("/api/v1/channels/")
+        .or_else(|| path.strip_prefix("/api/channels/"))
         .and_then(|rest| rest.split_once("/attachments/"))
     {
         let found = state.messages.files.find(file);

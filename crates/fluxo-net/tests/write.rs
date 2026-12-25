@@ -104,6 +104,12 @@ fn a_file_is_sent_and_read_back_without_showing_the_token_to_its_server() {
         instance.link(&token, &own).unwrap(),
         format!("{own}?mt=pass")
     );
+    let plain = own.replace("/api/v1/", "/api/");
+    assert_eq!(instance.image(&token, &plain, 100).unwrap(), picture);
+    assert_eq!(
+        instance.link(&token, &plain).unwrap(),
+        format!("{plain}?mt=pass")
+    );
 
     assert_eq!(instance.link(&token, url).unwrap(), url);
     let old = url.replace("ex=ffffffff", "ex=1");

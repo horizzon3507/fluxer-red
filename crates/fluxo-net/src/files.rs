@@ -62,9 +62,13 @@ impl Instance {
         Ok(with(&url, &format!("mt={}", pass.token)))
     }
 
-    /// Some instances serve files from the API itself.
+    /// Some instances serve files from the API itself, with or without its version in the path.
     fn serves(&self, url: &str) -> bool {
-        url.starts_with(&format!("{}/", self.api))
+        let api = self.api.trim_end_matches("/v1");
+        url.strip_prefix(api).is_some_and(|rest| {
+            let rest = rest.strip_prefix("/v1").unwrap_or(rest);
+            rest.starts_with("/channels/")
+        })
     }
 
     /// The address of a file works for a day. This gets a new one when that is about to end.
