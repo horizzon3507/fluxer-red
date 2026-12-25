@@ -610,3 +610,30 @@ fn a_moderator_in_a_readonly_channel_cannot_write_but_can_delete() {
     press(&mut rt, "delete");
     assert!(rt.state.desk.deletion.is_some());
 }
+
+#[test]
+fn the_author_can_still_edit_their_own_message_in_a_readonly_channel() {
+    let mut rt = start("chat-mine");
+    rt.update(|s, _| {
+        if let crate::session::Session::SignedIn {
+            link: crate::session::Link::Live(dir),
+            ..
+        } = &mut s.session
+        {
+            dir.communities[0].channels[2].can_write = false;
+        }
+    });
+    rt.invalidate();
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find(FIELD).is_none());
+    assert!(rt.find("read-only").is_some());
+    press(&mut rt, "more-5");
+    assert!(rt.find("answer").is_none());
+    assert!(rt.find("edit").is_some());
+    press(&mut rt, "edit");
+    assert!(rt.find(FIELD).is_some());
+    assert!(rt.find("attach").is_none());
+    press(&mut rt, "step-back");
+    assert!(rt.find(FIELD).is_none());
+    assert!(rt.find("read-only").is_some());
+}

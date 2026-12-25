@@ -233,12 +233,12 @@ impl State {
 
     fn edit(&mut self, id: &str, tx: &mut Tx) {
         self.desk.menu = None;
-        if !self.can_write() {
-            return;
-        }
         let Some(message) = self.message(id) else {
             return;
         };
+        if !self.is_mine(message) {
+            return;
+        }
         let (id, source) = (message.id.clone(), message.source.clone());
         if let Some(compose) = self.compose() {
             compose.end_edit();
@@ -253,9 +253,6 @@ impl State {
     }
 
     fn edit_last(&mut self, tx: &mut Tx) -> bool {
-        if !self.can_write() {
-            return false;
-        }
         let page = self.chat.as_ref().and_then(Chat::page);
         let mut messages = page.into_iter().flat_map(|p| p.messages.iter().rev());
         let Some(id) = messages.find(|m| self.is_mine(m)).map(|m| m.id.clone()) else {
@@ -278,12 +275,10 @@ impl State {
     }
 
     fn submit(&mut self, tx: &mut Tx) {
-        if !self.can_write() {
-            return;
-        }
         let Some(channel) = self.chat.as_ref().map(|c| c.channel.clone()) else {
             return;
         };
+        let can_write = self.can_write();
         let Some(compose) = self.compose() else {
             return;
         };
@@ -303,6 +298,9 @@ impl State {
             } else {
                 self.write(channel, Write::Edit { id, text: words });
             }
+            return;
+        }
+        if !can_write {
             return;
         }
         compose.text.clear();
@@ -524,7 +522,7 @@ fn why(refusal: Refusal) -> String {
 /// The field, with what it is for above it when that isn't a new message.
 pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
     let compose = s.desk.channels.get(&chat.channel)?;
-    if !s.can_write() {
+    if !s.can_write() && compose.edit.is_none() {
         return Some(
             col()
                 .key("read-only")
@@ -778,7 +776,7 @@ pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("react")
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| s.choose_reaction(&reacted, tx)),
         );
-        if s.is_mine(message) && s.can_write() {
+        if s.is_mine(message) {
             let edited = id();
             menu = menu.item(
                 MenuItem::new("Editar")
