@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::{CoreError, ffi};
+use crate::{CoreError, ffi, whole};
 
 /// Follows one session across connections. It does no I/O.
 #[derive(Debug)]
@@ -129,22 +129,6 @@ impl Gateway {
             1 => Close::SignedOut,
             _ => Close::Outdated,
         })
-    }
-}
-
-/// Calls again with a bigger buffer if the text doesn't fit in the first.
-fn whole(
-    size: usize,
-    mut write: impl FnMut(&mut [u8]) -> Result<i64, CoreError>,
-) -> Result<String, CoreError> {
-    let mut out = vec![0; size];
-    loop {
-        let len = usize::try_from(write(&mut out)?).map_err(|_| CoreError::NotUtf8)?;
-        if len <= out.len() {
-            out.truncate(len);
-            return String::from_utf8(out).map_err(|_| CoreError::NotUtf8);
-        }
-        out.resize(len, 0);
     }
 }
 
