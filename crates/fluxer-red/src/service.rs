@@ -430,8 +430,8 @@ impl Work {
         // Only an answer to the token itself can say that it was revoked.
         match instance.me(&token) {
             Ok(user) => {
-                if from_legacy && self.save(&token) {
-                    self.forget_in(LEGACY_VAULT, &token);
+                if from_legacy {
+                    self.save(&token);
                 }
                 Answer::SignedIn(Account {
                     user,
@@ -615,8 +615,18 @@ impl Work {
         let saved = self
             .vault
             .write_account(VAULT, &self.address, token.expose().as_bytes());
-        if let Err(error) = &saved {
-            eprintln!("fluxer-red: can't save the login in the keychain: {error}");
+        match &saved {
+            Ok(()) => {
+                // Once the new vault holds a login, drop any superseded entry under the old name.
+                if let Err(error) = self.vault.delete_account(LEGACY_VAULT, &self.address) {
+                    eprintln!(
+                        "fluxer-red: can't remove the legacy login from the keychain: {error}"
+                    );
+                }
+            }
+            Err(error) => {
+                eprintln!("fluxer-red: can't save the login in the keychain: {error}");
+            }
         }
         saved.is_ok()
     }

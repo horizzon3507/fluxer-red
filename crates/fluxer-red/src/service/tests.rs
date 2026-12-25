@@ -496,3 +496,30 @@ fn a_revoked_login_saved_under_the_old_name_is_forgotten() {
             .is_none()
     );
 }
+
+#[test]
+fn signing_in_with_another_account_clears_a_legacy_login() {
+    let mut bench = Bench::new();
+    let old_token = bench.mock.sign_in();
+    bench
+        .service
+        .work
+        .vault
+        .write_account(
+            LEGACY_VAULT,
+            &bench.service.work.address,
+            old_token.as_bytes(),
+        )
+        .unwrap();
+
+    bench.login_until_code();
+    bench.mock.settle_login("completed");
+    let Answer::SignedIn(account) = bench.next() else {
+        panic!("the new login should work");
+    };
+    assert_ne!(account.token.expose(), old_token);
+
+    bench.service.sign_out(account.token);
+    bench.wait_for(|mock| mock.sessions() == 1);
+    assert_eq!(bench.restore(), Answer::NothingSaved);
+}
