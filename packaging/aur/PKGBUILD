@@ -9,8 +9,8 @@ pkgdesc="Unofficial desktop client for Fluxer"
 arch=('x86_64')
 url="https://github.com/horizzon3507/fluxo"
 license=('AGPL-3.0-or-later')
-depends=('fontconfig' 'gcc-libs' 'glibc' 'libx11' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11'
-         'vulkan-icd-loader' 'wayland')
+depends=('fontconfig' 'gcc-libs' 'glibc' 'hicolor-icon-theme' 'libx11' 'libxcb' 'libxkbcommon'
+         'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
 makedepends=('cargo' 'clang' 'git' 'lld')
 optdepends=('org.freedesktop.secrets: stay signed in after closing the app'
             'vulkan-driver: draw with the GPU'
@@ -32,7 +32,7 @@ pkgver() {
 prepare() {
     cd fluxo
     if [ "$(cat .blood-version)" != "$_blood" ]; then
-        error "Fluxo now needs Blood $(cat .blood-version): change _blood and its checksum"
+        echo "Fluxo now needs Blood $(cat .blood-version): change _blood and its checksum" >&2
         return 1
     fi
     export CARGO_HOME="$srcdir/cargo"
