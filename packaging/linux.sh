@@ -3,6 +3,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# One from an older version would be in the way of the new one.
+rm -f target/bundle/fluxo_*.deb
 rune bundle -p fluxo --icon crates/fluxo/assets/fluxo.svg \
   --category "Network;InstantMessaging" --format tar-gz,deb "$@"
 
