@@ -1,0 +1,16 @@
+namespace fluxo_core
+
+test "a dispatch has a sequence and an event name" {
+    let e = read_envelope(b"{\"op\":0,\"s\":7,\"t\":\"READY\",\"d\":{\"x\":[1,2]}}")?
+    assert e.op == 0
+    assert e.s == .Some(7)
+    assert e.t == .Some("READY")
+}
+
+test "other frames leave the sequence and name out or null" {
+    let hello = read_envelope(b"{\"op\":10,\"d\":{\"heartbeat_interval\":41250}}")?
+    assert hello.op == 10
+    assert hello.s == .None
+    let ack = read_envelope(b"{\"op\":11,\"s\":null,\"t\":null,\"d\":null}")?
+    assert ack.t == .None
+}

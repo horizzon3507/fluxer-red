@@ -1,0 +1,15 @@
+/// Gateway frames: the envelope around every message the server sends.
+namespace fluxo_core
+
+/// The fields shared by all frames. Only a Dispatch (opcode 0) has `s` and `t`.
+@derive(std.Json)
+pub struct Envelope {
+    pub op: u64
+    pub s: Option<u64>
+    pub t: Option<str>
+}
+
+/// Reads the envelope of one frame. The body, `d`, is left out.
+pub fn read_envelope(frame: [u8]) -> Envelope fails { std.Malformed, std.json.Bad } {
+    std.json.decode<Envelope>(std.bytes.to_str(frame)?)?
+}
