@@ -1,6 +1,6 @@
 /// The gateway protocol: what each frame means, what to send back and what a close leaves behind.
 /// It does no I/O. The caller owns the socket and the clock.
-namespace fluxo_core
+namespace fluxer_red_core
 
 /// What the server can resume after the connection drops.
 pub struct Gateway {
@@ -206,7 +206,7 @@ pub fn hail(gateway: Gateway, token: str, os: str) -> str {
         op: 2
         d: Identify {
             token: token.clone()
-            properties: Properties { os: os.clone(), browser: "Fluxo", device: "desktop" }
+            properties: Properties { os: os.clone(), browser: "fluxer-red", device: "desktop" }
         }
     })
 }

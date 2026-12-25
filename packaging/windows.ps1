@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Split-Path $PSScriptRoot)
 
-cargo build --release --locked -p fluxo
-rune bundle -p fluxo --bin-path target/release/fluxo.exe `
-  --resource target/release/fluxo_blood.dll:fluxo_blood.dll `
-  --icon crates/fluxo/assets/fluxo.ico --format win-zip,win-setup
+cargo build --release --locked -p fluxer-red
+rune bundle -p fluxer-red --bin-path target/release/fluxer-red.exe `
+  --resource target/release/fluxer_red_blood.dll:fluxer_red_blood.dll `
+  --icon crates/fluxer-red/assets/fluxer-red.ico --format win-zip,win-setup

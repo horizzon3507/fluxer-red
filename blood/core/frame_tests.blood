@@ -1,4 +1,4 @@
-namespace fluxo_core
+namespace fluxer_red_core
 
 test "a dispatch has a sequence and an event name" {
     let e = read_envelope(b"{\"op\":0,\"s\":7,\"t\":\"READY\",\"d\":{\"x\":[1,2]}}")?

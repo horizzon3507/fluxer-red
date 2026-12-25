@@ -1,5 +1,5 @@
 /// Effective channel permissions, following the Fluxer bitfield and overwrite rules.
-namespace fluxo_core
+namespace fluxer_red_core
 
 /// One role or member overwrite on a channel.
 @derive(std.Json)

@@ -1,5 +1,5 @@
 /// The communities the account is in and its direct messages, kept current by gateway events.
-namespace fluxo_core
+namespace fluxer_red_core
 
 @derive(std.Json)
 pub struct Community {

@@ -1,10 +1,10 @@
-/// The C ABI that the Rust side calls. Keep it in step with `crates/fluxo-core/src/lib.rs`.
-namespace fluxo_core
+/// The C ABI that the Rust side calls. Keep it in step with `crates/fluxer-red-core/src/lib.rs`.
+namespace fluxer_red_core
 
 /// Reads a frame's envelope. Writes the opcode, 1 if there is a sequence, and the sequence to
 /// `numbers`, and the event name to `name`, as much as fits.
 /// Returns the name's whole length, -1 for text that isn't UTF-8 or -2 for a bad envelope.
-@export("fluxo_read_envelope")
+@export("fluxer_red_read_envelope")
 pub fn read_envelope_abi(frame: [u8], mut numbers: [u64], mut name: [u8]) -> i64 {
     let envelope = try { read_envelope(frame)? } catch {
         std.Malformed { .. } => return -1
@@ -21,8 +21,8 @@ pub fn read_envelope_abi(frame: [u8], mut numbers: [u64], mut name: [u8]) -> i64
 priv const GATEWAY: std.hot.BoxKey<Gateway> = std.hot.box_key<Gateway>()
 
 /// Makes a gateway that any thread can use, one at a time. Returns 0 if there is no room.
-/// `fluxo_gateway_drop` frees it.
-@export("fluxo_gateway_new")
+/// `fluxer_red_gateway_drop` frees it.
+@export("fluxer_red_gateway_new")
 pub fn gateway_new_abi() -> u64 {
     match std.hot.try_box_new_shared_with_key<Gateway>(new_gateway(), GATEWAY) {
         .Ok(handle) => handle
@@ -30,7 +30,7 @@ pub fn gateway_new_abi() -> u64 {
     }
 }
 
-@export("fluxo_gateway_drop")
+@export("fluxer_red_gateway_drop")
 pub fn gateway_drop_abi(handle: u64) {
     let _ = std.hot.try_box_drop<Gateway>(handle)
 }
@@ -38,7 +38,7 @@ pub fn gateway_drop_abi(handle: u64) {
 /// Handles a frame that came at `now`, in milliseconds since 1970, and writes the heartbeat interval
 /// of a Hello to `interval`.
 /// Returns the step's number, -1 for text that isn't UTF-8 or -2 for a bad frame.
-@export("fluxo_gateway_receive")
+@export("fluxer_red_gateway_receive")
 pub fn gateway_receive_abi(handle: u64, now: u64, frame: [u8], mut interval: [u64]) -> i64 {
     let step = std.hot.with_box_mut<Gateway, Result<Step, i64>>(handle, |mut g: Gateway| -> Result<Step, i64> {
         try { .Ok(receive(mut g, frame, now)?) } catch {
@@ -68,7 +68,7 @@ pub fn gateway_receive_abi(handle: u64, now: u64, frame: [u8], mut interval: [u6
 /// Writes the first message for a connection to `out`. Returns the whole
 /// length, and writes nothing when it is more than `out` holds.
 /// Returns -1 if `token` or `os` isn't UTF-8.
-@export("fluxo_gateway_hail")
+@export("fluxer_red_gateway_hail")
 pub fn gateway_hail_abi(handle: u64, token: [u8], os: [u8], mut out: [u8]) -> i64 {
     let text = try { (std.bytes.to_str(token)?, std.bytes.to_str(os)?) } catch {
         std.Malformed { .. } => return -1
@@ -80,7 +80,7 @@ pub fn gateway_hail_abi(handle: u64, token: [u8], os: [u8], mut out: [u8]) -> i6
 }
 
 /// Writes a heartbeat to `out`. Returns its length, or 0 if the last one was never answered.
-@export("fluxo_gateway_beat")
+@export("fluxer_red_gateway_beat")
 pub fn gateway_beat_abi(handle: u64, asked: bool, mut out: [u8]) -> i64 {
     let message = std.hot.with_box_mut<Gateway, str>(handle, |mut g: Gateway| -> str {
         if g.waiting && !asked { "" } else { beat(mut g) }
@@ -89,9 +89,9 @@ pub fn gateway_beat_abi(handle: u64, asked: bool, mut out: [u8]) -> i64 {
 }
 
 /// Writes the message for when the app goes from `last` to `open` to `out`. In each, `list` is a
-/// channel of `community`. Returns its length as `fluxo_gateway_hail` does: 0 if there is nothing to
+/// channel of `community`. Returns its length as `fluxer_red_gateway_hail` does: 0 if there is nothing to
 /// say, -1 for text that isn't UTF-8.
-@export("fluxo_gateway_subscribe")
+@export("fluxer_red_gateway_subscribe")
 pub fn gateway_subscribe_abi(last: [u8], last_list: [u8], open: [u8], open_list: [u8], pages: u64, sync: bool, mut out: [u8]) -> i64 {
     let message = try {
         let from = Focus { community: std.bytes.to_str(last)?.clone(), list: std.bytes.to_str(last_list)?.clone(), pages: 0 }
@@ -103,15 +103,15 @@ pub fn gateway_subscribe_abi(last: [u8], last_list: [u8], open: [u8], open_list:
     write_whole(message, mut out)
 }
 
-/// Writes the last member list to `out` as JSON. Returns its length as `fluxo_gateway_hail` does.
-@export("fluxo_gateway_members")
+/// Writes the last member list to `out` as JSON. Returns its length as `fluxer_red_gateway_hail` does.
+@export("fluxer_red_gateway_members")
 pub fn gateway_members_abi(handle: u64, mut out: [u8]) -> i64 {
     let members = std.hot.with_box_mut<Gateway, str>(handle, |mut g: Gateway| -> str { std.json.encode(g.members) })
     write_whole(members, mut out)
 }
 
 /// Returns 0 to connect again, 1 if the token is no good or 2 if the app is too old.
-@export("fluxo_gateway_close")
+@export("fluxer_red_gateway_close")
 pub fn gateway_close_abi(handle: u64, code: u64) -> i64 {
     let after = std.hot.with_box_mut<Gateway, Close>(handle, |mut g: Gateway| -> Close { close(mut g, code) })
     match after {
@@ -122,8 +122,8 @@ pub fn gateway_close_abi(handle: u64, code: u64) -> i64 {
 }
 
 /// Writes the directory to `out` as JSON, in the order to show it, with what is unread at `now`.
-/// Returns its length as `fluxo_gateway_hail` does.
-@export("fluxo_gateway_directory")
+/// Returns its length as `fluxer_red_gateway_hail` does.
+@export("fluxer_red_gateway_directory")
 pub fn gateway_directory_abi(handle: u64, now: u64, mut out: [u8]) -> i64 {
     let directory = std.hot.with_box_mut<Gateway, str>(handle, |mut g: Gateway| -> str {
         g.reads.now = now
@@ -133,8 +133,8 @@ pub fn gateway_directory_abi(handle: u64, now: u64, mut out: [u8]) -> i64 {
 }
 
 /// Writes what the last frame wants the account to be told to `out` as JSON. Returns its length as
-/// `fluxo_gateway_hail` does, or 0 if there is nothing to tell.
-@export("fluxo_gateway_notice")
+/// `fluxer_red_gateway_hail` does, or 0 if there is nothing to tell.
+@export("fluxer_red_gateway_notice")
 pub fn gateway_notice_abi(handle: u64, mut out: [u8]) -> i64 {
     let notice = std.hot.with_box_mut<Gateway, str>(handle, |mut g: Gateway| -> str {
         if g.notice is Some(one) { std.json.encode(one) } else { "" }
@@ -145,8 +145,8 @@ pub fn gateway_notice_abi(handle: u64, mut out: [u8]) -> i64 {
 priv const ROOM: std.hot.BoxKey<Room> = std.hot.box_key<Room>()
 
 /// Makes the room of a channel that any thread can use, one at a time. Returns 0 if there is no
-/// space for it or an ID isn't UTF-8. `fluxo_room_drop` frees it.
-@export("fluxo_room_new")
+/// space for it or an ID isn't UTF-8. `fluxer_red_room_drop` frees it.
+@export("fluxer_red_room_new")
 pub fn room_new_abi(channel: [u8], me: [u8]) -> u64 {
     let id = try { std.bytes.to_str(channel)? } catch { std.Malformed { .. } => return 0 }
     let account = try { std.bytes.to_str(me)? } catch { std.Malformed { .. } => return 0 }
@@ -156,14 +156,14 @@ pub fn room_new_abi(channel: [u8], me: [u8]) -> u64 {
     }
 }
 
-@export("fluxo_room_drop")
+@export("fluxer_red_room_drop")
 pub fn room_drop_abi(handle: u64) {
     let _ = std.hot.try_box_drop<Room>(handle)
 }
 
 /// Puts in a page of up to `size` messages: the one before the oldest, or the newest.
 /// Returns 0, -1 for text that isn't UTF-8 or -2 for a bad page.
-@export("fluxo_room_page")
+@export("fluxer_red_room_page")
 pub fn room_page_abi(handle: u64, page: [u8], size: u64, older: bool) -> i64 {
     let text = try { std.bytes.to_str(page)? } catch { std.Malformed { .. } => return -1 }
     std.hot.with_box_mut<Room, i64>(handle, |mut room: Room| -> i64 {
@@ -174,8 +174,8 @@ pub fn room_page_abi(handle: u64, page: [u8], size: u64, older: bool) -> i64 {
     })
 }
 
-/// Handles a frame. Returns 1 if the room changed, 0 if it didn't, and errors as `fluxo_room_page` does.
-@export("fluxo_room_receive")
+/// Handles a frame. Returns 1 if the room changed, 0 if it didn't, and errors as `fluxer_red_room_page` does.
+@export("fluxer_red_room_receive")
 pub fn room_receive_abi(handle: u64, frame: [u8]) -> i64 {
     std.hot.with_box_mut<Room, i64>(handle, |mut room: Room| -> i64 {
         try { if update_room(mut room, frame)? { 1 } else { 0 } } catch {
@@ -186,8 +186,8 @@ pub fn room_receive_abi(handle: u64, frame: [u8]) -> i64 {
 }
 
 /// Writes who the last frame says is writing to `out` as JSON. Returns its length as
-/// `fluxo_gateway_hail` does, or 0 for nobody.
-@export("fluxo_room_typist")
+/// `fluxer_red_gateway_hail` does, or 0 for nobody.
+@export("fluxer_red_room_typist")
 pub fn room_typist_abi(handle: u64, mut out: [u8]) -> i64 {
     let typist = std.hot.with_box_mut<Room, str>(handle, |mut room: Room| -> str {
         if room.typist is Some(one) { std.json.encode(one) } else { "" }
@@ -195,8 +195,8 @@ pub fn room_typist_abi(handle: u64, mut out: [u8]) -> i64 {
     write_whole(typist, mut out)
 }
 
-/// Writes the room to `out` as JSON. Returns its length as `fluxo_gateway_hail` does.
-@export("fluxo_room_read")
+/// Writes the room to `out` as JSON. Returns its length as `fluxer_red_gateway_hail` does.
+@export("fluxer_red_room_read")
 pub fn room_read_abi(handle: u64, mut out: [u8]) -> i64 {
     let page = std.hot.with_box_mut<Room, str>(handle, |mut room: Room| -> str { std.json.encode(read_room(room)) })
     write_whole(page, mut out)

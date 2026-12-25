@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=fluxer-red
+Comment=Unofficial client for Fluxer
+Comment[pt_BR]=Cliente não oficial do Fluxer
+Exec=fluxer-red
+Icon=io.github.horizzon3507.fluxer-red
+Terminal=false
+StartupWMClass=io.github.horizzon3507.fluxer-red
+Categories=Network;InstantMessaging;

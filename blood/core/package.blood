@@ -1,4 +1,4 @@
 Package {
-    name: "fluxo_core"
-    ffi: Ffi { symbols: ["fluxo_*"] }
+    name: "fluxer_red_core"
+    ffi: Ffi { symbols: ["fluxer_red_*"] }
 }

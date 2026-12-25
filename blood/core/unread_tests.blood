@@ -1,4 +1,4 @@
-namespace fluxo_core
+namespace fluxer_red_core
 
 /// A moment in January 2027.
 priv const NOW: u64 = 1800000000000
