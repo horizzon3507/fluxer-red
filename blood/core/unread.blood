@@ -36,6 +36,8 @@ pub struct Reads {
     pub blocked: Vec<str>
     /// The caller's clock, in milliseconds since 1970.
     pub now: u64
+    /// Whether the account has MFA enabled.
+    pub mfa_enabled: bool
 }
 
 /// A new message to tell the account about.
@@ -133,7 +135,7 @@ priv struct Incoming {
 priv struct IncomingFrame { priv d: Incoming }
 
 pub fn new_reads() -> Reads {
-    Reads { me: "", marks: std.Map.new(), rules: std.Map.new(), blocked: Vec.new(), now: 0 }
+    Reads { me: "", marks: std.Map.new(), rules: std.Map.new(), blocked: Vec.new(), now: 0, mfa_enabled: false }
 }
 
 /// Reads everything from a Ready.
@@ -141,7 +143,10 @@ pub fn read_reads(frame: str, now: u64) -> Reads fails { std.json.Bad } {
     let ready = std.json.decode<ReadsReadyFrame>(frame)?
     let reads = new_reads()
     reads.now = now
-    if ready.d.user is Some(user) { reads.me = user.id.clone() }
+    if ready.d.user is Some(user) {
+        reads.me = user.id.clone()
+        reads.mfa_enabled = user.mfa_enabled ?? false
+    }
     if ready.d.read_states is Some(states) {
         for state in states {
             let mark = Mark { seen: (state.last_message_id ?? "").clone(), mentions: state.mention_count ?? 0 }

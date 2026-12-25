@@ -106,11 +106,12 @@ pub fn timeout_expired(communities: Vec<Community>, before: u64, now: u64) -> bo
 }
 
 /// Fills `can_write` and `can_delete` on each channel of a community and drops raw overwrites.
-pub fn set_permissions(mut channels: Vec<Channel>, community: Community, me: str, now: u64) {
+pub fn set_permissions(mut channels: Vec<Channel>, community: Community, me: str, now: u64, mfa_enabled: bool) {
+    let mfa_ok = community.mfa_level == 0 || (me != "" && community.owner == me) || mfa_enabled
     for channel in mut channels {
         let perms = channel_permissions(community, channel, me, now)
         channel.can_write = (perms & SEND_MESSAGES) != 0
-        channel.can_delete = (perms & MANAGE_MESSAGES) != 0
+        channel.can_delete = (perms & MANAGE_MESSAGES) != 0 && mfa_ok
         channel.overwrites = Vec.new()
     }
 }

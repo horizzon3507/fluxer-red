@@ -102,3 +102,20 @@ test "member, role and channel updates recalculate permissions live" {
     assert !c4.can_write
     assert !c4.can_delete
 }
+
+test "moderation requires mfa when the community enforces mfa_level" {
+    let g_no_mfa = new_gateway()
+    let guilds = "\"guilds\":[{\"id\":\"10\",\"properties\":{\"name\":\"Mod\",\"owner_id\":\"2\",\"mfa_level\":1},\"roles\":[{\"id\":\"10\",\"name\":\"@everyone\",\"permissions\":\"3072\"},{\"id\":\"90\",\"name\":\"Mod\",\"permissions\":\"8192\"}],\"members\":[{\"user\":{\"id\":\"1\"},\"roles\":[\"90\"]}],\"channels\":[{\"id\":\"100\",\"type\":0,\"name\":\"geral\",\"position\":0}]},{\"id\":\"11\",\"properties\":{\"name\":\"Own\",\"owner_id\":\"1\",\"mfa_level\":1},\"roles\":[{\"id\":\"11\",\"name\":\"@everyone\",\"permissions\":\"3072\"}],\"members\":[{\"user\":{\"id\":\"1\"},\"roles\":[]}],\"channels\":[{\"id\":\"110\",\"type\":0,\"name\":\"geral\",\"position\":0}]}]"
+    assert receive(mut g_no_mfa, std.bytes.of_str("{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"s\",\"user\":{\"id\":\"1\",\"mfa_enabled\":false},${guilds}}}"), 1000)? == .Ready
+    let d1 = arranged(g_no_mfa.directory, g_no_mfa.reads)
+    // Non-owner without MFA cannot moderate, but can still write
+    assert d1.communities[0].channels[0].can_write
+    assert !d1.communities[0].channels[0].can_delete
+    // Owner is exempt from MFA requirement
+    assert d1.communities[1].channels[0].can_delete
+
+    let g_mfa = new_gateway()
+    assert receive(mut g_mfa, std.bytes.of_str("{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"s\",\"user\":{\"id\":\"1\",\"mfa_enabled\":true},${guilds}}}"), 1000)? == .Ready
+    let d2 = arranged(g_mfa.directory, g_mfa.reads)
+    assert d2.communities[0].channels[0].can_delete
+}

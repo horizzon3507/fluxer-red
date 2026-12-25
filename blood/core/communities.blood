@@ -23,6 +23,8 @@ pub struct Community {
     pub owner: str
     /// When the account's timeout ends, as RFC 3339, or empty.
     pub timed_out: str
+    /// 1 when the community requires MFA for moderation actions.
+    pub mfa_level: u64
 }
 
 /// A role, with its name and permission bitfield.
@@ -58,6 +60,7 @@ pub struct Directory {
 priv struct GuildName {
     priv name: str
     priv owner_id: Option<str>
+    priv mfa_level: Option<u64>
     priv default_message_notifications: Option<u64>
     priv features: Option<Vec<str>>
 }
@@ -88,6 +91,7 @@ priv const LARGE: u64 = 250
 priv struct Guild {
     priv id: str
     priv owner_id: Option<str>
+    priv mfa_level: Option<u64>
     priv properties: Option<GuildName>
     priv channels: Option<Vec<WireChannel>>
     priv members: Option<Vec<Member>>
@@ -106,6 +110,7 @@ priv struct GuildUpdate {
     priv id: str
     priv name: str
     priv owner_id: Option<str>
+    priv mfa_level: Option<u64>
     priv default_message_notifications: Option<u64>
     priv features: Option<Vec<str>>
 }
@@ -138,7 +143,7 @@ pub fn arranged(directory: Directory, reads: Reads) -> Directory {
     for i in 0..directory.communities.len() {
         let c = directory.communities[i].clone()
         c.channels = arrange(c.channels)
-        set_permissions(mut c.channels, directory.communities[i], reads.me, reads.now)
+        set_permissions(mut c.channels, directory.communities[i], reads.me, reads.now, reads.mfa_enabled)
         // Only the member list and permission calculation need them.
         c.titles = Vec.new()
         mark_channels(mut c.channels, c.id, c.joined, reads)
@@ -161,6 +166,7 @@ pub fn update_communities(mut list: Vec<Community>, event: str, frame: str, me: 
         if find(list, updated.d.id) is Some(at) {
             list[at].name = updated.d.name.clone()
             if updated.d.owner_id is Some(owner) { list[at].owner = owner.clone() }
+            if updated.d.mfa_level is Some(mfa) { list[at].mfa_level = mfa }
             list[at].level = usual_level(list[at].large, updated.d.features, updated.d.default_message_notifications)
         }
         true
@@ -241,6 +247,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
     let titles: Vec<Title> = Vec.new()
     let owner = ""
     let timed_out = ""
+    let mfa_level: u64 = 0
     if at is Some(i) {
         roles = list[i].roles.clone()
         joined = list[i].joined.clone()
@@ -249,8 +256,10 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         titles = list[i].titles.clone()
         owner = list[i].owner.clone()
         timed_out = list[i].timed_out.clone()
+        mfa_level = list[i].mfa_level
     }
     if guild.owner_id is Some(id) { owner = id.clone() }
+    if guild.mfa_level is Some(mfa) { mfa_level = mfa }
     if guild.members is Some(members) {
         for member in members {
             if member.user is Some(user) {
@@ -269,6 +278,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
     if guild.member_count is Some(count) { large = count > LARGE }
     if guild.properties is Some(properties) {
         if properties.owner_id is Some(id) { owner = id.clone() }
+        if properties.mfa_level is Some(mfa) { mfa_level = mfa }
         level = usual_level(large, properties.features, properties.default_message_notifications)
     }
     let community = Community {
@@ -283,6 +293,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         titles: move titles
         owner: owner
         timed_out: timed_out
+        mfa_level: mfa_level
     }
     if at is Some(i) { list[i] = move community } else { list.push(move community) }
 }

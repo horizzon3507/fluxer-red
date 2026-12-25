@@ -40,6 +40,7 @@ priv struct WireUser {
     priv id: str
     priv username: Option<str>
     priv global_name: Option<str>
+    priv mfa_enabled: Option<bool>
 }
 
 @derive(std.Json)
