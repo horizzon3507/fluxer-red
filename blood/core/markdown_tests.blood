@@ -53,6 +53,13 @@ test "blocks take whole lines" {
     assert sketch("") == ""
 }
 
+test "a spoiler can have a code block inside" {
+    assert sketch("a ||b\n```\nc || d\n```\n**e**|| f") == "text0[a /0 ]text0[b/16 ]code0[c || d/48 ]text0[e/17 ]text0[ f/0 ]"
+    assert sketch("||```x```||") == "code0[x/48 ]"
+    assert sketch("||a|| ```x``` ||b||") == "text0[a/16  /0 ]code0[x/32 ]text0[ /0 b/16 ]"
+    assert sketch("||a ```x```") == "text0[||a /0 ]code0[x/32 ]"
+}
+
 test "deep or broken text ends" {
     let deep = ""
     for _ in 0..2000 { deep.push("*_") }

@@ -45,6 +45,17 @@ pub fn parse_markdown(source: str) -> Vec<Block> {
         if open < source.len() { close = find_text(source, "```", open + 3, source.len()) }
         if close is Some(end) {
             if end > open + 3 {
+                if fenced_spoiler(source, at, open) is Some(spoiler) {
+                    push_lines(mut blocks, source[at..spoiler.start])
+                    for block in parse_markdown(source[spoiler.start + 2..spoiler.end]) {
+                        let hidden = block.clone()
+                        for run in mut hidden.runs { run.style = run.style | SPOILER }
+                        blocks.push(move hidden)
+                    }
+                    at = spoiler.end + 2
+                    if at < source.len() && source.byte(at) == '\n' { at += 1 }
+                    continue
+                }
                 push_lines(mut blocks, source[at..open])
                 push_code(mut blocks, source[open + 3..end])
                 at = end + 3
@@ -57,6 +68,36 @@ pub fn parse_markdown(source: str) -> Vec<Block> {
         break
     }
     blocks
+}
+
+@derive(Copy)
+priv struct Between { priv start: u64, priv end: u64 }
+
+/// The marks of a spoiler that opens after `at` and has the code block at `fence` inside it.
+priv fn fenced_spoiler(source: str, at: u64, fence: u64) -> Option<Between> {
+    let open: Option<u64> = .None
+    let next = find_bars(source, at, fence)
+    while next is Some(found) {
+        open = if open is Some(_) { Option<u64>.None } else { Option.Some(found) }
+        next = find_bars(source, found + 2, fence)
+    }
+    let start = open ?? return .None
+    let end = find_bars(source, fence, source.len()) ?? return .None
+    .Some(Between { start: start, end: end })
+}
+
+/// The next `||` that isn't escaped or inside code.
+priv fn find_bars(source: str, from: u64, to: u64) -> Option<u64> {
+    let at = from
+    while at + 1 < to {
+        let c = source.byte(at)
+        if c == '|' && source.byte(at + 1) == '|' { return .Some(at) }
+        if c == '`' {
+            let ticks = count(source, '`', at, to)
+            at = if closing_ticks(source, at + ticks, to, ticks) is Some(end) { end + ticks } else { at + ticks }
+        } else { at += if c == '\\' { 2 } else { 1 } }
+    }
+    .None
 }
 
 /// The text alone, on one line, for a preview. `people` gives the names of mentions.

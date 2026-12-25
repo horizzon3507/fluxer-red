@@ -178,6 +178,7 @@ fn faint(words: &str, k: &Kit) -> El {
 
 fn block(s: &State, message: &Message, block: &Block, k: &Kit) -> El {
     let words = runs(s, message, &block.runs, k);
+    let covered = block.runs.iter().any(|run| run.is(Run::SPOILER)) && !is_revealed(s, message);
     let indent = 18.0 * block.level as f32;
     match block.kind {
         BlockKind::Text => words.font(k.ty.body),
@@ -216,6 +217,7 @@ fn block(s: &State, message: &Message, block: &Block, k: &Kit) -> El {
                 )
                 .child(words.font(k.ty.body).grow(1.0).min_w(0.0))
         }
+        BlockKind::Code if covered => words.font(k.ty.body),
         BlockKind::Code => {
             let code = block.runs.iter().map(|run| run.text.as_str());
             col()
@@ -234,6 +236,12 @@ fn block(s: &State, message: &Message, block: &Block, k: &Kit) -> El {
                 )
         }
     }
+}
+
+/// Whether the spoilers of the message are open.
+fn is_revealed(s: &State, message: &Message) -> bool {
+    let chat = s.chat.as_ref();
+    chat.is_some_and(|chat| chat.revealed.contains(&message.id))
 }
 
 /// What a press on part of a message does. It goes through the text as a string.
@@ -264,10 +272,7 @@ impl<'a> Press<'a> {
 }
 
 fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit) -> El {
-    let revealed = s
-        .chat
-        .as_ref()
-        .is_some_and(|chat| chat.revealed.contains(&message.id));
+    let revealed = is_revealed(s, message);
     let mut words = String::new();
     let mut spans = Vec::new();
     let mut links = Vec::new();
