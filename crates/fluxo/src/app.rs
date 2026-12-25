@@ -75,7 +75,7 @@ impl State {
                 Effect::Open(_) => {}
             }
         }
-        self.follow_home();
+        self.follow_home(tx);
     }
 
     pub fn directory(&self) -> Option<&Directory> {
@@ -89,7 +89,7 @@ impl State {
     }
 
     /// Opens the messages of the channel on the screen, or closes them if there is none.
-    pub fn follow_home(&mut self) {
+    pub fn follow_home(&mut self, tx: &mut Tx) {
         let open = self
             .directory()
             .and_then(|directory| self.home.channel(directory))
@@ -98,6 +98,8 @@ impl State {
         if self.chat.as_ref().map(|chat| &chat.channel) == open.as_ref() {
             return;
         }
+        // The messages of one channel must not fade out under the name of another.
+        tx.instant();
         let Session::SignedIn { account, .. } = &self.session else {
             self.chat = None;
             if let Some(service) = &mut self.service {
@@ -120,7 +122,9 @@ impl State {
         if let Some(chat) = &mut self.chat
             && chat.attempt == attempt
         {
-            if matches!(news, RoomNews::Older(_)) {
+            if chat.page().is_none() {
+                tx.instant();
+            } else if matches!(news, RoomNews::Older(_)) {
                 // Rows that grew in would push the ones below out of the screen for a moment.
                 tx.instant();
                 if let Some(message) = chat.reading_place() {
@@ -137,14 +141,14 @@ impl State {
         }
     }
 
-    pub fn go_to_channel(&mut self, id: &str) {
+    pub fn go_to_channel(&mut self, id: &str, tx: &mut Tx) {
         let found = self
             .directory()
             .and_then(|directory| find_channel(directory, id));
         if let Some((community, _)) = found {
             let community = community.map(str::to_owned);
             self.home.open(community, id.to_owned());
-            self.follow_home();
+            self.follow_home(tx);
         }
     }
 }
@@ -613,6 +617,30 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_leaves_nothing_behind_when_another_opens() {
+        let mut rt = reading(1);
+        let (x, y) = rt.find("direct").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert!(rt.presented("60").is_none());
+        press(&mut rt, "channel-200");
+        rt.update(|s, tx| {
+            let messages = vec![chat::sample("900", "Oi")];
+            let page = Page {
+                messages,
+                more: false,
+            };
+            tell(s, tx, RoomNews::Page(page));
+        });
+        settle(&mut rt);
+        assert!(rt.presented("900").is_some());
+        rt.update(|s, tx| s.go_to_channel("201", tx));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.presented("900").is_none());
+    }
+
+    #[test]
     fn the_page_follows_the_channel_on_the_screen() {
         let mut rt = at_home();
         let channel = |rt: &Runtime<State>| rt.state.chat.as_ref().map(|c| c.channel.clone());
@@ -626,7 +654,7 @@ mod tests {
         assert!(rt.state.chat.as_ref().unwrap().page().is_none());
         press(&mut rt, "channel-104");
         assert_eq!(channel(&rt), None);
-        rt.update(|s, _| s.go_to_channel("200"));
+        rt.update(|s, tx| s.go_to_channel("200", tx));
         assert_eq!(channel(&rt).as_deref(), Some("200"));
         press(&mut rt, "sign-out");
         assert_eq!(channel(&rt), None);

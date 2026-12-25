@@ -367,7 +367,7 @@ fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit) -> El {
                 chat.revealed.push(message.to_owned());
             }
         }
-        Some(Press::GoTo(channel)) => s.go_to_channel(channel),
+        Some(Press::GoTo(channel)) => s.go_to_channel(channel, tx),
         None => {}
     })
 }

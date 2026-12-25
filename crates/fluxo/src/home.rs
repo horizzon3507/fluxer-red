@@ -198,9 +198,9 @@ fn tile(
         .help(label)
         .focusable(true)
         .focus_ring(2.0, 2.0, k.c.border_focus)
-        .on_press(move |s: &mut State, _: &mut Tx| {
+        .on_press(move |s: &mut State, tx: &mut Tx| {
             s.home.go_to(place.clone());
-            s.follow_home();
+            s.follow_home(tx);
         })
         .child(text(letters.to_owned()).font(k.ty.ui_medium).color(ink))
 }
@@ -234,7 +234,7 @@ fn channels(
                 .on_select(move |s: &mut State, tx: &mut Tx| {
                     if !link {
                         s.home.open(place.clone(), id.clone());
-                        s.follow_home();
+                        s.follow_home(tx);
                     } else if url.starts_with("https://") || url.starts_with("http://") {
                         let _ = tx.open_url(&url);
                     }
