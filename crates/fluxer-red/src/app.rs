@@ -167,7 +167,9 @@ impl State {
             return;
         };
         let (token, me) = (account.token.clone(), account.user.id.clone());
-        let cached = open.as_deref().and_then(|channel| self.recent.take(channel));
+        let cached = open
+            .as_deref()
+            .and_then(|channel| self.recent.take(channel));
         if let Some(previous) = self.chat.take() {
             self.recent.save(previous);
         }
@@ -917,7 +919,15 @@ mod tests {
     #[test]
     fn a_recent_channel_reopens_without_waiting() {
         let mut rt = reading(1);
-        let original_len = rt.state.chat.as_ref().unwrap().page().unwrap().messages.len();
+        let original_len = rt
+            .state
+            .chat
+            .as_ref()
+            .unwrap()
+            .page()
+            .unwrap()
+            .messages
+            .len();
         assert!(rt.presented("60").is_some());
 
         // Switching to another channel caches the previous one.
@@ -942,7 +952,14 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(rt.state.chat.as_ref().unwrap().fresh);
         assert_eq!(
-            rt.state.chat.as_ref().unwrap().page().unwrap().messages.len(),
+            rt.state
+                .chat
+                .as_ref()
+                .unwrap()
+                .page()
+                .unwrap()
+                .messages
+                .len(),
             original_len + 1
         );
     }

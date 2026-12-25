@@ -79,7 +79,10 @@ fn row_version(
                     .directory()
                     .and_then(|directory| find_channel(directory, &run.target))
                     .map(|(community, ch)| {
-                        (home::channel_name(ch, community.is_some()), home::can_open(ch))
+                        (
+                            home::channel_name(ch, community.is_some()),
+                            home::can_open(ch),
+                        )
                     });
                 target.hash(&mut h);
             }
@@ -642,6 +645,10 @@ mod tests {
             page.messages.remove(removed_idx);
         });
         rt.frame(1.0 / 60.0);
-        assert_eq!(builds(), 1, "only grouped successor {successor_id} should rebuild");
+        assert_eq!(
+            builds(),
+            1,
+            "only grouped successor {successor_id} should rebuild"
+        );
     }
 }
