@@ -39,6 +39,8 @@ test "mentions, emoji and links" {
 test "an address can end in any letter" {
     assert sketch("https://a.b/café.") == "text0[https://a.b/café/0:link>https://a.b/café ./0 ]"
     assert sketch("<https://a.b/日本>") == "text0[https://a.b/日本/0:link>https://a.b/日本 ]"
+    assert sketch("<https://a.b/x_.> https://a.b/x_") == "text0[https://a.b/x_./0:link>https://a.b/x_.  /0 https://a.b/x_/0:link>https://a.b/x_ ]"
+    assert sketch("__https://a.b/x__ ||https://a.b||") == "text0[https://a.b/x/4:link>https://a.b/x  /0 https://a.b/16:link>https://a.b ]"
 }
 
 test "blocks take whole lines" {

@@ -316,7 +316,8 @@ priv fn read_special(source: str, at: u64, to: u64) -> Option<Special> {
             if has_at(source, name, at, to) { return special("everyone", move name.clone(), "", at + name.len()) }
         }
     }
-    if c == 'h' && (at == 0 || !is_name(source.byte(at - 1))) {
+    // An underscore before it can be a mark.
+    if c == 'h' && (at == 0 || source.byte(at - 1) == '_' || !is_name(source.byte(at - 1))) {
         let end = address_end(source, at, to)
         if end > at { return special("link", move source[at..end].clone(), move source[at..end].clone(), end) }
     }
@@ -345,7 +346,8 @@ priv fn read_angle(source: str, at: u64, to: u64) -> Option<Special> {
     if inside.starts_with("#") && is_id(inside[1..inside.len()]) {
         return special("channel", "", move inside[1..inside.len()].clone(), end)
     }
-    if inside.starts_with("http") && address_end(source, at + 1, close) == close {
+    // The brackets already say where the address ends.
+    if is_address(source, at + 1, close) && !has_space(inside) {
         return special("link", move inside.clone(), move inside.clone(), end)
     }
     let skip: u64 = if inside.starts_with("a:") { 2 } else if inside.starts_with(":") { 1 } else { 0 }
@@ -407,7 +409,14 @@ priv fn address_end(source: str, at: u64, to: u64) -> u64 {
 }
 
 priv fn ends_sentence(c: u8) -> bool {
-    c == '.' || c == ',' || c == ':' || c == ';' || c == '!' || c == '?' || c == '\'' || c == '"' || c == '*' || c == '_' || c == '~' || c == '|'
+    c == '.' || c == ',' || c == ':' || c == ';' || c == '!' || c == '?' || c == '\'' || c == '"'
+}
+
+priv fn has_space(text: str) -> bool {
+    for i in 0..text.len() {
+        if is_space(text.byte(i)) || text.byte(i) == '<' { return true }
+    }
+    false
 }
 
 priv fn closing_ticks(source: str, from: u64, to: u64, ticks: u64) -> Option<u64> {
