@@ -4,6 +4,7 @@ use std::ffi::{CStr, c_char};
 
 use crate::{CoreError, Focus};
 
+#[cfg_attr(windows, link(name = "fluxo_blood", kind = "raw-dylib"))]
 unsafe extern "C" {
     fn fluxo_read_envelope(
         frame: *const u8,
