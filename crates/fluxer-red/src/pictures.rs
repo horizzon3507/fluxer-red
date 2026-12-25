@@ -134,6 +134,7 @@ impl State {
                 }
                 self.show_pictures();
             }
+            FileNews::Asset { asset, image } => self.on_asset(asset, image),
             FileNews::Read {
                 channel,
                 files,

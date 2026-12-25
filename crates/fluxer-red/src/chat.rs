@@ -548,10 +548,15 @@ pub fn samples() -> Vec<Message> {
 }
 
 fn person(id: &str, name: &str) -> Person {
+    let avatar = match id {
+        "1" => "ava-marina",
+        "2" => "ava-bia",
+        _ => "",
+    };
     Person {
         id: id.into(),
         name: name.into(),
-        avatar: String::new(),
+        avatar: avatar.into(),
     }
 }
 

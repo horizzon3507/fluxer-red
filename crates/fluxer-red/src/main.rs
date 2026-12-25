@@ -2,6 +2,7 @@
 
 mod alerts;
 mod app;
+mod avatars;
 mod chat;
 mod compose;
 mod home;

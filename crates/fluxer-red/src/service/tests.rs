@@ -378,6 +378,33 @@ fn an_image_comes_ready_to_be_drawn_and_a_file_that_is_not_one_does_not() {
 }
 
 #[test]
+fn an_icon_or_avatar_comes_ready_and_an_unknown_one_does_not() {
+    let bench = Bench::new();
+    let fetch = |wanted: Asset| {
+        bench.service.asset(wanted.clone());
+        match bench.files.recv_timeout(Duration::from_secs(10)) {
+            Ok(FileNews::Asset { asset, image }) if asset == wanted => image,
+            _ => panic!("an answer about the asset"),
+        }
+    };
+    let icon = fetch(Asset::Icon {
+        community: "10".into(),
+        hash: "ico-fluxer".into(),
+    });
+    assert_eq!(icon.unwrap().size(), Some([960, 600]));
+    let avatar = fetch(Asset::Avatar {
+        user: "1".into(),
+        hash: "ava-marina".into(),
+    });
+    assert_eq!(avatar.unwrap().size(), Some([960, 600]));
+    let missing = fetch(Asset::Avatar {
+        user: "99".into(),
+        hash: "missing".into(),
+    });
+    assert!(missing.is_none());
+}
+
+#[test]
 fn files_are_read_and_the_ones_that_cannot_be_are_named() {
     let bench = Bench::new();
     let dir = std::env::temp_dir().join(format!("fluxer-red-files-{}", std::process::id()));

@@ -19,7 +19,7 @@ use rune_kit::{
 use crate::{
     alerts::count,
     app::State,
-    chat, login, people,
+    avatars, chat, login, people,
     session::{Account, Event},
 };
 
@@ -168,8 +168,12 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
     for c in &directory.communities {
         c.id.hash(&mut h);
         c.name.hash(&mut h);
+        c.icon.hash(&mut h);
         c.available.hash(&mut h);
         s.unread(&c.channels).hash(&mut h);
+        s.avatars
+            .version(avatars::community_asset(c).as_ref())
+            .hash(&mut h);
     }
     memo("rail", h.finish(), || {
         let direct = tile(
@@ -178,6 +182,7 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
             open.is_none(),
             true,
             s.unread(&directory.direct),
+            None,
             None,
             k,
         );
@@ -191,6 +196,7 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
                 c.available,
                 s.unread(&c.channels),
                 Some(c.id.clone()),
+                avatars::tile_icon(s, c, k),
                 k,
             )
         });
@@ -210,6 +216,7 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tile(
     key: &str,
     name: &str,
@@ -217,6 +224,7 @@ fn tile(
     available: bool,
     (unread, mentions): (bool, u64),
     place: Option<String>,
+    picture: Option<El>,
     k: &Kit,
 ) -> El {
     let letters = if place.is_some() {
@@ -234,11 +242,18 @@ fn tile(
         1 => label.push_str(", 1 menção"),
         _ => label.push_str(&format!(", {mentions} menções")),
     }
-    let (fill, ink) = if selected {
+    let has_picture = picture.is_some();
+    let (fill, ink) = if selected && !has_picture {
         (k.c.text_base, k.c.bg_base)
     } else {
         (k.c.bg_base, k.c.text_base)
     };
+    let border = if selected && has_picture {
+        (2.0, k.c.text_base)
+    } else {
+        (1.0, k.c.border_base)
+    };
+    let content = picture.unwrap_or_else(|| text(letters).font(k.ty.ui_medium).color(ink));
     let tile = col()
         .key(key.to_owned())
         .w(TILE)
@@ -247,7 +262,7 @@ fn tile(
         .center()
         .radius(k.radius.md)
         .fill(fill)
-        .border(1.0, k.c.border_base)
+        .border(border.0, border.1)
         .opacity(if available { 1.0 } else { 0.5 })
         .role("listitem")
         .a11y_selected(selected)
@@ -259,7 +274,7 @@ fn tile(
             s.home.go_to(place.clone());
             s.follow_home(tx);
         })
-        .child(text(letters).font(k.ty.ui_medium).color(ink));
+        .child(content);
     let mark = if mentions > 0 {
         row()
             .h(16.0)
@@ -301,6 +316,9 @@ fn channels(
     open.map(|c| c.id.as_str()).hash(&mut h);
     online.hash(&mut h);
     account.user.display_name().hash(&mut h);
+    s.avatars
+        .version(avatars::account_asset(&account.user).as_ref())
+        .hash(&mut h);
     for ch in list {
         ch.id.hash(&mut h);
         ch.kind.hash(&mut h);
@@ -308,6 +326,11 @@ fn channels(
         ch.url.hash(&mut h);
         ch.people.hash(&mut h);
         s.unread([ch]).hash(&mut h);
+        if community.is_none() && ch.kind != NOTES && ch.people.len() == 1 {
+            s.avatars
+                .version(avatars::person_asset(&ch.people[0]).as_ref())
+                .hash(&mut h);
+        }
     }
     memo("sidebar", h.finish(), || {
         let mut side = Sidebar::new().label("Canais").header(
@@ -325,7 +348,7 @@ fn channels(
                 let (id, url) = (channel.id.clone(), channel.url.clone());
                 let place = community.map(|c| c.id.clone());
                 let link = channel.kind == LINK;
-                let mut item = SidebarRow::new(name)
+                let mut item = SidebarRow::new(name.clone())
                     .selected(open.is_some_and(|open| open.id == channel.id))
                     .on_select(move |s: &mut State, tx: &mut Tx| {
                         if !link {
@@ -335,6 +358,12 @@ fn channels(
                             let _ = tx.open_url(&url);
                         }
                     });
+                if community.is_none() && channel.kind != NOTES {
+                    let asset = (channel.people.len() == 1)
+                        .then(|| avatars::person_asset(&channel.people[0]))
+                        .flatten();
+                    item = item.avatar(avatars::face(s, asset, &name, 16.0, k));
+                }
                 if channel.kind == VOICE {
                     item = item.detail("voz");
                 } else if link {
@@ -367,6 +396,13 @@ fn channels(
                 .items_center()
                 .gap(8.0)
                 .pl(8.0)
+                .child(avatars::face(
+                    s,
+                    avatars::account_asset(&account.user),
+                    account.user.display_name(),
+                    24.0,
+                    k,
+                ))
                 .child(
                     text(account.user.display_name().to_owned())
                         .key("name")

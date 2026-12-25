@@ -1,10 +1,12 @@
 //! Who is in the open channel.
 
-use fluxer_red_net::{Channel, Focus, MemberRow, Members};
+use std::ops::Range;
+
+use fluxer_red_net::{Asset, Channel, Focus, MemberRow, Members};
 use rune::{El, GrowthSpec, Icon, ScrollAnchor, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit, shell::PaneState};
 
-use crate::{app::State, chat::find_channel, home, login, message, session::Session};
+use crate::{app::State, avatars, chat::find_channel, home, login, message, session::Session};
 
 static PEOPLE: Icon = Icon {
     name: "fluxer-red-people",
@@ -40,6 +42,8 @@ pub struct People {
     late: bool,
     /// Where the messages were when the list took their place, unless it was at the end.
     place: Option<ScrollAnchor>,
+    /// Rows currently on screen in the member list.
+    visible: Range<usize>,
 }
 
 impl People {
@@ -54,6 +58,7 @@ impl People {
             asked: None,
             late: false,
             place: None,
+            visible: 0..0,
         }
     }
 
@@ -83,6 +88,64 @@ impl People {
     fn set(&mut self, mode: Mode) {
         self.mode = mode;
         self.pane.set_open(mode == Mode::Beside);
+    }
+
+    pub fn rows(&self) -> &[MemberRow] {
+        self.list.as_ref().map_or(&[], |list| &list.rows)
+    }
+
+    pub fn set_visible(&mut self, seen: Range<usize>) -> bool {
+        if self.visible == seen {
+            return false;
+        }
+        self.visible = seen;
+        true
+    }
+
+    /// Rows near the visible portion of the member list, for prioritized avatar loading.
+    pub fn visible_rows(&self) -> &[MemberRow] {
+        let rows = self.rows();
+        if rows.is_empty() {
+            return rows;
+        }
+        if self.visible.is_empty() {
+            return &rows[..rows.len().min(PAGE as usize)];
+        }
+        let start = self.visible.start.saturating_sub(NEAR).min(rows.len());
+        let end = self.visible.end.saturating_add(NEAR).min(rows.len());
+        &rows[start..end]
+    }
+
+    #[cfg(test)]
+    pub fn set_list(&mut self, list: Members) {
+        self.list = Some(list);
+    }
+
+    pub fn color_of(&self, user_id: &str) -> u64 {
+        self.rows()
+            .iter()
+            .find(|r| !r.status.is_empty() && r.id == user_id)
+            .map_or(0, |r| r.color)
+    }
+
+    pub fn sync_colors(
+        &mut self,
+        old: &fluxer_red_net::Community,
+        new: &fluxer_red_net::Community,
+    ) {
+        let Some(list) = &mut self.list else {
+            return;
+        };
+        for row in &mut list.rows {
+            if row.status.is_empty() {
+                continue;
+            }
+            if let Some(&color) = new.colors.get(&row.id) {
+                row.color = color;
+            } else if old.colors.contains_key(&row.id) {
+                row.color = 0;
+            }
+        }
     }
 }
 
@@ -139,6 +202,7 @@ impl State {
             return;
         }
         people.list = None;
+        people.visible = 0..0;
         people.late = false;
         people.place = None;
         let now = tx.clock();
@@ -213,20 +277,29 @@ pub fn view(s: &State, k: &Kit) -> El {
         .and_then(|chat| find_channel(s.directory()?, &chat.channel));
     // The server has no list for a group, but the app knows everyone in it.
     if let Some((None, group)) = channel {
-        let others = group
-            .people
-            .iter()
-            .map(|p| (&p.id, message::display_name(p)));
+        let others = group.people.iter().map(|p| {
+            (
+                p.id.as_str(),
+                message::display_name(p),
+                avatars::person_asset(p),
+            )
+        });
         // The server only names the others.
         let me = match &s.session {
             Session::SignedIn { account, .. } => Some(&account.user),
             _ => None,
         };
-        let me = me.map(|user| (&user.id, user.display_name()));
+        let me = me.map(|user| {
+            (
+                user.id.as_str(),
+                user.display_name(),
+                avatars::account_asset(user),
+            )
+        });
         let rows = me
             .into_iter()
             .chain(others)
-            .map(|(id, name)| person(id, name, None, k));
+            .map(|(id, name, asset)| person(s, id, name, None, asset, 0, k));
         return page.child(heading("Neste grupo", None, k)).child(
             col()
                 .key("people-rows")
@@ -290,12 +363,16 @@ pub fn view(s: &State, k: &Kit) -> El {
                             None => format!("gone-{i}").into(),
                         },
                         move |s: &State, i| match rows(s).get(i) {
-                            Some(one) => entry(one, &kit),
+                            Some(one) => entry(s, one, &kit),
                             None => row(),
                         },
                     )
                     .on_visible_rows(|s: &mut State, seen| {
+                        let moved = s.people.set_visible(seen.clone());
                         s.ask_people(seen.end);
+                        if moved {
+                            s.show_avatars();
+                        }
                         false
                     }),
             ),
@@ -306,14 +383,19 @@ fn rows(s: &State) -> &[MemberRow] {
     s.people.list.as_ref().map_or(&[], |list| &list.rows)
 }
 
-fn entry(one: &MemberRow, k: &Kit) -> El {
+fn entry(s: &State, one: &MemberRow, k: &Kit) -> El {
     if !one.status.is_empty() {
         let name = if one.name.is_empty() {
             "pessoa desconhecida"
         } else {
             &one.name
         };
-        return person(&one.id, name, Some(&one.status), k);
+        let community_id = s
+            .directory()
+            .and_then(|d| s.home.community(d))
+            .map_or("", |c| c.id.as_str());
+        let asset = avatars::member_asset(community_id, one);
+        return person(s, &one.id, name, Some(&one.status), asset, one.color, k);
     }
     let name = match one.id.as_str() {
         "online" => "Online",
@@ -341,7 +423,15 @@ fn heading(name: &str, count: Option<u64>, k: &Kit) -> El {
         )
 }
 
-fn person(id: &str, name: &str, status: Option<&str>, k: &Kit) -> El {
+fn person(
+    s: &State,
+    id: &str,
+    name: &str,
+    status: Option<&str>,
+    asset: Option<Asset>,
+    color: u64,
+    k: &Kit,
+) -> El {
     let (word, fill) = match status {
         Some("online") => ("online", k.c.success.icon),
         Some("idle") => ("ausente", k.c.warning.icon),
@@ -349,6 +439,11 @@ fn person(id: &str, name: &str, status: Option<&str>, k: &Kit) -> El {
         _ => ("offline", k.c.text_muted),
     };
     let away = status == Some("offline");
+    let ink = if away {
+        k.c.text_muted
+    } else {
+        avatars::role_color(color, k)
+    };
     let mut line = row()
         .key(format!("person-{id}"))
         .w_full()
@@ -357,7 +452,8 @@ fn person(id: &str, name: &str, status: Option<&str>, k: &Kit) -> El {
         .gap(8.0)
         .items_center()
         .role("listitem")
-        .label(status.map_or_else(|| name.to_owned(), |_| format!("{name}, {word}")));
+        .label(status.map_or_else(|| name.to_owned(), |_| format!("{name}, {word}")))
+        .child(avatars::face(s, asset, name, 24.0, k));
     if status.is_some() {
         let dot = row().w(8.0).h(8.0).radius(4.0).shrink_by(0.0).a11y_hidden();
         line = line.child(if away {
@@ -369,21 +465,21 @@ fn person(id: &str, name: &str, status: Option<&str>, k: &Kit) -> El {
     line.child(
         text(name.to_owned())
             .font(k.ty.ui)
-            .color(if away { k.c.text_muted } else { k.c.text_base })
+            .color(ink)
             .min_w(0.0)
             .truncate(),
     )
 }
 
 pub fn sample(s: &mut State, narrow: bool) {
-    let line = |id: &str, name: &str, status: &str, count| MemberRow {
+    let line = |id: &str, name: &str, status: &str, count, avatar: &str, color| MemberRow {
         id: id.into(),
         name: name.into(),
         status: status.into(),
         count,
-        avatar: String::new(),
+        avatar: avatar.into(),
         guild_avatar: String::new(),
-        color: 0,
+        color,
     };
     s.people.set(if narrow { Mode::Over } else { Mode::Beside });
     s.people.asked = Some(("102".into(), 1, 0.0));
@@ -393,14 +489,21 @@ pub fn sample(s: &mut State, narrow: bool) {
         online: 3,
         size: 8,
         rows: vec![
-            line("90", "Equipe", "", 1),
-            line("1", "Marina", "online", 0),
-            line("online", "", "", 2),
-            line("2", "Bia", "idle", 0),
-            line("5", "Maria Antonieta de Albuquerque Cavalcanti", "dnd", 0),
-            line("offline", "", "", 2),
-            line("3", "caio", "offline", 0),
-            line("4", "Davi", "offline", 0),
+            line("90", "Equipe", "", 1, "", 0),
+            line("1", "Marina", "online", 0, "ava-marina", 0xE06C75),
+            line("online", "", "", 2, "", 0),
+            line("2", "Bia", "idle", 0, "ava-bia", 0x61AFEF),
+            line(
+                "5",
+                "Maria Antonieta de Albuquerque Cavalcanti",
+                "dnd",
+                0,
+                "",
+                0x98C379,
+            ),
+            line("offline", "", "", 2, "", 0),
+            line("3", "caio", "offline", 0, "", 0),
+            line("4", "Davi", "offline", 0, "", 0),
         ],
     });
 }

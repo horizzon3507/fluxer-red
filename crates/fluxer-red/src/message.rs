@@ -11,7 +11,7 @@ use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use rune::{El, Link, Span, Tx, col, el, memo, rich, row, text};
 use rune_kit::Kit;
 
-use crate::{app::State, chat::find_channel, compose, home, pictures};
+use crate::{app::State, avatars, chat::find_channel, compose, home, pictures};
 
 #[cfg(test)]
 std::thread_local! {
@@ -91,6 +91,10 @@ fn row_version(
     for file in &message.files {
         s.pictures.version(&file.id).hash(&mut h);
     }
+    s.avatars
+        .version(avatars::person_asset(&message.author).as_ref())
+        .hash(&mut h);
+    s.role_color(&message.author.id).hash(&mut h);
     s.desk.hash_message_state(&message.id, &mut h);
     h.finish()
 }
@@ -132,6 +136,7 @@ fn build(
         words = words.child(answered(reply, k));
     }
     let author = display_name(&message.author);
+    let author_color = avatars::role_color(s.role_color(&message.author.id), k);
     if !goes_on {
         words = words.child(
             row()
@@ -142,7 +147,7 @@ fn build(
                     text(author.to_owned())
                         .key("author")
                         .font(k.ty.body_medium)
-                        .color(k.c.text_base)
+                        .color(author_color)
                         .truncate(),
                 )
                 .child(
@@ -177,7 +182,7 @@ fn build(
     let side = if goes_on {
         el().w(FACE).shrink_by(0.0)
     } else {
-        face(author, k)
+        avatars::face(s, avatars::person_asset(&message.author), author, FACE, k)
     };
     out.child(
         row()
@@ -195,23 +200,6 @@ fn build(
 /// Whether a person wrote it, and not the server.
 pub fn is_normal(message: &Message) -> bool {
     matches!(message.kind, DEFAULT | REPLY)
-}
-
-fn face(name: &str, k: &Kit) -> El {
-    col()
-        .w(FACE)
-        .h(FACE)
-        .shrink_by(0.0)
-        .center()
-        .radius(FACE / 2.0)
-        .fill(k.c.bg_deep)
-        .border(1.0, k.c.border_base)
-        .a11y_hidden()
-        .child(
-            text(home::initials(name))
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        )
 }
 
 fn day(name: &str, k: &Kit) -> El {
