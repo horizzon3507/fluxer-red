@@ -30,6 +30,7 @@ pub(crate) struct State {
     sessions: HashMap<String, Session>,
     sessions_made: usize,
     guilds: Vec<Value>,
+    direct: Vec<Value>,
     /// Milliseconds, as Hello says it.
     interval: u64,
     seen: Seen,
@@ -58,15 +59,46 @@ struct Session {
 
 impl Default for State {
     fn default() -> Self {
-        let guild = |id: &str, name: &str| json!({ "id": id, "properties": { "name": name } });
+        let guild = |id: &str, name: &str, channels: Value| json!({ "id": id, "properties": { "name": name }, "channels": channels });
+        let channel = |id: &str, kind: u64, name: &str, parent: Option<&str>, position: u64| json!({ "id": id, "type": kind, "name": name, "parent_id": parent, "position": position });
         Self {
             url: String::new(),
             sessions: HashMap::new(),
             sessions_made: 0,
             guilds: vec![
-                guild("10", "Fluxer em Português"),
-                guild("11", "Clube do Livro"),
-                guild("12", "Rust Brasil"),
+                guild(
+                    "10",
+                    "Fluxer em Português",
+                    json!([
+                        channel("100", 5, "avisos", None, 0),
+                        channel("101", 4, "Conversa", None, 1),
+                        channel("102", 0, "geral", Some("101"), 0),
+                        channel("103", 0, "ajuda", Some("101"), 1),
+                        channel("104", 2, "Sala de voz", Some("101"), 0),
+                        channel("105", 4, "Projetos", None, 2),
+                        channel("106", 0, "bots", Some("105"), 0),
+                        channel("107", 998, "Site do Fluxer", Some("105"), 1),
+                    ]),
+                ),
+                guild(
+                    "11",
+                    "Clube do Livro",
+                    json!([channel("110", 0, "leituras", None, 0)]),
+                ),
+                guild("12", "Rust Brasil", json!([])),
+            ],
+            direct: vec![
+                json!({
+                    "id": "200", "type": 1, "last_message_id": "900",
+                    "recipients": [{ "id": "2", "username": "bia", "global_name": "Bia" }],
+                }),
+                json!({
+                    "id": "201", "type": 3, "name": null, "last_message_id": "901",
+                    "recipients": [
+                        { "id": "3", "username": "caio", "global_name": null },
+                        { "id": "4", "username": "davi", "global_name": "Davi" },
+                    ],
+                }),
             ],
             interval: 41_250,
             seen: Seen::default(),
@@ -293,7 +325,7 @@ fn hear(message: &Value, state: &mut crate::State, session: &mut Option<(String,
                     "version": 1,
                     "user": crate::user(),
                     "guilds": gateway.guilds,
-                    "private_channels": [],
+                    "private_channels": gateway.direct,
                 }),
             );
             gateway.sessions.insert(id.clone(), new);

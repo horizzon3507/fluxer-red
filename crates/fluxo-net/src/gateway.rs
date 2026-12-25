@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use fluxo_core::{Close, Community, CoreError, Gateway, Step};
+use fluxo_core::{Close, CoreError, Directory, Gateway, Step};
 use tungstenite::{
     Error, HandshakeError, Message, WebSocket,
     client::IntoClientRequest,
@@ -32,8 +32,8 @@ const RATE_LIMITED: u16 = 4008;
 /// What changed on the live connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
-    /// Connected, with the communities as they are now.
-    Live(Vec<Community>),
+    /// Connected, with every place as it is now.
+    Live(Directory),
     /// The connection dropped, and another one is on the way.
     Down,
 }
@@ -187,8 +187,8 @@ fn connection(
                         due = Instant::now() + every;
                     }
                 }
-                Ok(Step::Ready | Step::Resumed | Step::Communities) => {
-                    tell(News::Live(gateway.communities()?));
+                Ok(Step::Ready | Step::Resumed | Step::Directory) => {
+                    tell(News::Live(gateway.directory()?));
                 }
                 Ok(Step::Reconnect) => {
                     return Ok(Outcome::Dropped {

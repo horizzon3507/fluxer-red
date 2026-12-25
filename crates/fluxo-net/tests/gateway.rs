@@ -52,7 +52,7 @@ impl Bench {
     /// The names in the next news, which has to be good.
     fn names(&self) -> Vec<String> {
         match self.next() {
-            News::Live(list) => list.into_iter().map(|c| c.name).collect(),
+            News::Live(list) => list.communities.into_iter().map(|c| c.name).collect(),
             News::Down => panic!("the connection dropped"),
         }
     }
@@ -90,7 +90,7 @@ fn a_drop_resumes_without_missing_an_event() {
     let mut names: Vec<String> = Vec::new();
     while names.len() != 2 || bench.mock.seen().resumes == 0 {
         if let News::Live(list) = bench.next() {
-            names = list.into_iter().map(|c| c.name).collect();
+            names = list.communities.into_iter().map(|c| c.name).collect();
         }
     }
     let seen = bench.mock.seen();
