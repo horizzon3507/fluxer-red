@@ -35,12 +35,13 @@ pub fn gateway_drop_abi(handle: u64) {
     let _ = std.hot.try_box_drop<Gateway>(handle)
 }
 
-/// Handles a frame and writes the heartbeat interval of a Hello to `interval`.
+/// Handles a frame that came at `now`, in milliseconds since 1970, and writes the heartbeat interval
+/// of a Hello to `interval`.
 /// Returns the step's number, -1 for text that isn't UTF-8 or -2 for a bad frame.
 @export("fluxo_gateway_receive")
-pub fn gateway_receive_abi(handle: u64, frame: [u8], mut interval: [u64]) -> i64 {
+pub fn gateway_receive_abi(handle: u64, now: u64, frame: [u8], mut interval: [u64]) -> i64 {
     let step = std.hot.with_box_mut<Gateway, Result<Step, i64>>(handle, |mut g: Gateway| -> Result<Step, i64> {
-        try { .Ok(receive(mut g, frame)?) } catch {
+        try { .Ok(receive(mut g, frame, now)?) } catch {
             std.Malformed { .. } => .Err(-1)
             std.json.Bad { .. } => .Err(-2)
         }
@@ -107,13 +108,25 @@ pub fn gateway_close_abi(handle: u64, code: u64) -> i64 {
     }
 }
 
-/// Writes the directory to `out` as JSON, in the order to show it. Returns its length as `fluxo_gateway_hail` does.
+/// Writes the directory to `out` as JSON, in the order to show it, with what is unread at `now`.
+/// Returns its length as `fluxo_gateway_hail` does.
 @export("fluxo_gateway_directory")
-pub fn gateway_directory_abi(handle: u64, mut out: [u8]) -> i64 {
+pub fn gateway_directory_abi(handle: u64, now: u64, mut out: [u8]) -> i64 {
     let directory = std.hot.with_box_mut<Gateway, str>(handle, |mut g: Gateway| -> str {
-        std.json.encode(arranged(g.directory))
+        g.reads.now = now
+        std.json.encode(arranged(g.directory, g.reads))
     })
     write_whole(directory, mut out)
+}
+
+/// Writes what the last frame wants the account to be told to `out` as JSON. Returns its length as
+/// `fluxo_gateway_hail` does, or 0 if there is nothing to tell.
+@export("fluxo_gateway_notice")
+pub fn gateway_notice_abi(handle: u64, mut out: [u8]) -> i64 {
+    let notice = std.hot.with_box_mut<Gateway, str>(handle, |mut g: Gateway| -> str {
+        if g.notice is Some(one) { std.json.encode(one) } else { "" }
+    })
+    write_whole(notice, mut out)
 }
 
 priv const ROOM: std.hot.BoxKey<Room> = std.hot.box_key<Room>()

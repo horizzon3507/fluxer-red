@@ -1,0 +1,130 @@
+namespace fluxo_core
+
+/// A moment in January 2027.
+priv const NOW: u64 = 1800000000000
+
+priv fn start(rest: str) -> Gateway fails { std.Malformed, std.json.Bad } {
+    let g = new_gateway()
+    let guild = "{\"id\":\"10\",\"joined_at\":\"2020-01-01T00:00:00Z\",\"properties\":{\"name\":\"Um\"},\"members\":[{\"user\":{\"id\":\"1\"},\"roles\":[\"70\"]}],\"channels\":[{\"id\":\"100\",\"type\":0,\"parent_id\":\"101\",\"last_message_id\":\"800\"},{\"id\":\"101\",\"type\":4}]}"
+    let direct = "{\"id\":\"200\",\"type\":1,\"last_message_id\":\"900\",\"recipients\":[{\"id\":\"2\",\"username\":\"bia\"}]}"
+    let ready = "{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"user\":{\"id\":\"1\"},\"guilds\":[$guild],\"private_channels\":[$direct]$rest}}"
+    let _ = receive(mut g, std.bytes.of_str(ready), NOW)?
+    g
+}
+
+priv const READ: str = ",\"read_states\":[{\"id\":\"100\",\"last_message_id\":\"800\"},{\"id\":\"200\",\"last_message_id\":\"900\",\"mention_count\":0}]"
+
+priv fn event(mut g: Gateway, name: str, body: str) -> Step fails { std.Malformed, std.json.Bad } {
+    receive(mut g, std.bytes.of_str("{\"op\":0,\"s\":2,\"t\":\"$name\",\"d\":$body}"), NOW)?
+}
+
+/// A message from someone else, with more fields in `rest`.
+priv fn say(mut g: Gateway, id: str, channel: str, rest: str) -> Step fails { std.Malformed, std.json.Bad } {
+    event(mut g, "MESSAGE_CREATE", "{\"id\":\"$id\",\"channel_id\":\"$channel\",\"content\":\"Oi **você**\",\"author\":{\"id\":\"2\",\"username\":\"bia\"}$rest}")?
+}
+
+/// Whether the channel of the community is unread and its mentions, then the same for the direct message.
+priv fn shown(g: Gateway) -> str {
+    let all = arranged(g.directory, g.reads)
+    let out = ""
+    for channel in all.communities[0].channels {
+        if channel.id == "100" { out = "${channel.unread} ${channel.mentions}" }
+    }
+    "$out ${all.direct[0].unread} ${all.direct[0].mentions}"
+}
+
+test "what was read comes with the session and moves with it" {
+    let g = start(READ)?
+    assert shown(g) == "false 0 false 0"
+    assert say(mut g, "801", "100", "")? == .Directory
+    assert shown(g) == "true 0 false 0"
+    assert say(mut g, "802", "100", "")? == .Event
+    assert say(mut g, "901", "200", "")? == .Directory
+    assert shown(g) == "true 0 true 1"
+    assert event(mut g, "MESSAGE_ACK", "{\"channel_id\":\"200\",\"message_id\":\"901\",\"mention_count\":0}")? == .Directory
+    assert shown(g) == "true 0 false 0"
+    assert event(mut g, "MESSAGE_CREATE", "{\"id\":\"803\",\"channel_id\":\"100\",\"author\":{\"id\":\"1\"}}")? == .Directory
+    assert shown(g) == "false 0 false 0"
+    assert g.notice is .None
+    assert event(mut g, "PASSIVE_UPDATES", "{\"guild_id\":\"10\",\"channels\":{\"100\":\"804\"}}")? == .Directory
+    assert shown(g) == "true 0 false 0"
+}
+
+test "a channel never read is only unread after the account joined" {
+    let g = start("")?
+    assert shown(g) == "false 0 true 0"
+    let _ = say(mut g, "1400000000000000000", "100", "")?
+    assert shown(g) == "true 0 true 0"
+}
+
+test "mentions count unless the account silenced them" {
+    let g = start(READ)?
+    let _ = say(mut g, "801", "100", ",\"mentions\":[{\"id\":\"1\",\"username\":\"marina\"}]")?
+    let _ = say(mut g, "802", "100", ",\"mention_roles\":[\"70\"]")?
+    let _ = say(mut g, "803", "100", ",\"mention_roles\":[\"71\"]")?
+    let _ = say(mut g, "804", "100", ",\"mention_everyone\":true")?
+    assert shown(g) == "true 3 false 0"
+    let _ = event(mut g, "USER_GUILD_SETTINGS_UPDATE", "{\"guild_id\":\"10\",\"suppress_everyone\":true,\"suppress_roles\":true,\"version\":2}")?
+    let _ = say(mut g, "805", "100", ",\"mention_everyone\":true,\"mention_roles\":[\"70\"]")?
+    assert shown(g) == "true 3 false 0"
+    // An older change that comes late.
+    let _ = event(mut g, "USER_GUILD_SETTINGS_UPDATE", "{\"guild_id\":\"10\",\"version\":1}")?
+    let _ = say(mut g, "806", "100", ",\"mention_everyone\":true")?
+    assert shown(g) == "true 3 false 0"
+}
+
+test "a mute hides what is unread until it ends" {
+    let g = start(READ)?
+    let _ = event(mut g, "USER_GUILD_SETTINGS_UPDATE", "{\"guild_id\":\"10\",\"channel_overrides\":{\"101\":{\"muted\":true,\"mute_config\":{\"end_time\":\"2030-01-01T00:00:00Z\"}}}}")?
+    let _ = say(mut g, "801", "100", "")?
+    assert shown(g) == "false 0 false 0"
+    assert g.notice is .None
+    let _ = say(mut g, "802", "100", ",\"mentions\":[{\"id\":\"1\"}]")?
+    assert shown(g) == "false 1 false 0"
+    assert g.notice is .Some(_)
+    g.reads.now = 2000000000000
+    assert shown(g) == "true 1 false 0"
+}
+
+test "a notice follows the level of the place" {
+    let g = start(READ)?
+    let _ = say(mut g, "801", "100", "")?
+    if g.notice is Some(notice) {
+        assert notice.author == "bia"
+        assert notice.text == "Oi você"
+        assert notice.channel == "100"
+    } else { assert false }
+    let _ = event(mut g, "TYPING_START", "{}")?
+    assert g.notice is .None
+    // Seen already, sent quietly, or not written by a person.
+    let _ = say(mut g, "800", "100", "")?
+    assert g.notice is .None
+    let _ = say(mut g, "802", "100", ",\"flags\":4096")?
+    assert g.notice is .None
+    let _ = say(mut g, "803", "100", ",\"type\":7")?
+    assert g.notice is .None
+    let _ = event(mut g, "USER_GUILD_SETTINGS_UPDATE", "{\"guild_id\":\"10\",\"message_notifications\":2,\"channel_overrides\":{\"100\":{\"message_notifications\":1}}}")?
+    let _ = say(mut g, "804", "100", "")?
+    assert g.notice is .None
+    let _ = say(mut g, "805", "100", ",\"mentions\":[{\"id\":\"1\"}]")?
+    assert g.notice is .Some(_)
+    let _ = event(mut g, "RELATIONSHIP_ADD", "{\"id\":\"2\",\"type\":2}")?
+    let _ = say(mut g, "902", "200", "")?
+    assert g.notice is .None
+    let _ = event(mut g, "RELATIONSHIP_REMOVE", "{\"id\":\"2\"}")?
+    let _ = say(mut g, "903", "200", "")?
+    assert g.notice is .Some(_)
+}
+
+test "a large community only tells of mentions unless the account chose more" {
+    let g = start(READ)?
+    let _ = event(mut g, "GUILD_SYNC", "{\"id\":\"10\",\"member_count\":251,\"properties\":{\"name\":\"Um\"}}")?
+    let _ = say(mut g, "801", "100", "")?
+    assert g.notice is .None
+    // The roles from before are still known.
+    let _ = say(mut g, "802", "100", ",\"mention_roles\":[\"70\"]")?
+    assert g.notice is .Some(_)
+    let _ = event(mut g, "GUILD_MEMBER_UPDATE", "{\"guild_id\":\"10\",\"user\":{\"id\":\"1\"},\"roles\":[]}")?
+    let _ = say(mut g, "803", "100", ",\"mention_roles\":[\"70\"]")?
+    assert g.notice is .None
+}

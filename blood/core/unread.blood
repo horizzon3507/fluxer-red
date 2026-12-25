@@ -1,0 +1,363 @@
+/// What the account has read, what mentions it and what is worth a notification.
+namespace fluxo_core
+
+/// How far the account has read in a channel.
+@derive(std.Json)
+pub struct Mark { pub seen: str, pub mentions: u64 }
+
+/// How loud a community or a channel is.
+@derive(std.Json)
+pub struct Volume {
+    pub level: u64
+    pub muted: bool
+    /// When the mute ends, as the server writes it, or empty when it doesn't.
+    pub until: str
+}
+
+/// The account's notification settings in a community, or for direct messages.
+@derive(std.Json)
+pub struct Rules {
+    pub volume: Volume
+    pub no_everyone: bool
+    pub no_roles: bool
+    pub version: u64
+    pub channels: std.Map<str, Volume>
+}
+
+@derive(std.Json)
+pub struct Reads {
+    /// The account's own ID.
+    pub me: str
+    pub marks: std.Map<str, Mark>
+    /// By community, with direct messages under an empty ID.
+    pub rules: std.Map<str, Rules>
+    pub blocked: Vec<str>
+    /// The caller's clock, in milliseconds since 1970.
+    pub now: u64
+}
+
+/// A new message to tell the account about.
+@derive(std.Json)
+pub struct Notice {
+    pub id: str
+    pub channel: str
+    pub author: str
+    pub text: str
+}
+
+priv const ALL: u64 = 0
+priv const NOTHING: u64 = 2
+priv const INHERIT: u64 = 3
+priv const BLOCKED: u64 = 2
+/// The message flag of one sent without a notification.
+priv const SILENT: u64 = 4096
+/// Snowflakes count from here, in milliseconds since 1970.
+priv const EPOCH: u64 = 1420070400000
+
+@derive(std.Json)
+priv struct WireMute { priv end_time: Option<str> }
+
+@derive(std.Json)
+priv struct WireVolume {
+    priv message_notifications: Option<u64>
+    priv muted: Option<bool>
+    priv mute_config: Option<WireMute>
+}
+
+@derive(std.Json)
+priv struct WireRules {
+    priv guild_id: Option<str>
+    priv message_notifications: Option<u64>
+    priv muted: Option<bool>
+    priv mute_config: Option<WireMute>
+    priv suppress_everyone: Option<bool>
+    priv suppress_roles: Option<bool>
+    priv version: Option<u64>
+    priv channel_overrides: Option<std.Map<str, WireVolume>>
+}
+
+@derive(std.Json)
+priv struct WireRulesFrame { priv d: WireRules }
+
+@derive(std.Json)
+priv struct WireMark { priv id: str, priv mention_count: Option<u64>, priv last_message_id: Option<str> }
+
+@derive(std.Json)
+priv struct Relationship { priv id: str, @std.Json(rename: "type") priv kind: Option<u64> }
+
+@derive(std.Json)
+priv struct RelationshipFrame { priv d: Relationship }
+
+@derive(std.Json)
+priv struct ReadsReady {
+    priv user: Option<WireUser>
+    priv read_states: Option<Vec<WireMark>>
+    priv user_guild_settings: Option<Vec<WireRules>>
+    priv relationships: Option<Vec<Relationship>>
+}
+
+@derive(std.Json)
+priv struct ReadsReadyFrame { priv d: ReadsReady }
+
+@derive(std.Json)
+priv struct Ack { priv channel_id: str, priv message_id: str, priv mention_count: Option<u64> }
+
+@derive(std.Json)
+priv struct AckFrame { priv d: Ack }
+
+@derive(std.Json)
+priv struct Passive { priv guild_id: str, priv channels: Option<std.Map<str, str>> }
+
+@derive(std.Json)
+priv struct PassiveFrame { priv d: Passive }
+
+@derive(std.Json)
+priv struct Incoming {
+    priv id: str
+    priv channel_id: str
+    priv author: Option<WireUser>
+    priv content: Option<str>
+    priv mentions: Option<Vec<WireUser>>
+    priv mention_roles: Option<Vec<str>>
+    priv mention_everyone: Option<bool>
+    priv mention_here: Option<bool>
+    @std.Json(rename: "type") priv kind: Option<u64>
+    priv flags: Option<u64>
+}
+
+@derive(std.Json)
+priv struct IncomingFrame { priv d: Incoming }
+
+pub fn new_reads() -> Reads {
+    Reads { me: "", marks: std.Map.new(), rules: std.Map.new(), blocked: Vec.new(), now: 0 }
+}
+
+/// Reads everything from a Ready.
+pub fn read_reads(frame: str, now: u64) -> Reads fails { std.json.Bad } {
+    let ready = std.json.decode<ReadsReadyFrame>(frame)?
+    let reads = new_reads()
+    reads.now = now
+    if ready.d.user is Some(user) { reads.me = user.id.clone() }
+    if ready.d.read_states is Some(states) {
+        for state in states {
+            let mark = Mark { seen: (state.last_message_id ?? "").clone(), mentions: state.mention_count ?? 0 }
+            reads.marks.insert(state.id.clone(), move mark)
+        }
+    }
+    if ready.d.user_guild_settings is Some(settings) {
+        for one in settings { put_rules(mut reads, one) }
+    }
+    if ready.d.relationships is Some(people) {
+        for one in people {
+            if (one.kind ?? 0) == BLOCKED { reads.blocked.push(one.id.clone()) }
+        }
+    }
+    reads
+}
+
+priv fn put_rules(mut reads: Reads, wire: WireRules) {
+    let guild = (wire.guild_id ?? "").clone()
+    let version = wire.version ?? 0
+    if reads.rules.lookup(guild) is Some(old) {
+        if old.version > version { return }
+    }
+    let channels: std.Map<str, Volume> = std.Map.new()
+    if wire.channel_overrides is Some(overrides) {
+        overrides.for_each(|id: str, one: WireVolume| {
+            channels.insert(id.clone(), volume(one.message_notifications, one.muted, one.mute_config))
+        })
+    }
+    reads.rules.insert(guild, Rules {
+        volume: volume(wire.message_notifications, wire.muted, wire.mute_config)
+        no_everyone: wire.suppress_everyone ?? false
+        no_roles: wire.suppress_roles ?? false
+        version: version
+        channels: move channels
+    })
+}
+
+priv fn volume(level: Option<u64>, muted: Option<bool>, mute: Option<WireMute>) -> Volume {
+    let until = ""
+    if mute is Some(config) { until = (config.end_time ?? "").clone() }
+    Volume { level: level ?? INHERIT, muted: muted ?? false, until: until }
+}
+
+/// Applies one event about what was read or how loud a place is. Returns false for any other.
+pub fn update_reads(mut reads: Reads, mut directory: Directory, event: str, frame: str) -> bool fails { std.json.Bad } {
+    if event == "MESSAGE_ACK" {
+        let ack = std.json.decode<AckFrame>(frame)?
+        let mark = Mark { seen: ack.d.message_id.clone(), mentions: ack.d.mention_count ?? 0 }
+        reads.marks.insert(ack.d.channel_id.clone(), move mark)
+        true
+    } else if event == "USER_GUILD_SETTINGS_UPDATE" {
+        let changed = std.json.decode<WireRulesFrame>(frame)?
+        put_rules(mut reads, changed.d)
+        true
+    } else if event == "RELATIONSHIP_ADD" || event == "RELATIONSHIP_UPDATE" || event == "RELATIONSHIP_REMOVE" {
+        let changed = std.json.decode<RelationshipFrame>(frame)?
+        reads.blocked.retain(|id: str| -> bool { id != changed.d.id })
+        if event != "RELATIONSHIP_REMOVE" && (changed.d.kind ?? 0) == BLOCKED {
+            reads.blocked.push(changed.d.id.clone())
+        }
+        false
+    } else if event == "PASSIVE_UPDATES" {
+        let news = std.json.decode<PassiveFrame>(frame)?
+        let changed = false
+        if find(directory.communities, news.d.guild_id) is Some(at) {
+            if news.d.channels is Some(newest) {
+                for channel in mut directory.communities[at].channels {
+                    if newest.lookup(channel.id) is Some(id) {
+                        if compare_ids(channel.last, id) == .Less {
+                            channel.last = id.clone()
+                            changed = true
+                        }
+                    }
+                }
+            }
+        }
+        changed
+    } else {
+        false
+    }
+}
+
+/// Counts a new message and returns the notice for it, if the account wants one.
+pub fn take_message(mut reads: Reads, directory: Directory, frame: str) -> Option<Notice> fails { std.json.Bad } {
+    let message = std.json.decode<IncomingFrame>(frame)?.d
+    let mark = reads.marks.lookup(message.channel_id) ?? Mark { seen: "", mentions: 0 }
+    if mark.seen != "" && compare_ids(message.id, mark.seen) != .Greater { return .None }
+    let author = if message.author is Some(user) { person(user) } else { return .None }
+    if author.id == reads.me {
+        reads.marks.insert(message.channel_id.clone(), Mark { seen: message.id.clone(), mentions: 0 })
+        return .None
+    }
+    for id in reads.blocked {
+        if id == author.id { return .None }
+    }
+    let guild = ""
+    let parent = ""
+    let roles: Vec<str> = Vec.new()
+    let usual = ALL
+    for community in directory.communities {
+        if find_channel(community.channels, message.channel_id) is Some(at) {
+            guild = community.id.clone()
+            parent = community.channels[at].parent.clone()
+            roles = community.roles.clone()
+            usual = community.level
+        }
+    }
+    let rules = reads.rules.lookup(guild)
+    let quiet = is_muted(reads, guild, parent, message.channel_id)
+    let named = mentions_me(message, reads.me, guild, roles, rules)
+    if named || (guild == "" && !quiet) {
+        mark.mentions += 1
+        reads.marks.insert(message.channel_id.clone(), mark.clone())
+    }
+    let level = level_of(rules, usual, parent, message.channel_id)
+    if level == NOTHING || !(named || (level == ALL && !quiet)) { return .None }
+    let kind = message.kind ?? 0
+    if (kind != 0 && kind != REPLY) || (message.flags ?? 0) & SILENT != 0 { return .None }
+    let people: Vec<Person> = Vec.new()
+    if message.mentions is Some(list) {
+        for one in list { people.push(person(one)) }
+    }
+    .Some(Notice {
+        id: message.id.clone()
+        channel: message.channel_id.clone()
+        author: author.name
+        text: plain_text(parse_markdown(message.content ?? ""), people)
+    })
+}
+
+priv fn mentions_me(message: Incoming, me: str, guild: str, roles: Vec<str>, rules: Option<Rules>) -> bool {
+    if message.mentions is Some(people) {
+        for one in people { if one.id == me { return true } }
+    }
+    if guild == "" { return false }
+    let no_everyone = false
+    let no_roles = false
+    if rules is Some(r) {
+        no_everyone = r.no_everyone
+        no_roles = r.no_roles
+    }
+    if !no_everyone && ((message.mention_everyone ?? false) || (message.mention_here ?? false)) { return true }
+    if no_roles { return false }
+    if message.mention_roles is Some(named) {
+        for one in named {
+            for mine in roles { if one == mine { return true } }
+        }
+    }
+    false
+}
+
+/// The channel's own level, or its category's, or the community's, or its usual one.
+priv fn level_of(rules: Option<Rules>, usual: u64, parent: str, channel: str) -> u64 {
+    if rules is Some(r) {
+        if r.channels.lookup(channel) is Some(own) { if own.level < INHERIT { return own.level } }
+        if r.channels.lookup(parent) is Some(above) { if above.level < INHERIT { return above.level } }
+        if r.volume.level < INHERIT { return r.volume.level }
+    }
+    usual
+}
+
+pub fn is_muted(reads: Reads, guild: str, parent: str, channel: str) -> bool {
+    if reads.rules.lookup(guild) is Some(r) {
+        if silent(r.volume, reads.now) { return true }
+        if r.channels.lookup(channel) is Some(own) { if silent(own, reads.now) { return true } }
+        if r.channels.lookup(parent) is Some(above) { return silent(above, reads.now) }
+    }
+    false
+}
+
+priv fn silent(volume: Volume, now: u64) -> bool {
+    if !volume.muted || volume.until == "" { return volume.muted }
+    try { instant(now)? < std.time.parse_rfc3339(volume.until)? } catch { std.Malformed { .. } => true }
+}
+
+/// Fills in what is unread in channels of the community `guild`, or in direct messages if it is empty.
+pub fn mark_channels(mut channels: Vec<Channel>, guild: str, joined: str, reads: Reads) {
+    let hidden = false
+    if reads.rules.lookup(guild) is Some(r) { hidden = guild != "" && r.volume.level == NOTHING }
+    for channel in mut channels {
+        // Text, announcements, and direct messages with others.
+        if channel.kind != 0 && channel.kind != 5 && channel.kind != 1 && channel.kind != 3 { continue }
+        let mark = reads.marks.lookup(channel.id) ?? Mark { seen: "", mentions: 0 }
+        channel.mentions = mark.mentions
+        channel.unread = !hidden
+            && !is_muted(reads, guild, channel.parent, channel.id)
+            && is_new(channel, mark, guild, joined)
+    }
+}
+
+/// Whether the newest message came after what was read, or after the account joined if it never read anything.
+priv fn is_new(channel: Channel, mark: Mark, guild: str, joined: str) -> bool {
+    if channel.last == "" { return false }
+    if mark.seen != "" { return compare_ids(mark.seen, channel.last) == .Less }
+    if guild == "" { return true }
+    try {
+        let sent = (std.num.parse_u64(channel.last)? >> 22) + EPOCH
+        std.time.parse_rfc3339(joined)? < instant(sent)?
+    } catch {
+        std.Malformed { .. } => false
+        std.Overflow { .. } => false
+    }
+}
+
+/// How many unread mentions a channel has and whether it shows as unread.
+pub fn standing(directory: Directory, reads: Reads, frame: str) -> (bool, u64) fails { std.json.Bad } {
+    let id = std.json.decode<NewMessageFrame>(frame)?.d.channel_id.clone()
+    for community in directory.communities {
+        if find_channel(community.channels, id) is Some(at) {
+            let one: Vec<Channel> = [community.channels[at].clone()]
+            mark_channels(mut one, community.id, community.joined, reads)
+            return (one[0].unread, one[0].mentions)
+        }
+    }
+    (false, 0)
+}
+
+/// The moment this many milliseconds after 1970 starts.
+priv fn instant(ms: u64) -> std.time.Timestamp fails { std.Malformed } {
+    let start = std.time.parse_rfc3339("1970-01-01T00:00:00Z")?
+    try { std.time.add(start, std.time.millis(ms.to_i64()))? } catch { std.Overflow { .. } => start }
+}

@@ -12,6 +12,9 @@ pub struct Gateway {
     pub waiting: bool
     /// Stays while there is no connection, until the next Ready.
     pub directory: Directory
+    pub reads: Reads
+    /// What the last frame wants the account to be told, if anything.
+    pub notice: Option<Notice>
 }
 
 /// What a frame asks of the caller.
@@ -90,13 +93,16 @@ priv struct Subscriptions { priv subscriptions: std.Map<str, Subscription> }
 priv struct SubscribeFrame { priv op: u64, priv d: Subscriptions }
 
 pub fn new_gateway() -> Gateway {
-    Gateway { session: "", seq: .None, waiting: false, directory: new_directory() }
+    Gateway { session: "", seq: .None, waiting: false, directory: new_directory(), reads: new_reads(), notice: .None }
 }
 
 /// Handles one frame. An event with a body that can't be read is skipped, because a Resume would
 /// only bring it back. A Ready like that fails, since there is no state without it.
-pub fn receive(mut gateway: Gateway, frame: [u8]) -> Step fails { std.Malformed, std.json.Bad } {
+/// `now` is in milliseconds since 1970.
+pub fn receive(mut gateway: Gateway, frame: [u8], now: u64) -> Step fails { std.Malformed, std.json.Bad } {
     let envelope = read_envelope(frame)?
+    gateway.reads.now = now
+    gateway.notice = .None
     match envelope.op {
         0 => {
             let event = envelope.t ?? ""
@@ -104,7 +110,8 @@ pub fn receive(mut gateway: Gateway, frame: [u8]) -> Step fails { std.Malformed,
             if event == "READY" {
                 let text = std.bytes.to_str(frame)?
                 let ready = std.json.decode<ReadyFrame>(text)?
-                gateway.directory = read_directory(text)?
+                gateway.reads = read_reads(text, now)?
+                gateway.directory = read_directory(text, gateway.reads.me)?
                 gateway.session = ready.d.session_id
                 step = .Ready
             } else if event == "RESUMED" {
@@ -112,8 +119,11 @@ pub fn receive(mut gateway: Gateway, frame: [u8]) -> Step fails { std.Malformed,
             } else {
                 let text = std.bytes.to_str(frame)?
                 let changed = try {
-                    update_communities(mut gateway.directory.communities, event, text)?
-                        || update_channels(mut gateway.directory, event, text)?
+                    if event == "MESSAGE_CREATE" { take_in(mut gateway, text)? } else {
+                        update_communities(mut gateway.directory.communities, event, text, gateway.reads.me)?
+                            || update_channels(mut gateway.directory, event, text)?
+                            || update_reads(mut gateway.reads, mut gateway.directory, event, text)?
+                    }
                 } catch {
                     std.json.Bad { .. } => false
                 }
@@ -139,6 +149,15 @@ pub fn receive(mut gateway: Gateway, frame: [u8]) -> Step fails { std.Malformed,
         }
         _ => .Idle
     }
+}
+
+/// Handles a new message. Returns whether the directory looks different.
+priv fn take_in(mut gateway: Gateway, text: str) -> bool fails { std.json.Bad } {
+    let before = standing(gateway.directory, gateway.reads, text)?
+    let moved = update_channels(mut gateway.directory, "MESSAGE_CREATE", text)?
+    gateway.notice = take_message(mut gateway.reads, gateway.directory, text)?
+    let after = standing(gateway.directory, gateway.reads, text)?
+    moved || before.0 != after.0 || before.1 != after.1
 }
 
 /// The first message on a connection: Resume if there is a session, or Identify.

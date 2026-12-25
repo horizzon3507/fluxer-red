@@ -6,7 +6,7 @@ mod room;
 
 use std::fmt;
 
-pub use gateway::{Channel, Close, Community, Directory, Gateway, Person, Step};
+pub use gateway::{Channel, Close, Community, Directory, Gateway, Notice, Person, Step};
 pub use room::{Block, BlockKind, Message, Page, Reply, Room, Run, RunKind};
 
 /// The fields shared by all gateway frames.

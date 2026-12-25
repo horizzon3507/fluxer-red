@@ -1,6 +1,6 @@
 //! The gateway protocol. `blood/core/gateway.blood` has the rules; this owns its handle.
 
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Deserialize;
 
@@ -56,6 +56,22 @@ pub struct Channel {
     pub url: String,
     /// The other people in a direct message.
     pub people: Vec<Person>,
+    /// The newest message, or empty.
+    pub last: String,
+    /// Something here is new to the account.
+    pub unread: bool,
+    /// How many unread messages are for the account.
+    pub mentions: u64,
+}
+
+/// A new message to tell the account about.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Notice {
+    pub id: String,
+    pub channel: String,
+    pub author: String,
+    /// On one line, with what spoilers hide left out.
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -88,7 +104,7 @@ impl Gateway {
 
     pub fn receive(&mut self, frame: &[u8]) -> Result<Step, CoreError> {
         let mut interval = [0];
-        Ok(match self.0.receive(frame, &mut interval)? {
+        Ok(match self.0.receive(now(), frame, &mut interval)? {
             0 => Step::Idle,
             1 => Step::Hello(Duration::from_millis(interval[0])),
             2 => Step::Beat,
@@ -118,8 +134,17 @@ impl Gateway {
     }
 
     pub fn directory(&mut self) -> Result<Directory, CoreError> {
-        let directory = whole(4096, |out| self.0.directory(out))?;
+        let directory = whole(4096, |out| self.0.directory(now(), out))?;
         serde_json::from_str(&directory).map_err(|_| CoreError::BadEnvelope)
+    }
+
+    /// What the last frame wants the account to be told, if anything.
+    pub fn notice(&mut self) -> Result<Option<Notice>, CoreError> {
+        let notice = whole(1024, |out| self.0.notice(out))?;
+        if notice.is_empty() {
+            return Ok(None);
+        }
+        serde_json::from_str(&notice).map_err(|_| CoreError::BadEnvelope)
     }
 
     /// A heartbeat, or `None` if the last one was never answered and the connection is dead.
@@ -140,6 +165,14 @@ impl Gateway {
             _ => Close::Outdated,
         })
     }
+}
+
+/// Milliseconds since 1970.
+fn now() -> u64 {
+    let since = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
 }
 
 #[cfg(test)]
@@ -216,6 +249,23 @@ mod tests {
         let communities = gateway.directory().unwrap().communities;
         assert_eq!(communities.len(), 500);
         assert_eq!(communities[499].name, "Olá \"499\" 🌱");
+    }
+
+    #[test]
+    fn a_new_message_comes_with_a_notice() {
+        let mut gateway = Gateway::new().unwrap();
+        let ready = br#"{"op":0,"s":1,"t":"READY","d":{"session_id":"abc","user":{"id":"1"},"guilds":[],"private_channels":[{"id":"200","type":1}]}}"#;
+        gateway.receive(ready).unwrap();
+        assert_eq!(gateway.notice(), Ok(None));
+        let text = "é".repeat(2000);
+        let message = format!(
+            r#"{{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{{"id":"900","channel_id":"200","content":"{text}","author":{{"id":"2","username":"bia"}}}}}}"#
+        );
+        assert_eq!(gateway.receive(message.as_bytes()), Ok(Step::Directory));
+        let notice = gateway.notice().unwrap().unwrap();
+        assert_eq!((notice.channel.as_str(), notice.text), ("200", text));
+        let direct = &gateway.directory().unwrap().direct[0];
+        assert_eq!((direct.unread, direct.mentions), (true, 1));
     }
 
     #[test]
