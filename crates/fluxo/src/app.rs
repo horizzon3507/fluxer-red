@@ -10,9 +10,10 @@ use rune_kit::{CopyButtonState, Kit, shell::is_sidebar_toggle};
 
 use crate::{
     chat::{self, Chat, find_channel},
+    compose::{self, Desk},
     home::{self, Home},
     login,
-    service::Service,
+    service::{Service, Write},
     session::{Account, Effect, Event, Link, Problem, Session},
 };
 
@@ -21,6 +22,7 @@ pub struct State {
     pub home: Home,
     /// The open channel, if there is one with messages.
     pub chat: Option<Chat>,
+    pub desk: Desk,
     pub zone: TimeZone,
     pub copied: CopyButtonState,
     seq: Seq,
@@ -34,6 +36,7 @@ impl State {
             session: Session::SignedOut { problem: None },
             home: Home::new(),
             chat: None,
+            desk: Desk::default(),
             zone: TimeZone::system(),
             copied: CopyButtonState::new(),
             seq: Seq::new(),
@@ -56,6 +59,7 @@ impl State {
         let effects = self.session.step(&mut self.seq, event);
         if !matches!(self.session, Session::SignedIn { .. }) {
             self.home.forget();
+            self.desk = Desk::default();
         }
         for effect in effects {
             if let Effect::Open(page) = &effect {
@@ -113,6 +117,9 @@ impl State {
         };
         let token = account.token.clone();
         self.chat = open.map(|channel| Chat::new(self.seq.next(), channel));
+        if let Some(chat) = &self.chat {
+            self.desk.open(&chat.channel);
+        }
         match (&mut self.service, &self.chat) {
             (Some(service), Some(chat)) => {
                 service.open_room(chat.attempt, chat.channel.clone(), token);
@@ -145,6 +152,14 @@ impl State {
         }
     }
 
+    pub fn write(&mut self, channel: String, write: Write) {
+        if let (Some(service), Session::SignedIn { account, .. }) =
+            (&mut self.service, &self.session)
+        {
+            service.write(account.token.clone(), channel, write);
+        }
+    }
+
     pub fn go_to_channel(&mut self, id: &str, tx: &mut Tx) {
         let found = self
             .directory()
@@ -164,7 +179,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         && let Link::Live(directory) | Link::Lost(directory) = link
     {
         let online = matches!(link, Link::Live(_));
-        return home::view(s, account, directory, online, &k, cx);
+        let page = home::view(s, account, directory, online, &k, cx);
+        let mut layer = Vec::new();
+        compose::overlays(s, &k, &mut layer);
+        return rune_kit::root(page, layer);
     }
     login::view(s, &k)
 }
@@ -220,6 +238,22 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
             }),
+            ("chat-mine", |s| {
+                in_channel(s);
+                let mut messages = chat::samples();
+                messages.push(chat::sample_of("1", "Marina", "5", "Minha **mensagem**"));
+                s.chat = Some(sample_chat(messages));
+            }),
+            ("chat-writing", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::sample(s);
+            }),
+            ("chat-deleting", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::sample_deletion(s);
+            }),
             ("chat-loading", |s| {
                 in_channel(s);
                 s.chat = Some(Chat::new(s.seq.next(), "102".into()));
@@ -259,6 +293,7 @@ pub fn spec() -> AppSpec<State> {
 fn in_channel(s: &mut State) {
     signed_in(s, "Marina", true, Link::Live(directory()));
     s.home.open(Some("10".into()), "102".into());
+    s.desk.open("102");
 }
 
 fn sample_chat(messages: Vec<Message>) -> Chat {

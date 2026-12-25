@@ -1,0 +1,63 @@
+//! Sends, edits and deletes messages.
+
+use serde_json::{Value, json};
+use ureq::http::Method;
+
+use crate::{Instance, NetError, Secret};
+
+/// A message to send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Draft {
+    /// The server sends a message once for each of these, for 5 minutes. A retry has to keep it.
+    pub nonce: String,
+    pub text: String,
+    /// The message it answers.
+    pub reply: Option<String>,
+}
+
+/// Each returns what happened as a frame of the live connection, for whoever reads the channel. So
+/// the change shows even while that connection is down.
+impl Instance {
+    pub fn send(&self, token: &Secret, channel: &str, draft: &Draft) -> Result<String, NetError> {
+        let mut body = json!({ "content": draft.text, "nonce": draft.nonce });
+        if let Some(id) = &draft.reply {
+            body["message_reference"] = json!({ "message_id": id });
+        }
+        let url = self.url(&format!("/channels/{channel}/messages"));
+        let sent: Value = self
+            .http
+            .json(Method::POST, &url, Some(token), Some(&body))?;
+        Ok(frame("MESSAGE_CREATE", &sent))
+    }
+
+    pub fn edit(
+        &self,
+        token: &Secret,
+        channel: &str,
+        id: &str,
+        text: &str,
+    ) -> Result<String, NetError> {
+        let url = self.url(&format!("/channels/{channel}/messages/{id}"));
+        let body = json!({ "content": text });
+        let edited: Value = self
+            .http
+            .json(Method::PATCH, &url, Some(token), Some(&body))?;
+        Ok(frame("MESSAGE_UPDATE", &edited))
+    }
+
+    pub fn delete(&self, token: &Secret, channel: &str, id: &str) -> Result<String, NetError> {
+        let url = self.url(&format!("/channels/{channel}/messages/{id}"));
+        match self.http.empty(Method::DELETE, &url, Some(token), None) {
+            Ok(()) => {}
+            // Someone else, or a try without an answer, deleted it first.
+            Err(NetError::Api { code, .. }) if code == "UNKNOWN_MESSAGE" => {}
+            Err(error) => return Err(error),
+        }
+        let gone = json!({ "id": id, "channel_id": channel });
+        Ok(frame("MESSAGE_DELETE", &gone))
+    }
+}
+
+fn frame(event: &str, data: &Value) -> String {
+    json!({ "op": 0, "t": event, "d": data }).to_string()
+}

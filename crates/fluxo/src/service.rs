@@ -10,7 +10,8 @@ use std::{
 };
 
 use fluxo_net::{
-    Ask, End, Handoff, HandoffStatus, Instance, NetError, News, Pace, RoomNews, Secret, Watch,
+    Ask, Draft, End, Handoff, HandoffStatus, Instance, NetError, News, Pace, RoomNews, Secret,
+    Watch,
 };
 use rune::{credentials::Credentials, machine::Attempt};
 
@@ -27,11 +28,22 @@ const LOST: Duration = Duration::from_secs(15);
 
 type Report = Arc<dyn Fn(Attempt, Answer) + Send + Sync>;
 type RoomReport = Arc<dyn Fn(Attempt, RoomNews) + Send + Sync>;
+/// The channel, what was written to it, and what came of it.
+type WriteReport = Arc<dyn Fn(String, Write, Result<(), NetError>) + Send + Sync>;
+
+/// Something to do to the messages of a channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Write {
+    Send(Draft),
+    Edit { id: String, text: String },
+    Delete { id: String },
+}
 
 pub struct Service {
     work: Work,
     report: Report,
     rooms: RoomReport,
+    writes: WriteReport,
     /// Dropping it cancels the login in progress.
     login: Option<Sender<()>>,
     /// Dropping it closes the live connection.
@@ -51,7 +63,13 @@ struct Work {
 }
 
 impl Service {
-    pub fn new(address: String, vault: Credentials, report: Report, rooms: RoomReport) -> Self {
+    pub fn new(
+        address: String,
+        vault: Credentials,
+        report: Report,
+        rooms: RoomReport,
+        writes: WriteReport,
+    ) -> Self {
         let work = Work {
             address,
             vault,
@@ -63,6 +81,7 @@ impl Service {
             work,
             report,
             rooms,
+            writes,
             login: None,
             live: None,
             running: Vec::new(),
@@ -128,6 +147,15 @@ impl Service {
         self.work.ask_room(ask);
     }
 
+    /// Reports after the open channel knows about the change.
+    pub fn write(&mut self, token: Secret, channel: String, write: Write) {
+        let (work, writes) = (self.work.clone(), self.writes.clone());
+        self.keep(spawn("write", move || {
+            let result = work.write(&token, &channel, &write);
+            writes(channel, write, result);
+        }));
+    }
+
     pub fn sign_out(&mut self, token: Secret) {
         self.live = None;
         let work = self.work.clone();
@@ -163,6 +191,17 @@ impl Work {
             // It ends by itself only on a bug in the core, which it reports.
             let _ = room.send(ask);
         }
+    }
+
+    fn write(&self, token: &Secret, channel: &str, write: &Write) -> Result<(), NetError> {
+        let instance = Instance::discover(&self.address)?;
+        let frame = match write {
+            Write::Send(draft) => instance.send(token, channel, draft),
+            Write::Edit { id, text } => instance.edit(token, channel, id, text),
+            Write::Delete { id } => instance.delete(token, channel, id),
+        }?;
+        self.ask_room(Ask::Frame(frame));
+        Ok(())
     }
 
     fn read_channel(

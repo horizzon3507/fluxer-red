@@ -7,9 +7,9 @@ use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use rune::{El, Link, Span, Tx, col, el, rich, row, text};
 use rune_kit::Kit;
 
-use crate::{app::State, chat::find_channel, home};
+use crate::{app::State, chat::find_channel, compose, home};
 
-const FACE: f32 = 36.0;
+pub const FACE: f32 = 36.0;
 /// Messages of the same person closer than this share a header.
 const TOGETHER: i64 = 7 * 60;
 const DEFAULT: u64 = 0;
@@ -22,11 +22,10 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> 
         (Some(time), Some(earlier)) => time.date() != earlier.date(),
         _ => before.is_none(),
     };
-    let normal = |m: &Message| matches!(m.kind, DEFAULT | REPLY);
     let goes_on = !new_day
         && message.reply.is_none()
-        && normal(message)
-        && before.is_some_and(|m| normal(m) && m.author.id == message.author.id)
+        && is_normal(message)
+        && before.is_some_and(|m| is_normal(m) && m.author.id == message.author.id)
         && matches!((&time, &earlier), (Some(time), Some(earlier))
             if time.timestamp().as_second() - earlier.timestamp().as_second() < TOGETHER);
 
@@ -36,7 +35,7 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> 
         out = out.child(day(&day_name(time.date(), today), k));
     }
     let clock = time.as_ref().map(clock).unwrap_or_default();
-    if !normal(message) {
+    if !is_normal(message) {
         return out.child(
             row()
                 .w_full()
@@ -113,9 +112,16 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> 
             .gap(12.0)
             .px(16.0)
             .pt(if goes_on { 4.0 } else { 14.0 })
+            .hover_group()
             .child(side)
-            .child(words),
+            .child(words)
+            .child(compose::actions(s, message, k)),
     )
+}
+
+/// Whether a person wrote it, and not the server.
+pub fn is_normal(message: &Message) -> bool {
+    matches!(message.kind, DEFAULT | REPLY)
 }
 
 fn face(name: &str, k: &Kit) -> El {
@@ -381,7 +387,7 @@ fn person<'a>(message: &'a Message, id: &str) -> &'a str {
     known.map_or("pessoa desconhecida", display_name)
 }
 
-fn display_name(person: &Person) -> &str {
+pub fn display_name(person: &Person) -> &str {
     if person.name.is_empty() {
         "pessoa desconhecida"
     } else {

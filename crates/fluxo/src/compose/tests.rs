@@ -1,0 +1,279 @@
+use rune::{Env, KeyEvent, Mods, Runtime};
+
+use super::*;
+use crate::app;
+
+fn start(scene: &str) -> Runtime<State> {
+    let spec = app::spec();
+    let (_, set) = spec.scenes.iter().find(|(name, _)| *name == scene).unwrap();
+    let mut state = State::new();
+    set(&mut state);
+    let mut rt = Runtime::new(state, spec.view, (360.0, 480.0), Env::new(true, 2.0));
+    settle(&mut rt);
+    rt
+}
+
+fn settle(rt: &mut Runtime<State>) {
+    for _ in 0..60 {
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+fn press(rt: &mut Runtime<State>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is drawn"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn key(rt: &mut Runtime<State>, key: Key, shift: bool) {
+    rt.key(KeyEvent {
+        key,
+        mods: Mods {
+            shift,
+            ..Mods::default()
+        },
+    });
+    settle(rt);
+}
+
+fn write(rt: &mut Runtime<State>, words: &str) {
+    press(rt, FIELD);
+    rt.paste(words);
+    settle(rt);
+}
+
+fn compose(rt: &Runtime<State>) -> &Compose {
+    &rt.state.desk.channels["102"]
+}
+
+fn field(rt: &Runtime<State>) -> &str {
+    &compose(rt).text.text
+}
+
+fn sent(rt: &Runtime<State>) -> Vec<&str> {
+    let queue = compose(rt).queue.iter();
+    queue.map(|out| out.draft.text.as_str()).collect()
+}
+
+fn finish(rt: &mut Runtime<State>, result: Result<(), NetError>) {
+    let draft = compose(rt).queue[0].draft.clone();
+    rt.update(move |s, _| s.on_written("102", &Write::Send(draft), result));
+    settle(rt);
+}
+
+fn offline() -> NetError {
+    NetError::Unreachable(String::new())
+}
+
+#[test]
+fn return_sends_and_shift_return_starts_a_line() {
+    let mut rt = start("chat");
+    write(&mut rt, "Oi");
+    key(&mut rt, Key::Enter, true);
+    rt.paste("gente");
+    key(&mut rt, Key::Enter, false);
+    assert_eq!(sent(&rt), ["Oi\ngente"]);
+    assert_eq!(field(&rt), "");
+    // The field is still ready for the next one.
+    rt.paste("  ");
+    key(&mut rt, Key::Enter, false);
+    assert_eq!(sent(&rt).len(), 1);
+    finish(&mut rt, Ok(()));
+    assert!(sent(&rt).is_empty());
+}
+
+#[test]
+fn messages_go_one_at_a_time_and_a_retry_is_the_same_message() {
+    let mut rt = start("chat");
+    for words in ["Um", "Dois"] {
+        write(&mut rt, words);
+        key(&mut rt, Key::Enter, false);
+    }
+    assert_eq!(sent(&rt), ["Um", "Dois"]);
+    let nonce = compose(&rt).queue[0].draft.nonce.clone();
+    assert_ne!(compose(&rt).queue[1].draft.nonce, nonce);
+    finish(&mut rt, Err(offline()));
+    assert_eq!(compose(&rt).first, Phase::Failed(Refusal::Offline));
+    press(&mut rt, "send-again");
+    assert_eq!(compose(&rt).first, Phase::Busy);
+    assert_eq!(compose(&rt).queue[0].draft.nonce, nonce);
+    finish(&mut rt, Ok(()));
+    assert_eq!(sent(&rt), ["Dois"]);
+    assert_eq!(compose(&rt).first, Phase::Busy);
+}
+
+#[test]
+fn a_message_that_failed_can_go_back_to_the_field() {
+    let mut rt = start("chat-writing");
+    press(&mut rt, "step-back");
+    press(&mut rt, "take-back");
+    assert_eq!(
+        field(&rt),
+        "Que horas começa?\nCombinado! Levo o bolo\ne o café."
+    );
+    assert_eq!(sent(&rt), ["Posso levar alguém?"]);
+    assert_eq!(compose(&rt).first, Phase::Busy);
+}
+
+#[test]
+fn an_answer_names_its_message() {
+    let mut rt = start("chat");
+    press(&mut rt, "more-3");
+    press(&mut rt, "answer");
+    rt.paste("Valeu");
+    key(&mut rt, Key::Enter, false);
+    assert_eq!(compose(&rt).queue[0].draft.reply.as_deref(), Some("3"));
+    assert_eq!(compose(&rt).answer, None);
+}
+
+#[test]
+fn an_edit_starts_with_the_source_and_gives_the_draft_back() {
+    let mut rt = start("chat-mine");
+    write(&mut rt, "Rascunho");
+    press(&mut rt, "more-5");
+    press(&mut rt, "edit");
+    assert_eq!(field(&rt), "Minha **mensagem**");
+    rt.paste("!");
+    key(&mut rt, Key::Enter, false);
+    let edit = |result| {
+        move |s: &mut State, _: &mut Tx| {
+            let write = Write::Edit {
+                id: "5".into(),
+                text: "Minha **mensagem**!".into(),
+            };
+            s.on_written("102", &write, result);
+        }
+    };
+    rt.update(edit(Err(offline())));
+    settle(&mut rt);
+    assert_eq!(field(&rt), "Minha **mensagem**!");
+    assert!(rt.find("problem").is_some());
+    key(&mut rt, Key::Enter, false);
+    rt.update(edit(Ok(())));
+    settle(&mut rt);
+    assert_eq!(field(&rt), "Rascunho");
+}
+
+#[test]
+fn up_edits_the_last_message_and_escape_leaves_it() {
+    let mut rt = start("chat-mine");
+    press(&mut rt, FIELD);
+    key(&mut rt, Key::Up, false);
+    assert_eq!(field(&rt), "Minha **mensagem**");
+    key(&mut rt, Key::Escape, false);
+    assert_eq!(field(&rt), "");
+    assert!(compose(&rt).edit.is_none());
+}
+
+#[test]
+fn only_the_author_can_edit_or_delete_and_deleting_asks_first() {
+    let mut rt = start("chat-mine");
+    press(&mut rt, "more-3");
+    assert!(rt.find("answer").is_some());
+    assert!(rt.find("delete").is_none());
+    key(&mut rt, Key::Escape, false);
+    press(&mut rt, "more-5");
+    press(&mut rt, "delete");
+    press(&mut rt, "keep");
+    assert!(rt.state.desk.deletion.is_none());
+    press(&mut rt, "more-5");
+    press(&mut rt, "delete");
+    press(&mut rt, "delete-now");
+    assert_eq!(rt.state.desk.deletion.as_ref().unwrap().phase, Phase::Busy);
+    rt.update(|s, _| s.on_written("102", &Write::Delete { id: "5".into() }, Ok(())));
+    assert!(rt.state.desk.deletion.is_none());
+}
+
+#[test]
+fn a_draft_waits_for_its_channel_but_not_for_another_account() {
+    let mut rt = start("chat");
+    write(&mut rt, "Depois eu termino");
+    rt.update(|s, tx| s.go_to_channel("200", tx));
+    settle(&mut rt);
+    assert_eq!(rt.state.desk.channels["200"].text.text, "");
+    rt.update(|s, tx| s.go_to_channel("102", tx));
+    assert_eq!(field(&rt), "Depois eu termino");
+    rt.update(|s, tx| s.on(crate::session::Event::SignOut, tx));
+    assert!(rt.state.desk.channels.is_empty());
+}
+
+#[test]
+fn the_server_says_how_long_to_wait() {
+    let error = |code: &str, status, wait: Option<f32>| NetError::Api {
+        status,
+        code: code.into(),
+        retry_after: wait.map(std::time::Duration::from_secs_f32),
+    };
+    let slow = error("SLOWMODE_RATE_LIMITED", 400, Some(2.4));
+    assert_eq!(refusal(&slow), Refusal::Wait(3));
+    let gone = error("UNKNOWN_MESSAGE", 404, None);
+    assert_eq!(refusal(&gone), Refusal::Gone);
+    assert_eq!(refusal(&error("", 403, None)), Refusal::Forbidden);
+}
+
+#[test]
+fn the_first_line_keeps_its_indentation() {
+    assert_eq!(tidy("\n \n  - um\n- dois \n\n"), "  - um\n- dois");
+    assert_eq!(tidy(" \n "), "");
+    let mut rt = start("chat");
+    write(&mut rt, "  - um");
+    key(&mut rt, Key::Enter, false);
+    assert_eq!(sent(&rt), ["  - um"]);
+}
+
+#[test]
+fn what_is_typed_while_an_edit_saves_stays() {
+    let mut rt = start("chat-mine");
+    press(&mut rt, FIELD);
+    key(&mut rt, Key::Up, false);
+    rt.paste("!");
+    key(&mut rt, Key::Enter, false);
+    rt.paste("!");
+    settle(&mut rt);
+    let write = Write::Edit {
+        id: "5".into(),
+        text: "Minha **mensagem**!".into(),
+    };
+    rt.update(move |s, _| s.on_written("102", &write, Ok(())));
+    settle(&mut rt);
+    assert_eq!(field(&rt), "Minha **mensagem**!!");
+    assert_eq!(compose(&rt).edit.as_ref().unwrap().phase, Phase::Idle);
+}
+
+#[test]
+fn a_message_that_failed_waits_for_the_edit_to_end() {
+    let mut rt = start("chat-mine");
+    write(&mut rt, "Oi");
+    key(&mut rt, Key::Enter, false);
+    finish(&mut rt, Err(offline()));
+    key(&mut rt, Key::Up, false);
+    rt.paste("!");
+    settle(&mut rt);
+    press(&mut rt, "take-back");
+    assert_eq!(field(&rt), "Minha **mensagem**!");
+    assert_eq!(sent(&rt), ["Oi"]);
+    press(&mut rt, "step-back");
+    press(&mut rt, "take-back");
+    assert_eq!(field(&rt), "Oi");
+}
+
+#[test]
+fn a_message_that_failed_does_not_join_the_answer_to_another() {
+    let mut rt = start("chat-mine");
+    press(&mut rt, "more-3");
+    press(&mut rt, "answer");
+    rt.paste("Valeu");
+    key(&mut rt, Key::Enter, false);
+    finish(&mut rt, Err(offline()));
+    press(&mut rt, "more-5");
+    press(&mut rt, "answer");
+    rt.paste("Aliás");
+    settle(&mut rt);
+    press(&mut rt, "take-back");
+    assert_eq!(field(&rt), "Aliás");
+    press(&mut rt, "step-back");
+    press(&mut rt, "take-back");
+    assert_eq!(field(&rt), "Valeu\nAliás");
+    assert_eq!(compose(&rt).answer.as_ref().unwrap().id, "3");
+}

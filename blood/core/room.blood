@@ -21,6 +21,8 @@ pub struct Message {
     pub time: str
     pub edited: bool
     pub blocks: Vec<Block>
+    /// What its author wrote, to edit.
+    pub source: str
     /// The message it answers, if it answers one.
     pub reply: Option<Reply>
     /// The names of its files.
@@ -216,6 +218,7 @@ priv fn read_message(wire: WireMessage) -> Message {
         time: wire.timestamp.clone()
         edited: wire.edited_timestamp is Some(_)
         blocks: parse_markdown(wire.content ?? "")
+        source: (wire.content ?? "").clone()
         reply: move reply
         files: move files
         people: move people
