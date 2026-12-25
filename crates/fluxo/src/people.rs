@@ -1,7 +1,7 @@
 //! Who is in the open channel.
 
 use fluxo_net::{Channel, Focus, MemberRow, Members};
-use rune::{El, GrowthSpec, Icon, ScrollSpec, Tx, col, icon, row, text};
+use rune::{El, GrowthSpec, Icon, ScrollAnchor, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit, shell::PaneState};
 
 use crate::{app::State, chat::find_channel, home, login, message, session::Session};
@@ -38,6 +38,8 @@ pub struct People {
     /// The channel to ask for, how many pages of it and since when.
     asked: Option<(String, u64, f64)>,
     late: bool,
+    /// Where the messages were when the list took their place, unless it was at the end.
+    place: Option<ScrollAnchor>,
 }
 
 impl People {
@@ -51,6 +53,7 @@ impl People {
             list: None,
             asked: None,
             late: false,
+            place: None,
         }
     }
 
@@ -96,7 +99,16 @@ impl State {
             _ => Mode::Closed,
         };
         self.people.set(next);
+        let place = self.people.place.take();
         self.follow_home(tx);
+        if next == Mode::Over {
+            tx.read_anchors("messages", 1, |s: &mut State, mut seen, _| {
+                let reading = s.chat.as_ref().is_some_and(|chat| !chat.at_end);
+                s.people.place = seen.pop().filter(|_| reading);
+            });
+        } else if let Some(place) = place {
+            tx.scroll_to_anchor(place);
+        }
         self.mark_read();
     }
 
@@ -128,6 +140,7 @@ impl State {
         }
         people.list = None;
         people.late = false;
+        people.place = None;
         let now = tx.clock();
         people.asked = channel.map(|id| (id, 1, now));
         if people.asked.is_some() {

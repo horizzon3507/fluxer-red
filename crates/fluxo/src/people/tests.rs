@@ -140,6 +140,37 @@ fn in_a_narrow_window_the_list_covers_the_messages_and_nothing_is_read() {
 }
 
 #[test]
+fn the_messages_come_back_where_they_were() {
+    let mut rt = start("chat", 360.0);
+    rt.set_viewport((360.0, 300.0), 2.0);
+    settle(&mut rt);
+    let place = |rt: &mut Runtime<State>| {
+        rt.update(|_, tx| {
+            tx.read_anchors("messages", 1, |s: &mut State, seen, _| {
+                s.people.place = seen.first().cloned();
+            });
+        });
+        rt.state.people.place.take().expect("a message")
+    };
+    let end = place(&mut rt);
+    rt.update(|_, tx| tx.scroll_to_instant("chat-102", 0.0, 90.0));
+    settle(&mut rt);
+    let before = place(&mut rt);
+    assert_ne!(before, end);
+    press(&mut rt, "people-toggle");
+    assert!(rt.find("messages").is_none());
+    press(&mut rt, "people-toggle");
+    assert_eq!(place(&mut rt), before);
+    assert!(!rt.state.chat.as_ref().unwrap().at_end);
+
+    rt.update(|_, tx| tx.scroll_to_bottom("chat-102"));
+    settle(&mut rt);
+    press(&mut rt, "people-toggle");
+    press(&mut rt, "people-toggle");
+    assert_eq!(place(&mut rt), end);
+}
+
+#[test]
 fn the_button_shows_the_list_at_every_width() {
     for width in [
         360.0, 500.0, 700.0, 790.0, 799.0, 800.0, 801.0, 860.0, 1080.0,
