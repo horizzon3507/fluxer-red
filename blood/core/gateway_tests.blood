@@ -90,14 +90,24 @@ test "a message moves its conversation to the top" {
     assert ids(arranged(g.directory, g.reads).direct) == "6 5 "
 }
 
+priv fn on(community: str, list: str, pages: u64) -> Focus {
+    Focus { community: community.clone(), list: list.clone(), pages: pages }
+}
+
 test "opening a community asks for its events and lets go of the last one" {
-    assert subscribe("", "") == ""
-    assert subscribe("", "1") == "{\"op\":14,\"d\":{\"subscriptions\":{\"1\":{\"active\":true,\"sync\":true}}}}"
-    assert subscribe("1", "1") == subscribe("", "1")
-    assert subscribe("1", "") == "{\"op\":14,\"d\":{\"subscriptions\":{\"1\":{\"active\":false,\"sync\":false}}}}"
-    let moved = subscribe("1", "2")
+    let none = on("", "", 0)
+    assert subscribe(none, none, true) == ""
+    assert subscribe(none, on("1", "", 0), true) == "{\"op\":14,\"d\":{\"subscriptions\":{\"1\":{\"active\":true,\"sync\":true,\"member_list_channels\":{}}}}}"
+    let moved = subscribe(on("1", "", 0), on("2", "", 0), true)
     assert moved.contains("\"1\":{\"active\":false")
     assert moved.contains("\"2\":{\"active\":true")
+}
+
+test "a member list opens in ranges and closes with none" {
+    assert subscribe(on("1", "", 0), on("1", "7", 2), false).contains("\"sync\":false,\"member_list_channels\":{\"7\":[[0,99],[100,199]]}")
+    assert subscribe(on("1", "7", 2), on("1", "", 0), false).contains("{\"7\":[]}")
+    assert subscribe(on("1", "7", 2), on("", "", 0), false).contains("{\"7\":[]}")
+    assert !subscribe(on("1", "7", 2), on("1", "8", 1), false).contains("\"7\"")
 }
 
 test "a community that comes whole again is not just a change" {

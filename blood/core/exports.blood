@@ -61,6 +61,7 @@ pub fn gateway_receive_abi(handle: u64, now: u64, frame: [u8], mut interval: [u6
         .Ok(.Event) => 7
         .Ok(.Directory) => 8
         .Ok(.Synced) => 9
+        .Ok(.Members) => 10
     }
 }
 
@@ -87,14 +88,26 @@ pub fn gateway_beat_abi(handle: u64, asked: bool, mut out: [u8]) -> i64 {
     write_whole(message, mut out)
 }
 
-/// Writes the message for when the open community goes from `last` to `open` to `out`. Returns its
-/// length as `fluxo_gateway_hail` does: 0 if there is nothing to say, -1 for text that isn't UTF-8.
+/// Writes the message for when the app goes from `last` to `open` to `out`. In each, `list` is a
+/// channel of `community`. Returns its length as `fluxo_gateway_hail` does: 0 if there is nothing to
+/// say, -1 for text that isn't UTF-8.
 @export("fluxo_gateway_subscribe")
-pub fn gateway_subscribe_abi(last: [u8], open: [u8], mut out: [u8]) -> i64 {
-    let message = try { subscribe(std.bytes.to_str(last)?, std.bytes.to_str(open)?) } catch {
+pub fn gateway_subscribe_abi(last: [u8], last_list: [u8], open: [u8], open_list: [u8], pages: u64, sync: bool, mut out: [u8]) -> i64 {
+    let message = try {
+        let from = Focus { community: std.bytes.to_str(last)?.clone(), list: std.bytes.to_str(last_list)?.clone(), pages: 0 }
+        let to = Focus { community: std.bytes.to_str(open)?.clone(), list: std.bytes.to_str(open_list)?.clone(), pages: pages }
+        subscribe(from, to, sync)
+    } catch {
         std.Malformed { .. } => return -1
     }
     write_whole(message, mut out)
+}
+
+/// Writes the last member list to `out` as JSON. Returns its length as `fluxo_gateway_hail` does.
+@export("fluxo_gateway_members")
+pub fn gateway_members_abi(handle: u64, mut out: [u8]) -> i64 {
+    let members = std.hot.with_box_mut<Gateway, str>(handle, |mut g: Gateway| -> str { std.json.encode(g.members) })
+    write_whole(members, mut out)
 }
 
 /// Returns 0 to connect again, 1 if the token is no good or 2 if the app is too old.

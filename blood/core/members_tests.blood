@@ -1,0 +1,40 @@
+namespace fluxo_core
+
+priv fn list_update(channel: str, groups: str, ops: str) -> str {
+    "{\"op\":0,\"s\":2,\"t\":\"GUILD_MEMBER_LIST_UPDATE\",\"d\":{\"guild_id\":\"1\",\"channel_id\":\"$channel\",\"member_count\":9,\"online_count\":2,\"groups\":[$groups],\"ops\":[$ops]}}"
+}
+
+priv fn names_in(list: Members) -> str {
+    let all = ""
+    for row in list.rows { all = "$all${row.name}:${row.status} " }
+    all
+}
+
+test "a member list is put together from its ranges" {
+    let g = new_gateway()
+    assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"GUILD_CREATE\",\"d\":{\"id\":\"1\",\"properties\":{\"name\":\"Um\"},\"roles\":[{\"id\":\"8\",\"name\":\"Equipe\"}]}}", 0)? == .Directory
+    let first = "{\"op\":\"SYNC\",\"range\":[0,1],\"items\":[{\"group\":{\"id\":\"8\",\"count\":2}},{\"member\":{\"user\":{\"id\":\"2\",\"username\":\"bia\"},\"nick\":\"Bibi\",\"presence\":{\"status\":\"idle\"}}}]}"
+    let next = "{\"op\":\"SYNC\",\"range\":[2,3],\"items\":[{\"member\":{\"user\":{\"id\":\"3\",\"username\":\"caio\"},\"nick\":null}}]}"
+    let eight = "{\"id\":\"8\",\"count\":2}"
+    assert receive(mut g, std.bytes.of_str(list_update("7", eight, next)), 0)? == .Members
+    assert names_in(g.members) == ""
+    assert receive(mut g, std.bytes.of_str(list_update("7", eight, "$first,$next")), 0)? == .Members
+    assert names_in(g.members) == "Equipe: Bibi:idle caio:offline "
+    assert g.members.size == 3
+    // The first range on its own keeps what comes after it.
+    assert receive(mut g, std.bytes.of_str(list_update("7", eight, first)), 0)? == .Members
+    assert g.members.rows.len() == 3
+    assert receive(mut g, std.bytes.of_str(list_update("9", eight, first)), 0)? == .Members
+    assert g.members.rows.len() == 2
+}
+
+test "the name of a role follows its changes" {
+    let g = new_gateway()
+    let _ = receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"GUILD_CREATE\",\"d\":{\"id\":\"1\",\"roles\":[{\"id\":\"8\",\"name\":\"Equipe\"}]}}", 0)?
+    let _ = receive(mut g, b"{\"op\":0,\"s\":2,\"t\":\"GUILD_ROLE_UPDATE\",\"d\":{\"guild_id\":\"1\",\"role\":{\"id\":\"8\",\"name\":\"Time\"}}}", 0)?
+    let _ = receive(mut g, b"{\"op\":0,\"s\":3,\"t\":\"GUILD_ROLE_UPDATE_BULK\",\"d\":{\"guild_id\":\"1\",\"roles\":[{\"id\":\"9\",\"name\":\"Bots\"}]}}", 0)?
+    assert g.directory.communities[0].titles[0].name == "Time"
+    assert g.directory.communities[0].titles[1].name == "Bots"
+    let _ = receive(mut g, b"{\"op\":0,\"s\":4,\"t\":\"GUILD_ROLE_DELETE\",\"d\":{\"guild_id\":\"1\",\"role_id\":\"8\"}}", 0)?
+    assert g.directory.communities[0].titles.len() == 1
+}
