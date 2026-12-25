@@ -1,0 +1,230 @@
+/// The messages of one channel, from what the API lists and what the gateway sends.
+namespace fluxo_core
+
+/// The messages without a gap between them, oldest first, up to the newest.
+pub struct Room {
+    pub channel: str
+    pub messages: Vec<Message>
+    /// The first page came, so there is something for an event to change.
+    pub loaded: bool
+    /// The server has older messages.
+    pub more: bool
+}
+
+/// A message ready to be shown.
+@derive(std.Json)
+pub struct Message {
+    pub id: str
+    pub kind: u64
+    pub author: Person
+    /// When it was sent, as ISO 8601.
+    pub time: str
+    pub edited: bool
+    pub blocks: Vec<Block>
+    /// The message it answers, if it answers one.
+    pub reply: Option<Reply>
+    /// The names of its files.
+    pub files: Vec<str>
+    /// The people it names. System messages are about the first.
+    pub people: Vec<Person>
+}
+
+@derive(std.Json)
+pub struct Reply {
+    /// Empty when the message is gone.
+    pub id: str
+    pub author: Person
+    pub text: str
+}
+
+@derive(std.Json)
+priv struct WireFile { priv filename: str }
+
+@derive(std.Json)
+priv struct WireReply {
+    priv id: str
+    priv author: WireUser
+    priv content: Option<str>
+    priv mentions: Option<Vec<WireUser>>
+}
+
+@derive(std.Json)
+priv struct WireMessage {
+    priv id: str
+    priv channel_id: str
+    priv r#type: u64
+    priv author: WireUser
+    priv content: Option<str>
+    priv timestamp: str
+    priv edited_timestamp: Option<str>
+    priv mentions: Option<Vec<WireUser>>
+    priv users: Option<Vec<WireUser>>
+    priv attachments: Option<Vec<WireFile>>
+    priv referenced_message: Option<WireReply>
+}
+
+@derive(std.Json)
+priv struct MessageFrame { priv d: WireMessage }
+
+@derive(std.Json)
+priv struct GoneMessage { priv id: str, priv channel_id: str }
+
+@derive(std.Json)
+priv struct GoneMessageFrame { priv d: GoneMessage }
+
+@derive(std.Json)
+priv struct GoneMessages { priv ids: Vec<str>, priv channel_id: str }
+
+@derive(std.Json)
+priv struct GoneMessagesFrame { priv d: GoneMessages }
+
+/// What the app shows of a room.
+@derive(std.Json)
+pub struct Page { pub messages: Vec<Message>, pub more: bool }
+
+priv const REPLY: u64 = 19
+
+pub fn new_room(channel: str) -> Room {
+    Room { channel: channel.clone(), messages: Vec.new(), loaded: false, more: false }
+}
+
+/// Puts in the newest page the server has. The page knows best about the time it covers. What came
+/// before it stays only if the two meet, since a gap in the middle would never be filled.
+pub fn put_newest(mut room: Room, page: str, size: u64) fails { std.json.Bad } {
+    let wires = std.json.decode<Vec<WireMessage>>(page)?
+    let fresh = read_page(wires)
+    let full = wires.len() >= size
+    let kept: Vec<Message> = Vec.new()
+    if full && fresh.len() > 0 && room.messages.len() > 0 {
+        let first = fresh[0].id.clone()
+        if compare_ids(room.messages[room.messages.len() - 1].id, first) != .Less {
+            for i in 0..room.messages.len() {
+                if compare_ids(room.messages[i].id, first) == .Less { kept.push(room.messages[i].clone()) }
+            }
+        }
+    }
+    // With something kept, the oldest message is the same as before, and so is what comes before it.
+    if kept.len() == 0 { room.more = full }
+    for i in 0..fresh.len() { kept.push(fresh[i].clone()) }
+    room.messages = move kept
+    room.loaded = true
+}
+
+/// Puts in the page from before the oldest message.
+pub fn put_older(mut room: Room, page: str, size: u64) fails { std.json.Bad } {
+    let wires = std.json.decode<Vec<WireMessage>>(page)?
+    let all = read_page(wires)
+    if room.messages.len() > 0 {
+        let first = room.messages[0].id.clone()
+        all.retain(|m: Message| -> bool { compare_ids(m.id, first) == .Less })
+    }
+    for i in 0..room.messages.len() { all.push(room.messages[i].clone()) }
+    room.messages = move all
+    room.more = wires.len() >= size
+}
+
+/// Applies one event. Returns false if it changes nothing here.
+pub fn update_room(mut room: Room, frame: [u8]) -> bool fails { std.Malformed, std.json.Bad } {
+    if !room.loaded { return false }
+    let envelope = read_envelope(frame)?
+    let event = envelope.t ?? ""
+    let text = std.bytes.to_str(frame)?
+    if event == "MESSAGE_CREATE" || event == "MESSAGE_UPDATE" {
+        let wire = std.json.decode<MessageFrame>(text)?
+        if wire.d.channel_id != room.channel { return false }
+        let id = wire.d.id.clone()
+        if find_message(room.messages, id) is Some(at) {
+            room.messages[at] = read_message(wire.d)
+            return true
+        }
+        if event == "MESSAGE_UPDATE" { return false }
+        let at = room.messages.len()
+        while at > 0 && compare_ids(id, room.messages[at - 1].id) == .Less { at -= 1 }
+        // It belongs to a page that isn't here yet.
+        if at == 0 && room.more { return false }
+        try { room.messages.insert(at, read_message(wire.d))? } catch { std.NotFound { .. } => return false }
+        true
+    } else if event == "MESSAGE_DELETE" {
+        let gone = std.json.decode<GoneMessageFrame>(text)?
+        gone.d.channel_id == room.channel && drop_messages(mut room, [gone.d.id.clone()])
+    } else if event == "MESSAGE_DELETE_BULK" {
+        let gone = std.json.decode<GoneMessagesFrame>(text)?
+        gone.d.channel_id == room.channel && drop_messages(mut room, gone.d.ids)
+    } else {
+        false
+    }
+}
+
+pub fn read_room(room: Room) -> Page { Page { messages: room.messages.clone(), more: room.more } }
+
+priv fn drop_messages(mut room: Room, ids: Vec<str>) -> bool {
+    let before = room.messages.len()
+    room.messages.retain(|m: Message| -> bool { !ids.contains(m.id) })
+    let changed = room.messages.len() != before
+    for i in 0..room.messages.len() {
+        let gone = if room.messages[i].reply is Some(reply) { ids.contains(reply.id) } else { false }
+        if gone {
+            room.messages[i].reply = .Some(no_reply())
+            changed = true
+        }
+    }
+    changed
+}
+
+/// The server lists the newest first.
+priv fn read_page(wires: Vec<WireMessage>) -> Vec<Message> {
+    let messages: Vec<Message> = Vec.new()
+    for i in 0..wires.len() { messages.push(read_message(wires[wires.len() - 1 - i])) }
+    messages
+}
+
+priv fn read_message(wire: WireMessage) -> Message {
+    let files: Vec<str> = Vec.new()
+    if wire.attachments is Some(list) {
+        for i in 0..list.len() { files.push(list[i].filename.clone()) }
+    }
+    let people = read_people(wire.mentions)
+    let others = read_people(wire.users)
+    for i in 0..others.len() { people.push(others[i].clone()) }
+    let reply: Option<Reply> = .None
+    if wire.r#type == REPLY {
+        reply = .Some(no_reply())
+        if wire.referenced_message is Some(of) { reply = .Some(read_reply(of)) }
+    }
+    Message {
+        id: wire.id.clone()
+        kind: wire.r#type
+        author: person(wire.author)
+        time: wire.timestamp.clone()
+        edited: wire.edited_timestamp is Some(_)
+        blocks: parse_markdown(wire.content ?? "")
+        reply: move reply
+        files: move files
+        people: move people
+    }
+}
+
+priv fn read_reply(wire: WireReply) -> Reply {
+    Reply {
+        id: wire.id.clone()
+        author: person(wire.author)
+        text: plain_text(parse_markdown(wire.content ?? ""), read_people(wire.mentions))
+    }
+}
+
+priv fn no_reply() -> Reply { Reply { id: "", author: Person { id: "", name: "" }, text: "" } }
+
+priv fn read_people(list: Option<Vec<WireUser>>) -> Vec<Person> {
+    let people: Vec<Person> = Vec.new()
+    if list is Some(users) {
+        for i in 0..users.len() { people.push(person(users[i])) }
+    }
+    people
+}
+
+priv fn find_message(list: Vec<Message>, id: str) -> Option<u64> {
+    for i in 0..list.len() {
+        if list[i].id == id { return .Some(i) }
+    }
+    .None
+}

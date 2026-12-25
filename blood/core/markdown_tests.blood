@@ -51,5 +51,5 @@ test "deep or broken text ends" {
     for _ in 0..2000 { deep.push("*_") }
     deep.push("á")
     assert parse_markdown(deep).len() == 1
-    assert plain_text(parse_markdown("**a**\n||b|| c")) == "a ▒▒▒ c"
+    assert plain_text(parse_markdown("**a**\n||b|| <@1> <#2>"), [Person { id: "1", name: "Bia" }]) == "a ▒▒▒ @Bia #…"
 }

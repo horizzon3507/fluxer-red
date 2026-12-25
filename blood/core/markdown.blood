@@ -59,13 +59,21 @@ pub fn parse_markdown(source: str) -> Vec<Block> {
     blocks
 }
 
-/// The text alone, on one line, for a preview.
-pub fn plain_text(blocks: Vec<Block>) -> str {
+/// The text alone, on one line, for a preview. `people` gives the names of mentions.
+pub fn plain_text(blocks: Vec<Block>, people: Vec<Person>) -> str {
     let out = ""
     for block in blocks {
         if out != "" { out.push(" ") }
         for run in block.runs {
-            out.push(if run.style & SPOILER != 0 { "▒▒▒" } else { run.text })
+            if run.style & SPOILER != 0 { out.push("▒▒▒") } else if run.text != "" { out.push(run.text) } else {
+                // Only a mention has no text.
+                let name = "…"
+                for one in people {
+                    if run.kind == "user" && one.id == run.target { name = one.name.clone() }
+                }
+                out.push(if run.kind == "channel" { "#" } else { "@" })
+                out.push(name)
+            }
         }
     }
     out.replace("\n", " ")
