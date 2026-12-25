@@ -27,8 +27,8 @@ pub enum Step {
     /// The old session goes on, with nothing missed.
     Resumed,
     Event,
-    /// The list of communities changed.
-    Communities,
+    /// A community, a channel or a direct message changed.
+    Directory,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -38,6 +38,33 @@ pub struct Community {
     pub name: String,
     /// False while the server can't reach it.
     pub available: bool,
+    /// Categories come right before their channels.
+    pub channels: Vec<Channel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Channel {
+    pub id: String,
+    pub kind: u64,
+    /// Empty when the server never named it. A direct message is named by its people.
+    pub name: String,
+    /// The category it is in, or empty.
+    pub parent: String,
+    /// The other people in a direct message.
+    pub people: Vec<Person>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+}
+
+/// Every place the account can open, in the order to show it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Directory {
+    pub communities: Vec<Community>,
+    pub direct: Vec<Channel>,
 }
 
 /// What to do after a connection closes.
@@ -66,7 +93,7 @@ impl Gateway {
             5 => Step::Ready,
             6 => Step::Resumed,
             7 => Step::Event,
-            8 => Step::Communities,
+            8 => Step::Directory,
             -1 => return Err(CoreError::NotUtf8),
             _ => return Err(CoreError::BadEnvelope),
         })
@@ -78,9 +105,9 @@ impl Gateway {
         whole(512, |out| self.0.hail(token, os, out))
     }
 
-    pub fn communities(&mut self) -> Result<Vec<Community>, CoreError> {
-        let list = whole(4096, |out| self.0.communities(out))?;
-        serde_json::from_str(&list).map_err(|_| CoreError::BadEnvelope)
+    pub fn directory(&mut self) -> Result<Directory, CoreError> {
+        let directory = whole(4096, |out| self.0.directory(out))?;
+        serde_json::from_str(&directory).map_err(|_| CoreError::BadEnvelope)
     }
 
     /// A heartbeat, or `None` if the last one was never answered and the connection is dead.
@@ -171,7 +198,7 @@ mod tests {
     #[test]
     fn a_long_list_of_communities_comes_whole() {
         let mut gateway = Gateway::new().unwrap();
-        assert_eq!(gateway.communities(), Ok(vec![]));
+        assert_eq!(gateway.directory(), Ok(Directory::default()));
         let guilds: Vec<String> = (0..500)
             .map(|i| format!(r#"{{"id":"{i}","properties":{{"name":"Olá \"{i}\" 🌱"}}}}"#))
             .collect();
@@ -180,7 +207,7 @@ mod tests {
             guilds.join(",")
         );
         assert_eq!(gateway.receive(ready.as_bytes()), Ok(Step::Ready));
-        let communities = gateway.communities().unwrap();
+        let communities = gateway.directory().unwrap().communities;
         assert_eq!(communities.len(), 500);
         assert_eq!(communities[499].name, "Olá \"499\" 🌱");
     }
