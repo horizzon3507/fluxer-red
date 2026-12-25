@@ -340,7 +340,7 @@ impl State {
         let ops: Vec<Value> = ranges
             .iter()
             .map(|&(start, end)| {
-                let items: Vec<_> = rows.iter().skip(start).take(end + 1 - start).collect();
+                let items: Vec<_> = rows.iter().skip(start).take(end - start + 1).collect();
                 json!({ "op": "SYNC", "range": [start, end], "items": items })
             })
             .collect();
@@ -355,8 +355,9 @@ impl State {
     fn subscribe(&mut self, session: &str, body: &Value) {
         let lists = &body["subscriptions"]["10"]["member_list_channels"];
         for (channel, ranges) in lists.as_object().into_iter().flatten() {
-            let ranges: Vec<(usize, usize)> =
+            let mut ranges: Vec<(usize, usize)> =
                 serde_json::from_value(ranges.clone()).unwrap_or_default();
+            ranges.retain(|(start, end)| start <= end && end - start < 100);
             // As if the account can't see who is in this one.
             let open = !ranges.is_empty() && channel != "106";
             let update = open.then(|| self.list(channel, &ranges));
