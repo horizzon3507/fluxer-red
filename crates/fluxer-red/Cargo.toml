@@ -7,7 +7,7 @@ publish.workspace = true
 description = "A cross-platform Fluxer client"
 
 [features]
-# Headless flags (--snap, --tree, --script) in release builds. Debug builds always have them.
+# Headless flags (--snap, --tree, --script), in debug and release builds.
 tooling = ["rune/tooling"]
 
 [dependencies]
