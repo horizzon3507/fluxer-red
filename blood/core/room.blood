@@ -4,6 +4,8 @@ namespace fluxo_core
 /// The messages without a gap between them, oldest first, up to the newest.
 pub struct Room {
     pub channel: str
+    /// The ID of the account.
+    pub me: str
     pub messages: Vec<Message>
     /// The first page came, so there is something for an event to change.
     pub loaded: bool
@@ -28,6 +30,19 @@ pub struct Message {
     pub files: Vec<File>
     /// The people it names. System messages are about the first.
     pub people: Vec<Person>
+    pub reactions: Vec<Reaction>
+}
+
+/// An emoji people put on a message.
+@derive(std.Json)
+pub struct Reaction {
+    /// The emoji itself, or the name of a custom one.
+    pub name: str
+    /// Of a custom emoji, or empty.
+    pub id: str
+    pub count: u64
+    /// The account is one of them.
+    pub mine: bool
 }
 
 /// Something attached to a message.
@@ -89,7 +104,27 @@ priv struct WireMessage {
     priv users: Option<Vec<WireUser>>
     priv attachments: Option<Vec<WireFile>>
     priv referenced_message: Option<WireReply>
+    priv reactions: Option<Vec<WireReaction>>
 }
+
+@derive(std.Json)
+priv struct WireEmoji { priv name: str, priv id: Option<str> }
+
+@derive(std.Json)
+priv struct WireReaction { priv emoji: WireEmoji, priv count: u64, priv me: Option<bool> }
+
+@derive(std.Json)
+priv struct Reacted {
+    priv channel_id: str
+    priv message_id: str
+    /// Missing when every reaction with the emoji goes.
+    priv user_id: Option<str>
+    /// Missing when every reaction goes.
+    priv emoji: Option<WireEmoji>
+}
+
+@derive(std.Json)
+priv struct ReactedFrame { priv d: Reacted }
 
 @derive(std.Json)
 priv struct MessageFrame { priv d: WireMessage }
@@ -114,8 +149,8 @@ priv const REPLY: u64 = 19
 /// The attachment flag of a spoiler.
 priv const COVERED: u64 = 8
 
-pub fn new_room(channel: str) -> Room {
-    Room { channel: channel.clone(), messages: Vec.new(), loaded: false, more: false }
+pub fn new_room(channel: str, me: str) -> Room {
+    Room { channel: channel.clone(), me: me.clone(), messages: Vec.new(), loaded: false, more: false }
 }
 
 /// Puts in the newest page the server has. The page knows best about the time it covers. What came
@@ -165,7 +200,10 @@ pub fn update_room(mut room: Room, frame: [u8]) -> bool fails { std.Malformed, s
         let id = wire.d.id.clone()
         let quoted = event == "MESSAGE_UPDATE" && update_replies(mut room, wire.d)
         if find_message(room.messages, id) is Some(at) {
+            // The event is the same for everyone, so it doesn't say which reactions are the account's.
+            let reactions = room.messages[at].reactions.clone()
             room.messages[at] = read_message(wire.d)
+            room.messages[at].reactions = move reactions
             return true
         }
         if event == "MESSAGE_UPDATE" { return quoted }
@@ -181,12 +219,55 @@ pub fn update_room(mut room: Room, frame: [u8]) -> bool fails { std.Malformed, s
     } else if event == "MESSAGE_DELETE_BULK" {
         let gone = std.json.decode<GoneMessagesFrame>(text)?
         gone.d.channel_id == room.channel && drop_messages(mut room, gone.d.ids)
+    } else if event.starts_with("MESSAGE_REACTION_") {
+        let reacted = std.json.decode<ReactedFrame>(text)?
+        reacted.d.channel_id == room.channel && react(mut room, event, reacted.d)
     } else {
         false
     }
 }
 
 pub fn read_room(room: Room) -> Page { Page { messages: room.messages.clone(), more: room.more } }
+
+priv fn react(mut room: Room, event: str, change: Reacted) -> bool {
+    let at = match find_message(room.messages, change.message_id) { .Some(at) => at, .None => return false }
+    let list = room.messages[at].reactions.clone()
+    let before = list.len()
+    if event == "MESSAGE_REACTION_REMOVE_ALL" {
+        room.messages[at].reactions = Vec.new()
+        return before > 0
+    }
+    let emoji = match change.emoji { .Some(emoji) => emoji.clone(), .None => return false }
+    let id = (emoji.id ?? "").clone()
+    if event == "MESSAGE_REACTION_REMOVE_EMOJI" {
+        list.retain(|r: Reaction| -> bool { !same_emoji(r, emoji.name, id) })
+        let changed = list.len() != before
+        room.messages[at].reactions = move list
+        return changed
+    }
+    let adds = event == "MESSAGE_REACTION_ADD"
+    if !adds && event != "MESSAGE_REACTION_REMOVE" { return false }
+    let mine = (change.user_id ?? "") == room.me
+    let found: Option<u64> = .None
+    for i in 0..list.len() { if same_emoji(list[i], emoji.name, id) { found = .Some(i) } }
+    if found is Some(i) {
+        // The account's own change comes twice: from the request and from the gateway.
+        if mine && list[i].mine == adds { return false }
+        if adds { list[i].count += 1 } else if list[i].count > 0 { list[i].count -= 1 }
+        if mine { list[i].mine = adds }
+        list.retain(|r: Reaction| -> bool { r.count > 0 })
+    } else {
+        if !adds { return false }
+        list.push(Reaction { name: emoji.name.clone(), id: move id, count: 1, mine: mine })
+    }
+    room.messages[at].reactions = move list
+    true
+}
+
+/// A custom emoji can be renamed, so its ID is what counts.
+priv fn same_emoji(reaction: Reaction, name: str, id: str) -> bool {
+    reaction.id == id && (id != "" || reaction.name == name)
+}
 
 priv fn drop_messages(mut room: Room, ids: Vec<str>) -> bool {
     let before = room.messages.len()
@@ -250,7 +331,24 @@ priv fn read_message(wire: WireMessage) -> Message {
         reply: move reply
         files: move files
         people: move people
+        reactions: read_reactions(wire.reactions)
     }
+}
+
+priv fn read_reactions(list: Option<Vec<WireReaction>>) -> Vec<Reaction> {
+    let reactions: Vec<Reaction> = Vec.new()
+    if list is Some(wires) {
+        for i in 0..wires.len() {
+            let wire = wires[i].clone()
+            reactions.push(Reaction {
+                name: wire.emoji.name.clone()
+                id: (wire.emoji.id ?? "").clone()
+                count: wire.count
+                mine: wire.me ?? false
+            })
+        }
+    }
+    reactions
 }
 
 priv fn read_file(wire: WireFile) -> File {

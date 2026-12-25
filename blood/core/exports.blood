@@ -132,11 +132,12 @@ pub fn gateway_notice_abi(handle: u64, mut out: [u8]) -> i64 {
 priv const ROOM: std.hot.BoxKey<Room> = std.hot.box_key<Room>()
 
 /// Makes the room of a channel that any thread can use, one at a time. Returns 0 if there is no
-/// space for it or `channel` isn't UTF-8. `fluxo_room_drop` frees it.
+/// space for it or an ID isn't UTF-8. `fluxo_room_drop` frees it.
 @export("fluxo_room_new")
-pub fn room_new_abi(channel: [u8]) -> u64 {
+pub fn room_new_abi(channel: [u8], me: [u8]) -> u64 {
     let id = try { std.bytes.to_str(channel)? } catch { std.Malformed { .. } => return 0 }
-    match std.hot.try_box_new_shared_with_key<Room>(new_room(id), ROOM) {
+    let account = try { std.bytes.to_str(me)? } catch { std.Malformed { .. } => return 0 }
+    match std.hot.try_box_new_shared_with_key<Room>(new_room(id, account), ROOM) {
         .Ok(handle) => handle
         .Err(_) => 0
     }

@@ -44,7 +44,7 @@ unsafe extern "C" {
     fn fluxo_gateway_directory(handle: u64, now: u64, out: *mut u8, out_len: usize) -> i64;
     fn fluxo_gateway_notice(handle: u64, out: *mut u8, out_len: usize) -> i64;
     fn fluxo_gateway_close(handle: u64, code: u64) -> i64;
-    fn fluxo_room_new(channel: *const u8, channel_len: usize) -> u64;
+    fn fluxo_room_new(channel: *const u8, channel_len: usize, me: *const u8, me_len: usize) -> u64;
     fn fluxo_room_drop(handle: u64);
     fn fluxo_room_page(
         handle: u64,
@@ -175,9 +175,10 @@ impl Drop for Handle {
 pub(crate) struct RoomHandle(u64);
 
 impl RoomHandle {
-    pub fn new(channel: &str) -> Result<Self, CoreError> {
+    pub fn new(channel: &str, me: &str) -> Result<Self, CoreError> {
         // SAFETY: as in `read_envelope`.
-        let handle = unsafe { fluxo_room_new(channel.as_ptr(), channel.len()) };
+        let handle =
+            unsafe { fluxo_room_new(channel.as_ptr(), channel.len(), me.as_ptr(), me.len()) };
         check_trap()?;
         if handle == 0 {
             return Err(CoreError::Full);

@@ -32,6 +32,19 @@ pub struct Message {
     pub files: Vec<File>,
     /// The people it names. System messages are about the first.
     pub people: Vec<Person>,
+    pub reactions: Vec<Reaction>,
+}
+
+/// An emoji people put on a message.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Reaction {
+    /// The emoji itself, or the name of a custom one.
+    pub name: String,
+    /// Of a custom emoji, or empty.
+    pub id: String,
+    pub count: u64,
+    /// The account is one of them.
+    pub mine: bool,
 }
 
 /// Something attached to a message.
@@ -121,8 +134,9 @@ pub enum RunKind {
 }
 
 impl Room {
-    pub fn new(channel: &str) -> Result<Self, CoreError> {
-        ffi::RoomHandle::new(channel).map(Self)
+    /// `me` is the ID of the account.
+    pub fn new(channel: &str, me: &str) -> Result<Self, CoreError> {
+        ffi::RoomHandle::new(channel, me).map(Self)
     }
 
     /// Puts in the newest messages, as the API lists them. `size` is how many were asked for.
@@ -170,7 +184,7 @@ mod tests {
 
     #[test]
     fn every_kind_of_text_comes_through() {
-        let mut room = Room::new("7").unwrap();
+        let mut room = Room::new("7", "1").unwrap();
         let content = "# t\n-# p\n> q\n- i\na <@1> <@&1> <#1> <:e:1> @here https://a.b\n```x```";
         room.put_newest(&format!("[{}]", message(1, content)), 50)
             .unwrap();
@@ -185,7 +199,7 @@ mod tests {
 
     #[test]
     fn bad_input_leaves_the_room_as_it_was() {
-        let mut room = Room::new("7").unwrap();
+        let mut room = Room::new("7", "1").unwrap();
         room.put_newest(&format!("[{}]", message(1, "oi 🌱")), 50)
             .unwrap();
         let before = room.read().unwrap();
@@ -197,7 +211,7 @@ mod tests {
 
     #[test]
     fn hostile_text_does_not_hold_the_app() {
-        let mut room = Room::new("7").unwrap();
+        let mut room = Room::new("7", "1").unwrap();
         let start = std::time::Instant::now();
         for piece in [
             "*_", "**a ", "[", "[a](", "<", "`a``", "||__**", "(((", "> ", "```",
