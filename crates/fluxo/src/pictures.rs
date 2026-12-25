@@ -229,6 +229,7 @@ fn picture(s: &State, file: &File, k: &Kit) -> El {
                         .build(k)
                         .key("load-again"),
                 )
+                .child(open(file, k))
         }
         _ => frame
             .role("img")
@@ -275,17 +276,19 @@ fn other(file: &File, k: &Kit) -> El {
                 .child(text(about).font(k.ty.small).color(k.c.text_muted)),
         );
     if !file.url.is_empty() {
-        let (id, url) = (file.id.clone(), file.url.clone());
-        line = line.child(
-            Button::new("Abrir")
-                .variant(ButtonVariant::Ghost)
-                .on_press(move |s: &mut State, _: &mut Tx| s.open_file(&id, &url))
-                .build(k)
-                .label(format!("Abrir {}", file.name))
-                .key("open"),
-        );
+        line = line.child(open(file, k));
     }
     line
+}
+
+fn open(file: &File, k: &Kit) -> El {
+    let (id, url) = (file.id.clone(), file.url.clone());
+    Button::new("Abrir")
+        .variant(ButtonVariant::Ghost)
+        .on_press(move |s: &mut State, _: &mut Tx| s.open_file(&id, &url))
+        .build(k)
+        .label(format!("Abrir {}", file.name))
+        .key("open")
 }
 
 fn name(words: &str, k: &Kit) -> El {
