@@ -3,15 +3,14 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-# One from an older version would be in the way of the new one.
-rm -f target/bundle/fluxo_*.deb
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 rune bundle -p fluxo --icon crates/fluxo/assets/fluxo.svg \
-  --category "Network;InstantMessaging" --format tar-gz,deb "$@"
+  --category "Network;InstantMessaging" --format tar-gz,deb --out-dir "$work/out"
 
 # Rune leaves out what the app needs, and most of it is only looked for once the app is open.
-deb=$(ls target/bundle/fluxo_*.deb)
-tree=$(mktemp -d)
-trap 'rm -rf "$tree"' EXIT
+deb=$(ls "$work"/out/fluxo_*.deb)
+tree=$work/deb
 dpkg-deb -R "$deb" "$tree"
 glibc=$(objdump -T "$tree/usr/bin/fluxo" | grep -o 'GLIBC_2[0-9.]*' | sort -Vu | tail -1)
 sed -i -e "s/^Section: .*/Section: net/" \
@@ -20,5 +19,8 @@ sed -i -e "s/^Section: .*/Section: net/" \
   -e "/^Maintainer: /a Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1, libfontconfig1, libvulkan1, libwayland-client0, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0\nRecommends: gnome-keyring | kwalletmanager, mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal\nHomepage: https://github.com/horizzon3507/fluxo" \
   "$tree/DEBIAN/control"
 dpkg-deb --root-owner-group -b "$tree" "$deb"
-# It holds the checksum of the .deb from before.
-rm -f target/bundle/fluxo.bundle.json
+
+# A .deb of an older version would be in the way of the new one.
+mkdir -p target/bundle
+rm -f target/bundle/fluxo_*.deb
+mv "$work"/out/*.deb "$work"/out/*.tar.gz target/bundle
