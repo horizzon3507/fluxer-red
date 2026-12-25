@@ -71,7 +71,8 @@ impl Home {
 
     /// How wide the page is between the list and a pane of `other` on its other side.
     fn page_width(&self, window: f32, other: f32) -> f32 {
-        window - self.pane.shown_width() - other
+        // A closed pane still leaves the frame of the page.
+        window - self.pane.shown_width().max(8.0) - other
     }
 
     pub fn toggle_list(&mut self) {

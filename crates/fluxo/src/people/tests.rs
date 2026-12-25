@@ -194,3 +194,16 @@ fn a_group_of_two_lists_both() {
     assert!(people.count() >= 2);
     assert!(rt.find("person-1").is_some());
 }
+
+#[test]
+fn the_button_shows_the_list_when_the_channels_are_hidden() {
+    for width in [499.0, 500.0, 507.0, 508.0] {
+        let mut rt = start("chat", width);
+        rt.update(|s, _| s.home.toggle_list());
+        settle(&mut rt);
+        press(&mut rt, "people-toggle");
+        // One that doesn't fit is still there, past the edge of the window.
+        let (x, _) = rt.find("people").unwrap();
+        assert!(x < width, "{width}");
+    }
+}
