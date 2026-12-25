@@ -59,6 +59,7 @@ pub fn gateway_receive_abi(handle: u64, frame: [u8], mut interval: [u64]) -> i64
         .Ok(.Resumed) => 6
         .Ok(.Event) => 7
         .Ok(.Directory) => 8
+        .Ok(.Synced) => 9
     }
 }
 
@@ -82,6 +83,16 @@ pub fn gateway_beat_abi(handle: u64, asked: bool, mut out: [u8]) -> i64 {
     let message = std.hot.with_box_mut<Gateway, str>(handle, |mut g: Gateway| -> str {
         if g.waiting && !asked { "" } else { beat(mut g) }
     })
+    write_whole(message, mut out)
+}
+
+/// Writes the message for when the open community goes from `last` to `open` to `out`. Returns its
+/// length as `fluxo_gateway_hail` does: 0 if there is nothing to say, -1 for text that isn't UTF-8.
+@export("fluxo_gateway_subscribe")
+pub fn gateway_subscribe_abi(last: [u8], open: [u8], mut out: [u8]) -> i64 {
+    let message = try { subscribe(std.bytes.to_str(last)?, std.bytes.to_str(open)?) } catch {
+        std.Malformed { .. } => return -1
+    }
     write_whole(message, mut out)
 }
 

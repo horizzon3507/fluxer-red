@@ -35,6 +35,8 @@ pub enum Step {
     Event
     /// A community, a channel or a direct message changed.
     Directory
+    /// A community came whole again. Its messages may have been missed until now.
+    Synced
 }
 
 /// What to do after a connection closes.
@@ -77,6 +79,16 @@ priv struct ResumeFrame { priv op: u64, priv d: Resume }
 @derive(std.Json, Copy)
 priv struct BeatFrame { priv op: u64, priv d: Option<u64> }
 
+/// What the session gets from one community.
+@derive(std.Json, Copy)
+priv struct Subscription { priv active: bool, priv sync: bool }
+
+@derive(std.Json)
+priv struct Subscriptions { priv subscriptions: std.Map<str, Subscription> }
+
+@derive(std.Json)
+priv struct SubscribeFrame { priv op: u64, priv d: Subscriptions }
+
 pub fn new_gateway() -> Gateway {
     Gateway { session: "", seq: .None, waiting: false, directory: new_directory() }
 }
@@ -105,7 +117,7 @@ pub fn receive(mut gateway: Gateway, frame: [u8]) -> Step fails { std.Malformed,
                 } catch {
                     std.json.Bad { .. } => false
                 }
-                if changed { step = .Directory }
+                if changed { step = if event == "GUILD_SYNC" { .Synced } else { .Directory } }
             }
             if envelope.s is Some(_) { gateway.seq = envelope.s }
             step
@@ -151,6 +163,18 @@ pub fn hail(gateway: Gateway, token: str, os: str) -> str {
 pub fn beat(mut gateway: Gateway) -> str {
     gateway.waiting = true
     std.json.encode(BeatFrame { op: 1, d: gateway.seq })
+}
+
+/// Asks for every event of the community `open` and no longer for those of `last`. Without it, a
+/// large community only sends the messages that mention the account. Either can be empty, for none.
+pub fn subscribe(last: str, open: str) -> str {
+    let subscriptions: std.Map<str, Subscription> = std.Map.new()
+    if last != "" && last != open {
+        subscriptions.insert(last.clone(), Subscription { active: false, sync: false })
+    }
+    if open != "" { subscriptions.insert(open.clone(), Subscription { active: true, sync: true }) }
+    if subscriptions.is_empty() { return "" }
+    std.json.encode(SubscribeFrame { op: 14, d: Subscriptions { subscriptions: subscriptions } })
 }
 
 /// Decides what a close code means and drops a session the server won't resume.

@@ -32,6 +32,14 @@ unsafe extern "C" {
         out_len: usize,
     ) -> i64;
     fn fluxo_gateway_beat(handle: u64, asked: bool, out: *mut u8, out_len: usize) -> i64;
+    fn fluxo_gateway_subscribe(
+        last: *const u8,
+        last_len: usize,
+        open: *const u8,
+        open_len: usize,
+        out: *mut u8,
+        out_len: usize,
+    ) -> i64;
     fn fluxo_gateway_directory(handle: u64, out: *mut u8, out_len: usize) -> i64;
     fn fluxo_gateway_close(handle: u64, code: u64) -> i64;
     fn fluxo_room_new(channel: *const u8, channel_len: usize) -> u64;
@@ -208,4 +216,21 @@ fn check_trap() -> Result<(), CoreError> {
             .into_owned()
     };
     Err(CoreError::Trap { code, message })
+}
+
+pub fn subscribe(last: &str, open: &str, out: &mut [u8]) -> Result<i64, CoreError> {
+    // SAFETY: each pointer goes with the length of the slice it comes from, and Blood only keeps
+    // them for the call.
+    let result = unsafe {
+        fluxo_gateway_subscribe(
+            last.as_ptr(),
+            last.len(),
+            open.as_ptr(),
+            open.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    };
+    check_trap()?;
+    Ok(result)
 }

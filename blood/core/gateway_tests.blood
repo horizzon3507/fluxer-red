@@ -85,3 +85,19 @@ test "a message moves its conversation to the top" {
     assert receive(mut g, b"{\"op\":0,\"s\":7,\"t\":\"CHANNEL_UPDATE\",\"d\":{\"id\":\"6\",\"type\":3,\"name\":\"Praia\",\"last_message_id\":\"100\"}}")? == .Directory
     assert ids(arranged(g.directory).direct) == "6 5 "
 }
+
+test "opening a community asks for its events and lets go of the last one" {
+    assert subscribe("", "") == ""
+    assert subscribe("", "1") == "{\"op\":14,\"d\":{\"subscriptions\":{\"1\":{\"active\":true,\"sync\":true}}}}"
+    assert subscribe("1", "1") == subscribe("", "1")
+    assert subscribe("1", "") == "{\"op\":14,\"d\":{\"subscriptions\":{\"1\":{\"active\":false,\"sync\":false}}}}"
+    let moved = subscribe("1", "2")
+    assert moved.contains("\"1\":{\"active\":false")
+    assert moved.contains("\"2\":{\"active\":true")
+}
+
+test "a community that comes whole again is not just a change" {
+    let g = new_gateway()
+    assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"GUILD_SYNC\",\"d\":{\"id\":\"1\",\"properties\":{\"name\":\"Um\"}}}")? == .Synced
+    assert g.directory.communities[0].name == "Um"
+}
