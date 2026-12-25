@@ -145,17 +145,13 @@ impl State {
             push(asset);
         }
         let open_community = self.directory().and_then(|d| self.home.community(d));
-        if let Some(directory) = self.directory() {
-            for community in &directory.communities {
-                if let Some(asset) = community_asset(community) {
-                    push(asset);
-                }
+        if let Some(community) = open_community {
+            if let Some(asset) = community_asset(community) {
+                push(asset);
             }
-            for channel in &directory.direct {
-                for person in &channel.people {
-                    if let Some(asset) = person_asset(person) {
-                        push(asset);
-                    }
+            for row in self.people.visible_rows() {
+                if let Some(asset) = member_asset(&community.id, row) {
+                    push(asset);
                 }
             }
         }
@@ -168,10 +164,17 @@ impl State {
                 }
             }
         }
-        if let Some(community) = open_community {
-            for row in self.people.rows() {
-                if let Some(asset) = member_asset(&community.id, row) {
+        if let Some(directory) = self.directory() {
+            for community in &directory.communities {
+                if let Some(asset) = community_asset(community) {
                     push(asset);
+                }
+            }
+            for channel in &directory.direct {
+                for person in &channel.people {
+                    if let Some(asset) = person_asset(person) {
+                        push(asset);
+                    }
                 }
             }
         }
@@ -427,5 +430,60 @@ mod tests {
         assert_eq!(s.people.color_of("1"), 0xE06C75);
         // Member 5 was only in people.list (not in old.colors), so its color is preserved.
         assert_eq!(s.people.color_of("5"), 0x98C379);
+    }
+
+    #[test]
+    fn scrolling_a_large_member_list_queues_newly_visible_avatars() {
+        let mut s = State::new();
+        let rows: Vec<MemberRow> = (0..400)
+            .map(|i| MemberRow {
+                id: i.to_string(),
+                name: format!("user-{i}"),
+                status: "online".into(),
+                count: 0,
+                avatar: format!("ava-{i}"),
+                guild_avatar: String::new(),
+                color: 0,
+            })
+            .collect();
+        s.session = Session::SignedIn {
+            attempt: rune::machine::Attempt(0),
+            account: crate::session::Account {
+                user: User {
+                    id: "1".into(),
+                    username: "marina".into(),
+                    global_name: Some("Marina".into()),
+                    avatar: Some("ava-1".into()),
+                },
+                token: fluxer_red_net::Secret::new("t"),
+                saved: true,
+            },
+            link: crate::session::Link::Live(fluxer_red_net::Directory {
+                communities: vec![Community {
+                    id: "10".into(),
+                    name: "Fluxer".into(),
+                    icon: "ico-10".into(),
+                    available: true,
+                    channels: vec![],
+                    colors: Default::default(),
+                }],
+                direct: vec![],
+            }),
+        };
+        s.home.go_to(Some("10".into()));
+        s.people.set_list(fluxer_red_net::Members {
+            channel: "102".into(),
+            total: rows.len() as u64,
+            online: rows.len() as u64,
+            size: rows.len() as u64,
+            rows,
+        });
+        s.people.set_visible(300..320);
+        let wanted = s.needed_assets();
+        assert!(wanted.len() <= MAX_COUNT);
+        assert!(wanted.contains(&Asset::Avatar {
+            user: "305".into(),
+            hash: "ava-305".into(),
+        }));
     }
 }

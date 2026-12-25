@@ -1,5 +1,7 @@
 //! Who is in the open channel.
 
+use std::ops::Range;
+
 use fluxer_red_net::{Asset, Channel, Focus, MemberRow, Members};
 use rune::{El, GrowthSpec, Icon, ScrollAnchor, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit, shell::PaneState};
@@ -40,6 +42,8 @@ pub struct People {
     late: bool,
     /// Where the messages were when the list took their place, unless it was at the end.
     place: Option<ScrollAnchor>,
+    /// Rows currently on screen in the member list.
+    visible: Range<usize>,
 }
 
 impl People {
@@ -54,6 +58,7 @@ impl People {
             asked: None,
             late: false,
             place: None,
+            visible: 0..0,
         }
     }
 
@@ -87,6 +92,33 @@ impl People {
 
     pub fn rows(&self) -> &[MemberRow] {
         self.list.as_ref().map_or(&[], |list| &list.rows)
+    }
+
+    pub fn set_visible(&mut self, seen: Range<usize>) -> bool {
+        if self.visible == seen {
+            return false;
+        }
+        self.visible = seen;
+        true
+    }
+
+    /// Rows near the visible portion of the member list, for prioritized avatar loading.
+    pub fn visible_rows(&self) -> &[MemberRow] {
+        let rows = self.rows();
+        if rows.is_empty() {
+            return rows;
+        }
+        if self.visible.is_empty() {
+            return &rows[..rows.len().min(PAGE as usize)];
+        }
+        let start = self.visible.start.saturating_sub(NEAR).min(rows.len());
+        let end = self.visible.end.saturating_add(NEAR).min(rows.len());
+        &rows[start..end]
+    }
+
+    #[cfg(test)]
+    pub fn set_list(&mut self, list: Members) {
+        self.list = Some(list);
     }
 
     pub fn color_of(&self, user_id: &str) -> u64 {
@@ -170,6 +202,7 @@ impl State {
             return;
         }
         people.list = None;
+        people.visible = 0..0;
         people.late = false;
         people.place = None;
         let now = tx.clock();
@@ -335,7 +368,11 @@ pub fn view(s: &State, k: &Kit) -> El {
                         },
                     )
                     .on_visible_rows(|s: &mut State, seen| {
+                        let moved = s.people.set_visible(seen.clone());
                         s.ask_people(seen.end);
+                        if moved {
+                            s.show_avatars();
+                        }
                         false
                     }),
             ),
