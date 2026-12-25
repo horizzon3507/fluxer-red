@@ -8,9 +8,9 @@ use crate::{NetError, http::Http};
 pub struct Instance {
     pub(crate) http: Http,
     /// Where discovery is.
-    address: String,
+    pub(crate) address: String,
     /// Has the version, and no slash at the end.
-    api: String,
+    pub(crate) api: String,
     gateway: String,
     webapp: String,
 }
@@ -70,7 +70,7 @@ impl Instance {
     }
 }
 
-fn is_local(address: &str) -> bool {
+pub(crate) fn is_local(address: &str) -> bool {
     address
         .parse::<Uri>()
         .is_ok_and(|uri| uri.scheme_str() == Some("http") && is_loopback(&uri))
@@ -80,7 +80,7 @@ fn is_loopback(uri: &Uri) -> bool {
     matches!(uri.host(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
-fn checked(address: &str, scheme: &str, local: bool) -> Result<String, NetError> {
+pub(crate) fn checked(address: &str, scheme: &str, local: bool) -> Result<String, NetError> {
     let uri: Option<Uri> = address.parse().ok();
     let found = uri.as_ref().and_then(Uri::scheme_str);
     let plain = &scheme[..scheme.len() - 1];

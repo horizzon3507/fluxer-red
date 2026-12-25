@@ -324,6 +324,7 @@ fn what_is_written_shows_in_the_open_channel_without_a_live_connection() {
         nonce: "a".into(),
         text: "Oi".into(),
         reply: None,
+        files: vec![],
     });
     bench.service.write(token, "103".into(), write.clone());
     assert!(matches!(bench.room().1, RoomNews::Page(page) if page.messages[0].source == "Oi"));

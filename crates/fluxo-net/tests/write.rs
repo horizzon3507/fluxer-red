@@ -1,5 +1,5 @@
 use fluxo_mock::Mock;
-use fluxo_net::{Draft, Instance, NetError, Secret};
+use fluxo_net::{Attachment, Draft, Instance, NetError, Secret};
 use serde_json::{Value, json};
 
 fn open() -> (Mock, Instance, Secret) {
@@ -14,6 +14,7 @@ fn draft(nonce: &str, text: &str, reply: Option<&str>) -> Draft {
         nonce: nonce.into(),
         text: text.into(),
         reply: reply.map(str::to_owned),
+        files: vec![],
     }
 }
 
@@ -66,4 +67,42 @@ fn a_refusal_says_why_and_for_how_long() {
         NetError::Api { status: 400, code, retry_after: Some(wait) }
             if code == "SLOWMODE_RATE_LIMITED" && wait.as_secs() == 3
     ));
+}
+
+#[test]
+fn a_file_is_sent_and_read_back_without_showing_the_token_to_its_server() {
+    let (mock, instance, token) = open();
+    let picture = include_bytes!("../../fluxo-mock/assets/tela.png");
+    let file = |name: &str, bytes: &[u8]| Attachment {
+        name: name.into(),
+        bytes: bytes.into(),
+    };
+    let files = vec![file("foto \"1\".png", picture), file("nada.txt", b"")];
+    let draft = Draft {
+        files,
+        ..draft("a", "", None)
+    };
+    let sent = read(&instance.send(&token, "103", &draft).unwrap());
+    let got = &sent["d"]["attachments"];
+    assert_eq!(got[0]["filename"], "foto \"1\".png");
+    assert_eq!(
+        (&got[0]["width"], &got[1]["size"]),
+        (&json!(960), &json!(0))
+    );
+
+    // The mock refuses a file request that has the token.
+    let url = got[0]["url"].as_str().unwrap();
+    assert_eq!(instance.image(&token, url, 100).unwrap(), picture);
+    // Files on the API itself need it.
+    let id = got[0]["id"].as_str().unwrap();
+    let own = format!(
+        "{}/api/v1/channels/103/attachments/{id}/a.png",
+        mock.address()
+    );
+    assert_eq!(instance.image(&token, &own, 100).unwrap(), picture);
+    assert!(
+        instance
+            .image(&token, "http://a.example/a.png", 100)
+            .is_err()
+    );
 }

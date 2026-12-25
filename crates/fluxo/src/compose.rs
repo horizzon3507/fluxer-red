@@ -239,6 +239,7 @@ impl State {
                 nonce: Timestamp::now().as_nanosecond().to_string(),
                 text: words,
                 reply: answer.as_ref().map(|a| a.id.clone()),
+                files: vec![],
             },
             answer,
         });
@@ -707,6 +708,7 @@ pub fn sample(s: &mut State) {
                 nonce: nonce.into(),
                 text: words.into(),
                 reply: None,
+                files: vec![],
             },
             answer: None,
         };

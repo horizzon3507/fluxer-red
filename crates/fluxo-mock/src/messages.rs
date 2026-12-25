@@ -5,12 +5,17 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 use tiny_http::Method;
 
-use crate::Mock;
+use crate::{
+    Mock,
+    files::{Files, PICTURE, SPOILER},
+};
 
 /// 2026-12-20, a bit after 12:00 UTC, in seconds.
 const START: u64 = 1_797_768_000;
 
+#[derive(Default)]
 pub(crate) struct State {
+    pub files: Files,
     /// Oldest first.
     channels: HashMap<String, Vec<Value>>,
     made: u64,
@@ -18,12 +23,11 @@ pub(crate) struct State {
     reads: usize,
 }
 
-impl Default for State {
-    fn default() -> Self {
+impl State {
+    pub fn new(address: &str) -> Self {
         let mut state = Self {
-            channels: HashMap::new(),
-            made: 0,
-            reads: 0,
+            files: Files::new(address),
+            ..Self::default()
         };
         let (bia, caio) = (person("2", "bia", "Bia"), person("3", "caio", "Caio"));
         for i in 0..118 {
@@ -43,7 +47,13 @@ impl Default for State {
         let mut reply = state.draft("102", &bia, "Ficou *ótimo* 🎉");
         reply["type"] = json!(19);
         reply["referenced_message"] = last;
-        reply["attachments"] = json!([{ "id": "1", "filename": "tela.png" }]);
+        reply["attachments"] = json!([
+            state.files.add("tela.png", PICTURE, 0),
+            state.files.add("surpresa.png", PICTURE, SPOILER),
+            state
+                .files
+                .add("notas da reunião.txt", b"Levar o bolo.\n", 0),
+        ]);
         state.put("102", reply);
         state.add("200", &bia, "Oi, <@1>! Tudo bem?");
         state.add("200", &crate::user(), "Tudo! E você?");
@@ -204,11 +214,21 @@ pub(crate) fn api(
                 .find(|m| m["id"] == body["message_reference"]["message_id"])
                 .cloned();
             let content = body["content"].as_str().unwrap_or_default();
-            if content.trim().is_empty() {
+            let sent = std::mem::take(&mut state.messages.files.sent);
+            if content.trim().is_empty() && sent.is_empty() {
                 return (400, json!({ "code": "CANNOT_SEND_EMPTY_MESSAGE" }));
             }
             let mut message = state.messages.draft(channel, &author, content);
             message["nonce"] = body["nonce"].clone();
+            let files = &mut state.messages.files;
+            message["attachments"] = sent
+                .iter()
+                .enumerate()
+                .map(|(i, bytes)| {
+                    let name = body["attachments"][i]["filename"].as_str().unwrap();
+                    files.add(name, bytes, 0)
+                })
+                .collect();
             if !body["message_reference"].is_null() {
                 message["type"] = json!(19);
                 message["referenced_message"] = json!(answered);

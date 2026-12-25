@@ -1,6 +1,7 @@
 //! Talks to a Fluxer instance over HTTP and its gateway. Every call blocks, so call it off the UI thread.
 
 mod account;
+mod files;
 mod gateway;
 mod handoff;
 mod http;
@@ -10,6 +11,7 @@ mod secret;
 mod write;
 
 pub use account::User;
+pub use files::Attachment;
 pub use fluxo_core::{
     Block, BlockKind, Channel, Community, CoreError, Directory, File, Message, Notice, Page,
     Person, Reply, Run, RunKind,

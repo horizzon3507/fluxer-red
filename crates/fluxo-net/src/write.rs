@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use ureq::http::Method;
 
-use crate::{Instance, NetError, Secret};
+use crate::{Attachment, Instance, NetError, Secret, files::form};
 
 /// A message to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +13,7 @@ pub struct Draft {
     pub text: String,
     /// The message it answers.
     pub reply: Option<String>,
+    pub files: Vec<Attachment>,
 }
 
 /// Each returns what happened as a frame of the live connection, for whoever reads the channel. So
@@ -24,9 +25,19 @@ impl Instance {
             body["message_reference"] = json!({ "message_id": id });
         }
         let url = self.url(&format!("/channels/{channel}/messages"));
-        let sent: Value = self
-            .http
-            .json(Method::POST, &url, Some(token), Some(&body))?;
+        let sent: Value = if draft.files.is_empty() {
+            self.http
+                .json(Method::POST, &url, Some(token), Some(&body))?
+        } else {
+            let files = draft.files.iter().enumerate();
+            body["attachments"] = files
+                .map(|(i, file)| json!({ "id": i, "filename": file.name }))
+                .collect();
+            // The nonce is new for each message, so no file has the boundary by chance.
+            let boundary = format!("fluxo-{}", draft.nonce);
+            self.http
+                .upload(&url, token, form(&body, &draft.files, &boundary))?
+        };
         Ok(frame("MESSAGE_CREATE", &sent))
     }
 
