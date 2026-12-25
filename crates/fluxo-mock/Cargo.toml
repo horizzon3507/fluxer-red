@@ -9,3 +9,4 @@ description = "A small local Fluxer instance for tests and development"
 [dependencies]
 serde_json.workspace = true
 tiny_http = { version = "0.12", default-features = false }
+tungstenite.workspace = true

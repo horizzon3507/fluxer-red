@@ -1,6 +1,8 @@
 //! A Fluxer instance on this computer, with one account. It speaks enough of the API to test the
 //! app and has a page to approve or deny a login.
 
+mod gateway;
+
 use std::{
     collections::HashSet,
     sync::{Arc, Mutex, MutexGuard},
@@ -17,6 +19,7 @@ pub struct Mock {
     server: Arc<Server>,
     state: Arc<Mutex<State>>,
     thread: Option<JoinHandle<()>>,
+    gateway: gateway::Listener,
 }
 
 #[derive(Default)]
@@ -28,6 +31,7 @@ struct State {
     tokens_made: usize,
     refusal: Option<(u16, Value)>,
     refuses_discovery: bool,
+    gateway: gateway::State,
 }
 
 struct Handoff {
@@ -44,11 +48,13 @@ impl Mock {
         let server = Arc::new(Server::http(("127.0.0.1", port)).expect("open the port"));
         let address = format!("http://{}", server.server_addr());
         let state = Arc::new(Mutex::new(State::default()));
+        let gateway = gateway::Listener::start(state.clone());
         let thread = thread::spawn({
             let (server, state, address) = (server.clone(), state.clone(), address.clone());
+            let gateway = gateway.address().to_owned();
             move || {
                 for request in server.incoming_requests() {
-                    answer(request, &mut state.lock().unwrap(), &address);
+                    answer(request, &mut state.lock().unwrap(), &address, &gateway);
                 }
             }
         });
@@ -57,6 +63,7 @@ impl Mock {
             server,
             state,
             thread: Some(thread),
+            gateway,
         }
     }
 
@@ -120,6 +127,7 @@ impl Mock {
 
 impl Drop for Mock {
     fn drop(&mut self) {
+        self.gateway.stop();
         self.server.unblock();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -141,7 +149,7 @@ impl State {
     }
 }
 
-fn answer(mut request: Request, state: &mut State, address: &str) {
+fn answer(mut request: Request, state: &mut State, address: &str, gateway: &str) {
     let mut body = String::new();
     let _ = request.as_reader().read_to_string(&mut body);
     let body: Value = serde_json::from_str(&body).unwrap_or_default();
@@ -172,7 +180,15 @@ fn answer(mut request: Request, state: &mut State, address: &str) {
         .map(|h| h.value.to_string());
     let (status, body) = match &state.refusal {
         Some(refusal) if path.starts_with("/api/") => refusal.clone(),
-        _ => api(request.method(), path, token, &body, state, address),
+        _ => api(
+            request.method(),
+            path,
+            token,
+            &body,
+            state,
+            address,
+            gateway,
+        ),
     };
     send(request, status, "application/json", body.to_string());
 }
@@ -184,6 +200,7 @@ fn api(
     body: &Value,
     state: &mut State,
     address: &str,
+    gateway: &str,
 ) -> (u16, Value) {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let has_secret = body["poll_secret"] == POLL_SECRET;
@@ -193,7 +210,7 @@ fn api(
             200,
             json!({ "endpoints": {
                 "api_public": format!("{address}/api"),
-                "gateway": address.replacen("http", "ws", 1),
+                "gateway": gateway,
                 "webapp": address,
             }}),
         ),
