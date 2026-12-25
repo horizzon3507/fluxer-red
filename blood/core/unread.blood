@@ -9,6 +9,8 @@ pub struct Mark { pub seen: str, pub mentions: u64 }
 @derive(std.Json)
 pub struct Volume {
     pub level: u64
+    /// The level for showing what is unread in lists.
+    pub badges: u64
     pub muted: bool
     /// When the mute ends, as the server writes it, or empty when it doesn't.
     pub until: str
@@ -60,6 +62,7 @@ priv struct WireMute { priv end_time: Option<str> }
 @derive(std.Json)
 priv struct WireVolume {
     priv message_notifications: Option<u64>
+    priv unread_badges: Option<u64>
     priv muted: Option<bool>
     priv mute_config: Option<WireMute>
 }
@@ -68,6 +71,7 @@ priv struct WireVolume {
 priv struct WireRules {
     priv guild_id: Option<str>
     priv message_notifications: Option<u64>
+    priv unread_badges: Option<u64>
     priv muted: Option<bool>
     priv mute_config: Option<WireMute>
     priv suppress_everyone: Option<bool>
@@ -164,11 +168,11 @@ priv fn put_rules(mut reads: Reads, wire: WireRules) {
     let channels: std.Map<str, Volume> = std.Map.new()
     if wire.channel_overrides is Some(overrides) {
         overrides.for_each(|id: str, one: WireVolume| {
-            channels.insert(id.clone(), volume(one.message_notifications, one.muted, one.mute_config))
+            channels.insert(id.clone(), volume(one.message_notifications, one.unread_badges, one.muted, one.mute_config))
         })
     }
     reads.rules.insert(guild, Rules {
-        volume: volume(wire.message_notifications, wire.muted, wire.mute_config)
+        volume: volume(wire.message_notifications, wire.unread_badges, wire.muted, wire.mute_config)
         no_everyone: wire.suppress_everyone ?? false
         no_roles: wire.suppress_roles ?? false
         version: version
@@ -176,10 +180,10 @@ priv fn put_rules(mut reads: Reads, wire: WireRules) {
     })
 }
 
-priv fn volume(level: Option<u64>, muted: Option<bool>, mute: Option<WireMute>) -> Volume {
+priv fn volume(level: Option<u64>, badges: Option<u64>, muted: Option<bool>, mute: Option<WireMute>) -> Volume {
     let until = ""
     if mute is Some(config) { until = (config.end_time ?? "").clone() }
-    Volume { level: level ?? INHERIT, muted: muted ?? false, until: until }
+    Volume { level: level ?? INHERIT, badges: badges ?? INHERIT, muted: muted ?? false, until: until }
 }
 
 /// Applies one event about what was read or how loud a place is. Returns false for any other.
@@ -300,6 +304,16 @@ priv fn level_of(rules: Option<Rules>, usual: u64, parent: str, channel: str) ->
     usual
 }
 
+/// The same for what lists show, where the usual is everything.
+priv fn badges_of(rules: Option<Rules>, parent: str, channel: str) -> u64 {
+    if rules is Some(r) {
+        if r.channels.lookup(channel) is Some(own) { if own.badges < INHERIT { return own.badges } }
+        if r.channels.lookup(parent) is Some(above) { if above.badges < INHERIT { return above.badges } }
+        if r.volume.badges < INHERIT { return r.volume.badges }
+    }
+    ALL
+}
+
 pub fn is_muted(reads: Reads, guild: str, parent: str, channel: str) -> bool {
     if reads.rules.lookup(guild) is Some(r) {
         if silent(r.volume, reads.now) { return true }
@@ -317,14 +331,17 @@ priv fn silent(volume: Volume, now: u64) -> bool {
 /// Fills in what is unread in channels of the community `guild`, or in direct messages if it is empty.
 pub fn mark_channels(mut channels: Vec<Channel>, guild: str, joined: str, reads: Reads) {
     let hidden = false
-    if reads.rules.lookup(guild) is Some(r) { hidden = guild != "" && r.volume.level == NOTHING }
+    let rules = reads.rules.lookup(guild)
+    if rules is Some(r) { hidden = guild != "" && r.volume.level == NOTHING }
     for channel in mut channels {
         // Text, announcements, and direct messages with others.
         if channel.kind != 0 && channel.kind != 5 && channel.kind != 1 && channel.kind != 3 { continue }
         let mark = reads.marks.lookup(channel.id) ?? Mark { seen: "", mentions: 0 }
         channel.seen = mark.seen.clone()
-        channel.mentions = mark.mentions
+        let badges = if guild == "" { ALL } else { badges_of(rules, channel.parent, channel.id) }
+        channel.mentions = if badges == NOTHING { 0 } else { mark.mentions }
         channel.unread = !hidden
+            && badges == ALL
             && !is_muted(reads, guild, channel.parent, channel.id)
             && is_new(channel, mark, guild, joined)
     }
