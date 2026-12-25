@@ -300,7 +300,7 @@ fn main(
         && chat.channel == channel.id
     {
         let name = channel_name(channel, community.is_some());
-        let page = chat::view(chat, name, k);
+        let page = chat::view(s, chat, name, k);
         if account.saved {
             return page;
         }

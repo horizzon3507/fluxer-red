@@ -1,0 +1,698 @@
+//! Writing: the field below the messages, what is on its way, and the actions of a message.
+
+use std::collections::{HashMap, VecDeque};
+
+use fluxo_net::{Draft, Message, NetError};
+use jiff::Timestamp;
+use rune::{Color, El, Icon, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
+use rune_kit::{
+    Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem, TextArea,
+};
+
+use crate::{app::State, chat::Chat, message, service::Write, session::Session};
+
+const FIELD: &str = "compose";
+
+static MORE: Icon = Icon {
+    name: "fluxo-more",
+    view: 16.0,
+    body: r#"<circle cx="3.5" cy="8" r="1.25" fill="currentColor"/><circle cx="8" cy="8" r="1.25" fill="currentColor"/><circle cx="12.5" cy="8" r="1.25" fill="currentColor"/>"#,
+};
+
+/// What one account is writing.
+#[derive(Default)]
+pub struct Desk {
+    /// By channel, so what is written survives a visit to another one.
+    channels: HashMap<String, Compose>,
+    /// The message with its actions open.
+    menu: Option<String>,
+    deletion: Option<Deletion>,
+}
+
+#[derive(Default)]
+struct Compose {
+    text: TextEdit,
+    /// The message the next one answers.
+    answer: Option<Answer>,
+    edit: Option<Edit>,
+    /// Sent one at a time, so they arrive in order. One that fails holds the ones after it.
+    queue: VecDeque<Outgoing>,
+    first: Phase,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Answer {
+    id: String,
+    name: String,
+}
+
+struct Edit {
+    id: String,
+    /// What was in the field before.
+    kept: String,
+    phase: Phase,
+}
+
+struct Outgoing {
+    draft: Draft,
+    answer: Option<Answer>,
+}
+
+struct Deletion {
+    channel: String,
+    id: String,
+    phase: Phase,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Phase {
+    #[default]
+    Idle,
+    Busy,
+    Failed(Refusal),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    Offline,
+    /// For this many seconds.
+    Wait(u64),
+    Forbidden,
+    /// The person doesn't take messages from this account.
+    Closed,
+    /// The message, or the one it answers, was deleted.
+    Gone,
+    Text,
+    Server,
+}
+
+impl Desk {
+    pub fn open(&mut self, channel: &str) {
+        self.menu = None;
+        self.deletion = None;
+        self.channels.entry(channel.to_owned()).or_default();
+    }
+
+    /// How many messages are on their way to a channel.
+    pub fn waiting(&self, channel: &str) -> usize {
+        self.channels.get(channel).map_or(0, |c| c.queue.len())
+    }
+
+    pub fn waiting_id(&self, channel: &str, i: usize) -> Option<&str> {
+        let out = self.channels.get(channel)?.queue.get(i)?;
+        Some(&out.draft.nonce)
+    }
+}
+
+impl Compose {
+    /// Leaves the edit and brings back what was in the field before.
+    fn end_edit(&mut self) {
+        if let Some(edit) = self.edit.take() {
+            self.text = TextEdit::new(edit.kept);
+        }
+    }
+}
+
+impl State {
+    fn compose(&mut self) -> Option<&mut Compose> {
+        let channel = &self.chat.as_ref()?.channel;
+        self.desk.channels.get_mut(channel)
+    }
+
+    /// The ID of the account.
+    fn me(&self) -> Option<&str> {
+        match &self.session {
+            Session::SignedIn { account, .. } => Some(&account.user.id),
+            _ => None,
+        }
+    }
+
+    fn is_mine(&self, message: &Message) -> bool {
+        message::is_normal(message) && self.me() == Some(&message.author.id)
+    }
+
+    fn message(&self, id: &str) -> Option<&Message> {
+        let page = self.chat.as_ref()?.page()?;
+        page.messages.iter().find(|m| m.id == id)
+    }
+
+    fn answer(&mut self, id: &str, tx: &mut Tx) {
+        self.desk.menu = None;
+        let Some(message) = self.message(id) else {
+            return;
+        };
+        let answer = Answer {
+            id: message.id.clone(),
+            name: message::display_name(&message.author).to_owned(),
+        };
+        if let Some(compose) = self.compose() {
+            compose.end_edit();
+            compose.answer = Some(answer);
+            tx.focus_when_shown(FIELD, true);
+        }
+    }
+
+    fn edit(&mut self, id: &str, tx: &mut Tx) {
+        self.desk.menu = None;
+        let Some(message) = self.message(id) else {
+            return;
+        };
+        let (id, source) = (message.id.clone(), message.source.clone());
+        if let Some(compose) = self.compose() {
+            compose.end_edit();
+            compose.edit = Some(Edit {
+                id,
+                kept: compose.text.text.clone(),
+                phase: Phase::Idle,
+            });
+            compose.text = TextEdit::new(source);
+            tx.focus_when_shown(FIELD, true);
+        }
+    }
+
+    fn edit_last(&mut self, tx: &mut Tx) -> bool {
+        let page = self.chat.as_ref().and_then(Chat::page);
+        let mut messages = page.into_iter().flat_map(|p| p.messages.iter().rev());
+        let Some(id) = messages.find(|m| self.is_mine(m)).map(|m| m.id.clone()) else {
+            return false;
+        };
+        self.edit(&id, tx);
+        true
+    }
+
+    /// Leaves an edit, or an answer. Returns false if there is neither.
+    fn step_back(&mut self) -> bool {
+        let Some(compose) = self.compose() else {
+            return false;
+        };
+        if compose.edit.is_some() {
+            compose.end_edit();
+            return true;
+        }
+        compose.answer.take().is_some()
+    }
+
+    fn submit(&mut self, tx: &mut Tx) {
+        let Some(channel) = self.chat.as_ref().map(|c| c.channel.clone()) else {
+            return;
+        };
+        let Some(compose) = self.compose() else {
+            return;
+        };
+        let words = compose.text.text.trim().to_owned();
+        if words.is_empty() {
+            return;
+        }
+        if let Some(edit) = &mut compose.edit {
+            if edit.phase == Phase::Busy {
+                return;
+            }
+            edit.phase = Phase::Busy;
+            let id = edit.id.clone();
+            if self.message(&id).is_some_and(|m| m.source == words) {
+                self.step_back();
+            } else {
+                self.write(channel, Write::Edit { id, text: words });
+            }
+            return;
+        }
+        compose.text.clear();
+        let answer = compose.answer.take();
+        compose.queue.push_back(Outgoing {
+            draft: Draft {
+                nonce: Timestamp::now().as_nanosecond().to_string(),
+                text: words,
+                reply: answer.as_ref().map(|a| a.id.clone()),
+            },
+            answer,
+        });
+        self.send_next(&channel);
+        tx.scroll_to_bottom(format!("chat-{channel}"));
+    }
+
+    fn send_next(&mut self, channel: &str) {
+        if let Some(compose) = self.desk.channels.get_mut(channel)
+            && compose.first == Phase::Idle
+            && let Some(out) = compose.queue.front()
+        {
+            compose.first = Phase::Busy;
+            let draft = out.draft.clone();
+            self.write(channel.to_owned(), Write::Send(draft));
+        }
+    }
+
+    fn send_again(&mut self) {
+        if let Some(compose) = self.compose() {
+            compose.first = Phase::Idle;
+        }
+        if let Some(channel) = self.chat.as_ref().map(|c| c.channel.clone()) {
+            self.send_next(&channel);
+        }
+    }
+
+    /// Puts the message that failed back in the field, before what is there.
+    fn take_back(&mut self, tx: &mut Tx) {
+        let Some(compose) = self.compose() else {
+            return;
+        };
+        if !matches!(compose.first, Phase::Failed(_)) {
+            return;
+        }
+        let Some(out) = compose.queue.pop_front() else {
+            return;
+        };
+        let gone = compose.first == Phase::Failed(Refusal::Gone);
+        compose.first = Phase::Idle;
+        compose.end_edit();
+        let mut words = out.draft.text;
+        if !compose.text.text.trim().is_empty() {
+            words = format!("{words}\n{}", compose.text.text);
+        }
+        compose.text = TextEdit::new(words);
+        if compose.answer.is_none() && !gone {
+            compose.answer = out.answer;
+        }
+        tx.focus_when_shown(FIELD, true);
+        if let Some(channel) = self.chat.as_ref().map(|c| c.channel.clone()) {
+            self.send_next(&channel);
+        }
+    }
+
+    fn delete(&mut self) {
+        if let Some(deletion) = &mut self.desk.deletion
+            && deletion.phase != Phase::Busy
+        {
+            deletion.phase = Phase::Busy;
+            let id = deletion.id.clone();
+            let channel = deletion.channel.clone();
+            self.write(channel, Write::Delete { id });
+        }
+    }
+
+    /// What came of something this app wrote.
+    pub fn on_written(&mut self, channel: &str, write: &Write, result: Result<(), NetError>) {
+        let phase = match &result {
+            Ok(()) => Phase::Idle,
+            Err(error) => {
+                eprintln!("fluxo: can't write to the channel: {error}");
+                Phase::Failed(refusal(error))
+            }
+        };
+        let compose = self.desk.channels.get_mut(channel);
+        match write {
+            Write::Send(draft) => {
+                if let Some(compose) = compose
+                    && let Some(out) = compose.queue.front()
+                    && out.draft.nonce == draft.nonce
+                {
+                    compose.first = phase;
+                    if result.is_ok() {
+                        compose.queue.pop_front();
+                        self.send_next(channel);
+                    }
+                }
+            }
+            Write::Edit { id, .. } => {
+                if let Some(compose) = compose
+                    && let Some(edit) = &mut compose.edit
+                    && edit.id == *id
+                    && edit.phase == Phase::Busy
+                {
+                    edit.phase = phase;
+                    if result.is_ok() {
+                        compose.end_edit();
+                    }
+                }
+            }
+            Write::Delete { id } => {
+                if let Some(deletion) = &mut self.desk.deletion
+                    && deletion.id == *id
+                {
+                    deletion.phase = phase;
+                    if result.is_ok() {
+                        self.desk.deletion = None;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn refusal(error: &NetError) -> Refusal {
+    match error {
+        NetError::Unreachable(_) => Refusal::Offline,
+        NetError::Api {
+            retry_after: Some(wait),
+            ..
+        } => Refusal::Wait(wait.as_secs_f64().ceil().max(1.0) as u64),
+        NetError::Api { status, code, .. } => match (code.as_str(), status) {
+            ("CANNOT_SEND_MESSAGES_TO_USER" | "COMMUNITY_MEMBER_DMS_DISABLED", _) => {
+                Refusal::Closed
+            }
+            ("UNKNOWN_MESSAGE", _) => Refusal::Gone,
+            ("INVALID_FORM_BODY" | "CANNOT_SEND_EMPTY_MESSAGE", _) => Refusal::Text,
+            (_, 403) => Refusal::Forbidden,
+            _ => Refusal::Server,
+        },
+        NetError::BadAnswer(_) => Refusal::Server,
+    }
+}
+
+fn why(refusal: Refusal) -> String {
+    match refusal {
+        Refusal::Offline => "Não deu para falar com o Fluxer.".into(),
+        Refusal::Wait(seconds) => {
+            format!("O Fluxer pediu uma pausa. Tente de novo em {seconds} s.")
+        }
+        Refusal::Forbidden => "Você não tem permissão para isso.".into(),
+        Refusal::Closed => "Esta pessoa não recebe mensagens suas.".into(),
+        Refusal::Gone => "A mensagem não existe mais.".into(),
+        Refusal::Text => "O Fluxer recusou o texto. Ele pode ser longo demais.".into(),
+        Refusal::Server => "O Fluxer respondeu com um erro.".into(),
+    }
+}
+
+/// The field, with what it is for above it when that isn't a new message.
+pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
+    let compose = s.desk.channels.get(&chat.channel)?;
+    let mut out = col()
+        .key("compose-place")
+        .w_full()
+        .shrink_by(0.0)
+        .px(16.0)
+        .pt(6.0)
+        .pb(12.0)
+        .gap(6.0);
+    if let Some(edit) = &compose.edit {
+        out = out.child(purpose("Editando a mensagem", k));
+        match edit.phase {
+            Phase::Failed(refusal) => out = out.child(problem(&why(refusal), k)),
+            Phase::Busy => out = out.child(status("Salvando…", k)),
+            Phase::Idle => {}
+        }
+    } else if let Some(answer) = &compose.answer {
+        out = out.child(purpose(&format!("Respondendo a {}", answer.name), k));
+    }
+    let action = if compose.edit.is_some() {
+        "Salvar"
+    } else {
+        "Enviar"
+    };
+    let ready = !compose.text.text.trim().is_empty()
+        && compose.edit.as_ref().is_none_or(|e| e.phase != Phase::Busy);
+    let field = TextArea::new(&compose.text)
+        .label(format!("Mensagem para {name}"))
+        .placeholder(format!("Mensagem para {name}"))
+        .width(None)
+        .auto_grow(1, 8)
+        .on_edit_opt(|s: &mut State| s.compose().map(|c| &mut c.text))
+        .on_submit(|s: &mut State, tx: &mut Tx| s.submit(tx))
+        .on_key_preview(|s: &mut State, key: &KeyEvent, tx: &mut Tx| match key.key {
+            Key::Escape => s.step_back(),
+            Key::Up => {
+                let empty = s
+                    .compose()
+                    .is_some_and(|c| c.text.text.is_empty() && c.edit.is_none());
+                empty && s.edit_last(tx)
+            }
+            _ => false,
+        })
+        .build(k)
+        .key(FIELD);
+    Some(
+        out.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_end()
+                .child(col().grow(1.0).min_w(0.0).child(field))
+                .child(
+                    Button::new(action)
+                        .variant(ButtonVariant::Submit)
+                        .disabled(!ready)
+                        .on_press(|s: &mut State, tx: &mut Tx| {
+                            s.submit(tx);
+                            tx.focus(FIELD, false);
+                        })
+                        .build(k)
+                        .key("send"),
+                ),
+        ),
+    )
+}
+
+fn purpose(words: &str, k: &Kit) -> El {
+    row()
+        .key("purpose")
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .child(
+            text(words.to_owned())
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(
+            Button::new("Cancelar")
+                .variant(ButtonVariant::Ghost)
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    s.step_back();
+                    tx.focus(FIELD, false);
+                })
+                .build(k)
+                .key("step-back"),
+        )
+}
+
+fn status(words: &str, k: &Kit) -> El {
+    line(words, k.c.text_muted, k).key("status").role("status")
+}
+
+fn problem(words: &str, k: &Kit) -> El {
+    line(words, k.c.danger.fg, k).key("problem").role("alert")
+}
+
+fn line(words: &str, color: Color, k: &Kit) -> El {
+    text(words.to_owned())
+        .font(k.ty.small)
+        .color(color)
+        .w_full()
+        .wrap()
+}
+
+/// A message that is still on its way.
+pub fn outgoing(s: &State, channel: &str, i: usize, k: &Kit) -> El {
+    let place = col()
+        .w_full()
+        .role("listitem")
+        .gap(4.0)
+        .px(16.0)
+        .pt(12.0)
+        .pl(16.0 + message::FACE + 12.0);
+    let Some(compose) = s.desk.channels.get(channel) else {
+        return place;
+    };
+    let Some(out) = compose.queue.get(i) else {
+        return place;
+    };
+    let mut place = place;
+    if let Some(answer) = &out.answer {
+        place = place.child(
+            text(format!("Respondendo a {}", answer.name))
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .w_full()
+                .truncate(),
+        );
+    }
+    let place = place.child(
+        text(out.draft.text.clone())
+            .font(k.ty.body)
+            .color(k.c.text_muted)
+            .w_full()
+            .wrap(),
+    );
+    match compose.first {
+        Phase::Failed(refusal) if i == 0 => place.child(problem(&why(refusal), k)).child(
+            row()
+                .gap(8.0)
+                .child(
+                    Button::new("Tentar de novo")
+                        .on_press(|s: &mut State, _: &mut Tx| s.send_again())
+                        .build(k)
+                        .key("send-again"),
+                )
+                .child(
+                    Button::new("Voltar ao texto")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State, tx: &mut Tx| s.take_back(tx))
+                        .build(k)
+                        .key("take-back"),
+                ),
+        ),
+        Phase::Failed(_) => place.child(status("Esperando a mensagem anterior", k)),
+        _ => place.child(status("Enviando…", k)),
+    }
+}
+
+fn menu_key(message: &str) -> String {
+    format!("actions-{message}")
+}
+
+/// Opens the actions of a message. It shows under the pointer or with the keyboard on it.
+pub fn actions(s: &State, message: &Message, k: &Kit) -> El {
+    let open = s.desk.menu.as_deref() == Some(&message.id);
+    let id = message.id.clone();
+    let color = k.c.text_muted;
+    let button = IconButton::from_el(icon(&MORE, 16.0).color(color))
+        .variant(IconButtonVariant::Ghost)
+        .label(format!(
+            "Ações da mensagem de {}",
+            message::display_name(&message.author)
+        ))
+        .on_press(move |s: &mut State, _: &mut Tx| {
+            let open = s.desk.menu.as_ref() == Some(&id);
+            s.desk.menu = (!open).then(|| id.clone());
+        })
+        .build(k)
+        .key(format!("more-{}", message.id));
+    let rest = if open { 1.0 } else { 0.0 };
+    Menu::new(menu_key(&message.id))
+        .open(open)
+        .trigger(button)
+        .build_trigger(k)
+        .shrink_by(0.0)
+        .group_opacity(rest, 1.0)
+}
+
+/// The open actions and the question before a message is deleted, over everything else.
+pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if let Some(message) = s.desk.menu.as_ref().and_then(|id| s.message(id)) {
+        let id = || message.id.clone();
+        let answered = id();
+        let mut menu = Menu::new(menu_key(&message.id))
+            .open(true)
+            .on_close(|s: &mut State| s.desk.menu = None)
+            .item(
+                MenuItem::new("Responder")
+                    .key("answer")
+                    .on_select_tx(move |s: &mut State, tx: &mut Tx| s.answer(&answered, tx)),
+            );
+        if s.is_mine(message) {
+            let (edited, deleted) = (id(), id());
+            menu = menu
+                .item(
+                    MenuItem::new("Editar")
+                        .key("edit")
+                        .on_select_tx(move |s: &mut State, tx: &mut Tx| s.edit(&edited, tx)),
+                )
+                .item(
+                    MenuItem::new("Apagar…")
+                        .key("delete")
+                        .danger(true)
+                        .on_select(move |s: &mut State| s.ask_to_delete(&deleted)),
+                );
+        }
+        menu.build_overlay(k, layer);
+    }
+
+    let Some(deletion) = &s.desk.deletion else {
+        return;
+    };
+    let busy = deletion.phase == Phase::Busy;
+    let mut body = col().w_full().padding(16.0).gap(12.0);
+    if let Some(message) = s.message(&deletion.id)
+        && !message.source.is_empty()
+    {
+        body = body.child(
+            text(message.source.clone())
+                .font(k.ty.body)
+                .color(k.c.text_base)
+                .w_full()
+                .max_lines(4),
+        );
+    }
+    if let Phase::Failed(refusal) = deletion.phase {
+        body = body.child(problem(&why(refusal), k));
+    }
+    let close = |s: &mut State| s.desk.deletion = None;
+    body = body.child(
+        row()
+            .w_full()
+            .gap(8.0)
+            .justify_end()
+            .child(
+                Button::new("Cancelar")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(move |s: &mut State, _: &mut Tx| close(s))
+                    .build(k)
+                    .key("keep"),
+            )
+            .child(
+                Button::new(if busy { "Apagando…" } else { "Apagar" })
+                    .variant(ButtonVariant::Danger)
+                    .disabled(busy)
+                    .on_press(|s: &mut State, _: &mut Tx| s.delete())
+                    .build(k)
+                    .key("delete-now"),
+            ),
+    );
+    Dialog::alert("deletion", "Apagar a mensagem?")
+        .description("Ela some para todo mundo e não volta.")
+        .width(320.0)
+        .fit()
+        .open(true)
+        .close_button(false)
+        .focus_return(FIELD)
+        .on_close(close)
+        .child(body)
+        .build(k, layer);
+}
+
+impl State {
+    fn ask_to_delete(&mut self, id: &str) {
+        self.desk.menu = None;
+        if let Some(chat) = &self.chat {
+            self.desk.deletion = Some(Deletion {
+                channel: chat.channel.clone(),
+                id: id.to_owned(),
+                phase: Phase::Idle,
+            });
+        }
+    }
+}
+
+/// Every way of writing at once, for scenes.
+pub fn sample(s: &mut State) {
+    if let Some(compose) = s.compose() {
+        compose.answer = Some(Answer {
+            id: "3".into(),
+            name: "Caio".into(),
+        });
+        compose.text = TextEdit::new("Combinado! Levo o bolo\ne o café.");
+        let out = |nonce: &str, words: &str| Outgoing {
+            draft: Draft {
+                nonce: nonce.into(),
+                text: words.into(),
+                reply: None,
+            },
+            answer: None,
+        };
+        compose.queue = [
+            out("a", "Que horas começa?"),
+            out("b", "Posso levar alguém?"),
+        ]
+        .into();
+        compose.first = Phase::Failed(Refusal::Offline);
+    }
+}
+
+pub fn sample_deletion(s: &mut State) {
+    s.ask_to_delete("2");
+}
+
+#[cfg(test)]
+mod tests;

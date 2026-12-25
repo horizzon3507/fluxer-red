@@ -1,5 +1,6 @@
 mod app;
 mod chat;
+mod compose;
 mod home;
 mod login;
 mod message;
@@ -22,7 +23,8 @@ fn main() {
     let handle = app.handle();
     // Headless runs skip `on_ready`, so they never reach the network or the keychain.
     app.on_ready(move |_| {
-        let (answers, handle, app) = (handle.clone(), handle.clone(), handle.clone());
+        let (answers, rooms, app) = (handle.clone(), handle.clone(), handle.clone());
+        let handle = handle.clone();
         app.update(move |s, tx| {
             let address = std::env::var("FLUXO_INSTANCE").unwrap_or_else(|_| INSTANCE.into());
             let report = Arc::new(move |attempt, answer| {
@@ -30,10 +32,19 @@ fn main() {
                     s.on(Event::Answer(attempt, answer), tx);
                 });
             });
-            let rooms = Arc::new(move |attempt, news| {
-                handle.update(move |s: &mut app::State, tx| s.on_room(attempt, news, tx));
+            let room_report = Arc::new(move |attempt, news| {
+                rooms.update(move |s: &mut app::State, tx| s.on_room(attempt, news, tx));
             });
-            let service = Service::new(address, Credentials::system(), report, rooms);
+            let write_report = Arc::new(move |channel: String, write, result| {
+                handle.update(move |s: &mut app::State, _| s.on_written(&channel, &write, result));
+            });
+            let service = Service::new(
+                address,
+                Credentials::system(),
+                report,
+                room_report,
+                write_report,
+            );
             s.connect(service, tx);
         });
     })

@@ -7,7 +7,7 @@ use fluxo_net::{
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, machine::Attempt, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
-use crate::{app::State, login, message};
+use crate::{app::State, compose, login, message};
 
 /// How close to the first message the next page starts to load.
 const NEAR: usize = 8;
@@ -139,7 +139,7 @@ fn trouble(error: &NetError) -> Trouble {
     }
 }
 
-pub fn view(chat: &Chat, name: String, k: &Kit) -> El {
+pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
     let page = match &chat.page {
         Loaded::Waiting => {
             return login::busy("Carregando as mensagens…", k)
@@ -151,7 +151,10 @@ pub fn view(chat: &Chat, name: String, k: &Kit) -> El {
     };
     let stale = matches!(chat.page, Loaded::Ready { stale: true, .. });
     let kit = k.clone();
-    // The first row says what comes before the first message.
+    let field = compose::view(s, chat, &name, k);
+    let (id, channel) = (chat.channel.clone(), chat.channel.clone());
+    let count = page.messages.len();
+    // The first row says what comes before the first message. The ones on their way are at the end.
     let list = col()
         .key("messages")
         .w_full()
@@ -160,14 +163,21 @@ pub fn view(chat: &Chat, name: String, k: &Kit) -> El {
         .py(12.0)
         .growth(GrowthSpec::default())
         .virtual_rows(
-            page.messages.len() + 1,
+            count + 1 + s.desk.waiting(&chat.channel),
             // The shortest a row gets. A higher guess would build too few of them.
             24.0,
-            |s: &State, i| match messages(s).get(i.wrapping_sub(1)) {
+            move |s: &State, i| match messages(s).get(i.wrapping_sub(1)) {
                 Some(message) => message.id.as_str().into(),
+                None if i > count => match s.desk.waiting_id(&id, i - count - 1) {
+                    Some(nonce) => format!("out-{nonce}").into(),
+                    None => "out".into(),
+                },
                 None => "top".into(),
             },
             move |s: &State, i| {
+                if i > count {
+                    return compose::outgoing(s, &channel, i - count - 1, &kit);
+                }
                 let list = messages(s);
                 let Some(message) = i.checked_sub(1).and_then(|i| list.get(i)) else {
                     return top(s, &name, &kit);
@@ -233,7 +243,7 @@ pub fn view(chat: &Chat, name: String, k: &Kit) -> El {
                 .child(again("refresh", |s| s.refresh_chat(), k)),
         );
     }
-    view
+    view.children(field)
 }
 
 fn messages(s: &State) -> &[Message] {
@@ -324,6 +334,14 @@ pub fn sample(id: &str, words: &str) -> Message {
         reply: None,
         files: vec![],
         people: vec![],
+    }
+}
+
+pub fn sample_of(author: &str, name: &str, id: &str, words: &str) -> Message {
+    Message {
+        author: person(author, name),
+        time: "2026-12-21T16:00:00.000Z".into(),
+        ..sample(id, words)
     }
 }
 
