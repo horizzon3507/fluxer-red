@@ -147,3 +147,13 @@ fn the_list_fits_beside_the_messages_at_every_width_that_says_so() {
         assert!(rt.find("messages").is_some(), "{width}");
     }
 }
+
+#[test]
+fn a_list_left_open_does_not_hide_a_conversation_without_one() {
+    let mut rt = start("chat", 360.0);
+    press(&mut rt, "people-toggle");
+    assert!(rt.state.people_cover());
+    rt.update(|s, tx| s.go_to_channel("200", tx));
+    settle(&mut rt);
+    assert!(!rt.state.people_cover() && rt.find("people").is_none());
+}

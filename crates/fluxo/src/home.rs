@@ -120,13 +120,13 @@ pub fn view(
     if listed {
         toolbar = toolbar.trailing(people::button(s, narrow, k));
     }
-    let page = if listed && s.people.covers() {
+    let page = if s.people_cover() {
         people::view(s, k)
     } else {
         main(s, account, community, channel, k)
     };
     let mut split = SplitView::new(page);
-    if listed && !s.people.covers() {
+    if listed && !s.people_cover() {
         split = split.inspector(
             &s.people.pane,
             |s: &mut State| &mut s.people.pane,

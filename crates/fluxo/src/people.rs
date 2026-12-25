@@ -58,11 +58,6 @@ impl People {
         *self = Self::new();
     }
 
-    /// The messages can't be seen.
-    pub fn covers(&self) -> bool {
-        self.mode == Mode::Over
-    }
-
     pub fn on(&mut self, list: Members) {
         // One for the channel that was open before can still arrive.
         if self
@@ -105,6 +100,16 @@ impl State {
         self.people.set(next);
         self.follow_home(tx);
         self.mark_read();
+    }
+
+    /// The list is in the place of the messages.
+    pub fn people_cover(&self) -> bool {
+        let shown = || {
+            let directory = self.directory()?;
+            let in_community = self.home.community(directory).is_some();
+            Some(has_list(self.home.channel(directory)?, in_community))
+        };
+        self.people.mode == Mode::Over && shown() == Some(true)
     }
 
     /// The open community, and the channel in it to show the list of.

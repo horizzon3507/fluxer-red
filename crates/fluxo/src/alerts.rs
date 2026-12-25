@@ -68,7 +68,7 @@ impl State {
     /// Whether the person is looking at the newest messages of this channel.
     pub fn sees(&self, channel: &str) -> bool {
         self.alerts.focused
-            && !self.people.covers()
+            && !self.people_cover()
             && self.chat.as_ref().is_some_and(|chat| {
                 chat.channel == channel
                     && chat.at_end
