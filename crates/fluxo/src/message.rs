@@ -200,7 +200,7 @@ fn block(s: &State, message: &Message, block: &Block, k: &Kit) -> El {
             )
             .child(words.font(k.ty.body).grow(1.0).min_w(0.0)),
         BlockKind::Item => {
-            let marker = if block.marker.is_empty() {
+            let marker = if block.marker.is_empty() || covered {
                 "•"
             } else {
                 &block.marker
