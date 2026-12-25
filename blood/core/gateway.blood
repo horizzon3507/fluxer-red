@@ -11,7 +11,7 @@ pub struct Gateway {
     /// A heartbeat is still waiting for its answer.
     pub waiting: bool
     /// Stays while there is no connection, until the next Ready.
-    pub communities: Vec<Community>
+    pub directory: Directory
 }
 
 /// What a frame asks of the caller.
@@ -33,8 +33,8 @@ pub enum Step {
     Resumed
     /// Any other event.
     Event
-    /// The list of communities changed.
-    Communities
+    /// A community, a channel or a direct message changed.
+    Directory
 }
 
 /// What to do after a connection closes.
@@ -78,7 +78,7 @@ priv struct ResumeFrame { priv op: u64, priv d: Resume }
 priv struct BeatFrame { priv op: u64, priv d: Option<u64> }
 
 pub fn new_gateway() -> Gateway {
-    Gateway { session: "", seq: .None, waiting: false, communities: Vec.new() }
+    Gateway { session: "", seq: .None, waiting: false, directory: new_directory() }
 }
 
 /// Handles one frame. An event with a body that can't be read is skipped, because a Resume would
@@ -92,17 +92,20 @@ pub fn receive(mut gateway: Gateway, frame: [u8]) -> Step fails { std.Malformed,
             if event == "READY" {
                 let text = std.bytes.to_str(frame)?
                 let ready = std.json.decode<ReadyFrame>(text)?
-                gateway.communities = read_communities(text)?
+                gateway.directory = read_directory(text)?
                 gateway.session = ready.d.session_id
                 step = .Ready
             } else if event == "RESUMED" {
                 step = .Resumed
             } else {
                 let text = std.bytes.to_str(frame)?
-                let changed = try { update_communities(mut gateway.communities, event, text)? } catch {
+                let changed = try {
+                    update_communities(mut gateway.directory.communities, event, text)?
+                        || update_channels(mut gateway.directory, event, text)?
+                } catch {
                     std.json.Bad { .. } => false
                 }
-                if changed { step = .Communities }
+                if changed { step = .Directory }
             }
             if envelope.s is Some(_) { gateway.seq = envelope.s }
             step
