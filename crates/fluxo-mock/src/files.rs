@@ -7,6 +7,8 @@ use tiny_http::{Header, Request, Response};
 
 /// The attachment flag of a spoiler.
 pub(crate) const SPOILER: u64 = 8;
+/// Works until 2106.
+pub(crate) const SIGNED: &str = "ex=ffffffff";
 pub(crate) const PICTURE: &[u8] = include_bytes!("../assets/tela.png");
 
 #[derive(Default)]
@@ -35,7 +37,7 @@ impl Files {
             "filename": name,
             "content_type": kind(bytes),
             "size": bytes.len(),
-            "url": format!("{}/files/{id}/{path}?ex=1", self.address),
+            "url": format!("{}/files/{id}/{path}?{SIGNED}", self.address),
             "flags": flags,
         });
         if is_png(bytes) {

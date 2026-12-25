@@ -191,10 +191,13 @@ fn answer(mut request: Request, state: &mut State, address: &str) {
     if let Some(file) = path.strip_prefix("/files/") {
         // Files are on another server in the real one. It must not see a token.
         let found = state.messages.files.find(file);
-        let good = query.split('&').any(|p| p == "ex=1") && token.is_none();
+        let good = query.split('&').any(|p| p == files::SIGNED) && token.is_none();
         return files::send(request, found.filter(|_| good));
     }
-    if let Some((_, file)) = path.split_once("/attachments/") {
+    if let Some((_, file)) = path
+        .strip_prefix("/api/v1/channels/")
+        .and_then(|rest| rest.split_once("/attachments/"))
+    {
         let found = state.messages.files.find(file);
         let good = token.is_some_and(|t| state.sessions.contains(&t));
         return files::send(request, found.filter(|_| good));
@@ -284,6 +287,16 @@ fn api(
                 (Method::Post, ["auth", "logout"]) => {
                     state.sessions.remove(&token);
                     (204, Value::Null)
+                }
+                (Method::Post, ["attachments", "refresh-urls"]) => {
+                    let url = body["attachment_urls"][0].as_str().unwrap_or_default();
+                    let path = url.split('?').next().unwrap_or_default();
+                    let new = format!("{path}?{}", files::SIGNED);
+                    let refreshed = json!([{ "original": url, "refreshed": new }]);
+                    (200, json!({ "refreshed_urls": refreshed }))
+                }
+                (Method::Post, ["users", "@me", "attachment-token"]) => {
+                    (200, json!({ "token": "pass" }))
                 }
                 (_, ["channels", channel, "messages", rest @ ..]) => {
                     messages::api(method, channel, rest, query, body, state)

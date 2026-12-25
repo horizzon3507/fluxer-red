@@ -100,6 +100,15 @@ fn a_file_is_sent_and_read_back_without_showing_the_token_to_its_server() {
         mock.address()
     );
     assert_eq!(instance.image(&token, &own, 100).unwrap(), picture);
+    assert_eq!(
+        instance.link(&token, &own).unwrap(),
+        format!("{own}?mt=pass")
+    );
+
+    assert_eq!(instance.link(&token, url).unwrap(), url);
+    let old = url.replace("ex=ffffffff", "ex=1");
+    assert_eq!(instance.link(&token, &old).unwrap(), url);
+    assert_eq!(instance.image(&token, &old, 100).unwrap(), picture);
     assert!(
         instance
             .image(&token, "http://a.example/a.png", 100)

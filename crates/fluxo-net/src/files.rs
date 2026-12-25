@@ -4,9 +4,12 @@ use std::{
     fmt,
     io::{Cursor, Read},
     sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use ureq::http::Method;
 
 use crate::{
     Instance, NetError, Secret,
@@ -14,6 +17,8 @@ use crate::{
     instance::{checked, is_local},
 };
 
+/// In seconds, before a signed address ends.
+const MARGIN: u64 = 5 * 60;
 const MAX_IMAGE: u64 = 8 * 1024 * 1024;
 
 /// A file to send.
@@ -32,13 +37,75 @@ impl fmt::Debug for Attachment {
 impl Instance {
     /// The image at the address of a message's file, still and at most `width` pixels wide.
     pub fn image(&self, token: &Secret, url: &str, width: u32) -> Result<Vec<u8>, NetError> {
-        checked(url, "https", is_local(&self.address))?;
-        let mark = if url.contains('?') { '&' } else { '?' };
-        let sized = format!("{url}{mark}width={width}&format=webp");
-        // Some instances serve files from the API itself. No other server can see the token.
-        let ours = url.starts_with(&format!("{}/", self.api));
-        self.http.file(&sized, ours.then_some(token), MAX_IMAGE)
+        let url = self.signed_again(token, url)?;
+        let sized = with(&url, &format!("width={width}&format=webp"));
+        // No other server can see the token.
+        let token = self.serves(&url).then_some(token);
+        self.http.file(&sized, token, MAX_IMAGE)
     }
+
+    /// An address that opens a message's file in a browser, for some minutes at least.
+    pub fn link(&self, token: &Secret, url: &str) -> Result<String, NetError> {
+        let url = self.signed_again(token, url)?;
+        if !self.serves(&url) {
+            return Ok(url);
+        }
+        #[derive(Deserialize)]
+        struct Pass {
+            token: String,
+        }
+        let path = self.url("/users/@me/attachment-token");
+        let body = json!({ "url": url });
+        let pass: Pass = self
+            .http
+            .json(Method::POST, &path, Some(token), Some(&body))?;
+        Ok(with(&url, &format!("mt={}", pass.token)))
+    }
+
+    /// Some instances serve files from the API itself.
+    fn serves(&self, url: &str) -> bool {
+        url.starts_with(&format!("{}/", self.api))
+    }
+
+    /// The address of a file works for a day. This gets a new one when that is about to end.
+    fn signed_again(&self, token: &Secret, url: &str) -> Result<String, NetError> {
+        let local = is_local(&self.address);
+        checked(url, "https", local)?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        if ends(url).is_none_or(|end| end > now.unwrap_or_default().as_secs() + MARGIN) {
+            return Ok(url.to_owned());
+        }
+        #[derive(Deserialize)]
+        struct Answer {
+            refreshed_urls: Vec<Signed>,
+        }
+        #[derive(Deserialize)]
+        struct Signed {
+            refreshed: String,
+        }
+        let path = self.url("/attachments/refresh-urls");
+        let body = json!({ "attachment_urls": [url] });
+        let answer: Answer = self
+            .http
+            .json(Method::POST, &path, Some(token), Some(&body))?;
+        let signed = answer.refreshed_urls.into_iter().next();
+        let new = signed.map_or_else(|| url.to_owned(), |signed| signed.refreshed);
+        checked(&new, "https", local)?;
+        Ok(new)
+    }
+}
+
+/// When a signed address stops working, in seconds since 1970.
+fn ends(url: &str) -> Option<u64> {
+    let (_, query) = url.split_once('?')?;
+    let end = query.split('&').find_map(|pair| pair.strip_prefix("ex="))?;
+    // 0 is for one that never ends.
+    u64::from_str_radix(end, 16).ok().filter(|end| *end > 0)
+}
+
+fn with(url: &str, query: &str) -> String {
+    let mark = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{mark}{query}")
 }
 
 /// A message with its files after it, as the API takes them.
