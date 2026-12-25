@@ -22,6 +22,9 @@ use crate::{
 /// A list that opened under a resting pointer would close with the press meant to open it.
 const NO_HOVER: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// With less than this, only one of the lists fits beside the page.
+const PAGE_MIN: f32 = 260.0;
+
 const CATEGORY: u64 = 4;
 const VOICE: u64 = 2;
 const LINK: u64 = 998;
@@ -64,6 +67,11 @@ impl Home {
         self.community = community;
         // In a narrow window the list floats over the page.
         self.pane.end_peek();
+    }
+
+    /// How wide the page is between the list and a pane of `other` on its other side.
+    fn page_width(&self, window: f32, other: f32) -> f32 {
+        window - self.pane.shown_width() - other
     }
 
     pub fn toggle_list(&mut self) {
@@ -113,8 +121,7 @@ pub fn view(
                     s, account, directory, community, channel, online, k,
                 )),
         );
-    // The list of channels can be closed, but it doesn't have to for the other list to fit.
-    let narrow = cx.window_width() < 860.0;
+    let narrow = s.home.page_width(cx.window_width(), s.people.pane.width()) < PAGE_MIN;
     let listed = channel.is_some_and(|c| people::has_list(c, community.is_some()));
     let mut toolbar = Toolbar::new().title(title);
     if listed {
@@ -137,7 +144,7 @@ pub fn view(
         .sidebar(&s.home.pane, |s: &mut State| &mut s.home.pane, side)
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
-        .main_min_width(260.0)
+        .main_min_width(PAGE_MIN)
         .sidebar_toggle(SidebarToggle::new().labels("Mostrar a lista", "Esconder a lista"))
         .sidebar_peek(SidebarPeek::new().toggle_delay(NO_HOVER))
         .reduced_motion(cx.is_reduced_motion())

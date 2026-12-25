@@ -139,12 +139,14 @@ fn in_a_narrow_window_the_list_covers_the_messages_and_nothing_is_read() {
 }
 
 #[test]
-fn the_list_fits_beside_the_messages_at_every_width_that_says_so() {
-    for width in [860.0, 1080.0] {
+fn the_button_shows_the_list_at_every_width() {
+    for width in [
+        360.0, 500.0, 700.0, 790.0, 799.0, 800.0, 801.0, 860.0, 1080.0,
+    ] {
         let mut rt = start("chat", width);
         press(&mut rt, "people-toggle");
         assert!(rt.find("people").is_some(), "{width}");
-        assert!(rt.find("messages").is_some(), "{width}");
+        assert_eq!(rt.find("messages").is_some(), width >= 800.0, "{width}");
     }
 }
 
