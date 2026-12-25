@@ -1,6 +1,7 @@
 //! Writing: the field below the messages, what is on its way, and the actions of a message.
 
 mod attach;
+mod reactions;
 mod sending;
 
 use std::collections::{HashMap, VecDeque};
@@ -8,6 +9,7 @@ use std::collections::{HashMap, VecDeque};
 pub use attach::{MAX_BYTES, Trouble};
 use fluxo_net::{Attachment, Draft, Message, NetError, Transfer};
 use jiff::Timestamp;
+pub use reactions::{sample as sample_reactions, view as reactions};
 use rune::{Color, El, Icon, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem, TextArea,
@@ -31,6 +33,7 @@ pub struct Desk {
     /// The message with its actions open.
     menu: Option<String>,
     deletion: Option<Deletion>,
+    reactions: reactions::Reactions,
     /// Files are being dragged over the messages.
     pub over: bool,
 }
@@ -99,6 +102,10 @@ enum Refusal {
     Text,
     /// A file, or all of them.
     TooBig,
+    /// The message has every reaction it can.
+    TooMany,
+    /// The account has to confirm its email first.
+    Unverified,
     Server,
 }
 
@@ -106,6 +113,7 @@ impl Desk {
     pub fn open(&mut self, channel: &str) {
         self.menu = None;
         self.deletion = None;
+        self.reactions.close();
         self.over = false;
         self.channels.entry(channel.to_owned()).or_default();
     }
@@ -376,6 +384,7 @@ impl State {
                     }
                 }
             }
+            Write::React { id, emoji, .. } => self.on_reacted(id, emoji, &result),
             Write::Delete { id } => {
                 if let Some(deletion) = &mut self.desk.deletion
                     && deletion.id == *id
@@ -410,6 +419,8 @@ fn refusal(error: &NetError) -> Refusal {
             }
             ("UNKNOWN_MESSAGE", _) => Refusal::Gone,
             ("INVALID_FORM_BODY" | "CANNOT_SEND_EMPTY_MESSAGE", _) => Refusal::Text,
+            ("MAX_REACTIONS", _) => Refusal::TooMany,
+            ("REACTION_EMAIL_VERIFICATION_REQUIRED", _) => Refusal::Unverified,
             ("FILE_SIZE_TOO_LARGE", _) | (_, 413) => Refusal::TooBig,
             (_, 403) => Refusal::Forbidden,
             _ => Refusal::Server,
@@ -430,6 +441,8 @@ fn why(refusal: Refusal) -> String {
         Refusal::Gone => "A mensagem não existe mais.".into(),
         Refusal::Text => "O Fluxer recusou o texto. Ele pode ser longo demais.".into(),
         Refusal::TooBig => "O Fluxer recusou os anexos. Eles são grandes demais.".into(),
+        Refusal::TooMany => "Esta mensagem já tem todas as reações que cabem.".into(),
+        Refusal::Unverified => "Confirme seu e-mail no Fluxer para reagir.".into(),
         Refusal::Server => "O Fluxer respondeu com um erro.".into(),
     }
 }
@@ -638,7 +651,11 @@ pub fn actions(s: &State, message: &Message, k: &Kit) -> El {
         })
         .build(k)
         .key(format!("more-{}", message.id));
-    let rest = if open { 1.0 } else { 0.0 };
+    let rest = if open || s.desk.reactions.choosing(&message.id) {
+        1.0
+    } else {
+        0.0
+    };
     Menu::new(menu_key(&message.id))
         .open(open)
         .trigger(button)
@@ -651,15 +668,19 @@ pub fn actions(s: &State, message: &Message, k: &Kit) -> El {
 pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if let Some(message) = s.desk.menu.as_ref().and_then(|id| s.message(id)) {
         let id = || message.id.clone();
-        let answered = id();
-        let mut menu = Menu::new(menu_key(&message.id))
-            .open(true)
-            .on_close(|s: &mut State| s.desk.menu = None)
-            .item(
-                MenuItem::new("Responder")
-                    .key("answer")
-                    .on_select_tx(move |s: &mut State, tx: &mut Tx| s.answer(&answered, tx)),
-            );
+        let (answered, reacted) = (id(), id());
+        let mut menu =
+            Menu::new(menu_key(&message.id))
+                .open(true)
+                .on_close(|s: &mut State| s.desk.menu = None)
+                .item(
+                    MenuItem::new("Responder")
+                        .key("answer")
+                        .on_select_tx(move |s: &mut State, tx: &mut Tx| s.answer(&answered, tx)),
+                )
+                .item(MenuItem::new("Reagir…").key("react").on_select_tx(
+                    move |s: &mut State, tx: &mut Tx| s.choose_reaction(&reacted, tx),
+                ));
         if s.is_mine(message) {
             let (edited, deleted) = (id(), id());
             menu = menu
@@ -677,6 +698,7 @@ pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
         }
         menu.build_overlay(k, layer);
     }
+    reactions::overlay(s, k, layer);
 
     let Some(deletion) = &s.desk.deletion else {
         return;

@@ -130,7 +130,7 @@ impl State {
             }
             return;
         };
-        let token = account.token.clone();
+        let (token, me) = (account.token.clone(), account.user.id.clone());
         self.chat = open.map(|channel| Chat::new(self.seq.next(), channel));
         if let Some(chat) = &self.chat {
             self.desk.open(&chat.channel);
@@ -140,7 +140,7 @@ impl State {
         self.note_covered();
         match (&mut self.service, &self.chat) {
             (Some(service), Some(chat)) => {
-                service.open_room(chat.attempt, chat.channel.clone(), token);
+                service.open_room(chat.attempt, chat.channel.clone(), token, me);
             }
             (Some(service), None) => service.close_room(),
             _ => {}
@@ -287,6 +287,11 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
                 compose::sample_sending(s);
+            }),
+            ("chat-reacting", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::sample_reactions(s);
             }),
             ("chat-deleting", |s| {
                 in_channel(s);

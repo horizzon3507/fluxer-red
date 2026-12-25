@@ -14,8 +14,8 @@ use std::{
 };
 
 use fluxo_net::{
-    Ask, Attachment, Draft, End, Handoff, HandoffStatus, Instance, NetError, News, Notice, Pace,
-    RoomNews, Secret, Transfer, Watch,
+    Ask, Attachment, Draft, Emoji, End, Handoff, HandoffStatus, Instance, NetError, News, Notice,
+    Pace, RoomNews, Secret, Transfer, Watch,
 };
 use rune::{
     credentials::Credentials,
@@ -82,6 +82,14 @@ pub enum Write {
     },
     Delete {
         id: String,
+    },
+    /// Adds a reaction, or takes it away.
+    React {
+        /// The ID of the account.
+        me: String,
+        id: String,
+        emoji: Emoji,
+        on: bool,
     },
 }
 
@@ -204,12 +212,14 @@ impl Service {
     }
 
     /// Reads a channel until another one opens or it closes.
-    pub fn open_room(&mut self, attempt: Attempt, channel: String, token: Secret) {
+    pub fn open_room(&mut self, attempt: Attempt, channel: String, token: Secret, me: String) {
         let (work, rooms) = (self.work.clone(), self.rooms.clone());
         let (keep, asks) = mpsc::channel();
         *self.work.room() = Some(keep);
         spawn("channel", move || {
-            work.read_channel(&token, &channel, &asks, &mut |news| rooms(attempt, news));
+            work.read_channel(&token, &me, &channel, &asks, &mut |news| {
+                rooms(attempt, news)
+            });
         });
     }
 
@@ -339,6 +349,9 @@ impl Work {
             Write::Send(draft, transfer) => instance.send(token, channel, draft, transfer, moved),
             Write::Edit { id, text } => instance.edit(token, channel, id, text),
             Write::Delete { id } => instance.delete(token, channel, id),
+            Write::React { me, id, emoji, on } => {
+                instance.react(token, me, channel, id, emoji, *on)
+            }
         }?;
         self.ask_room(Ask::Frame(frame));
         Ok(())
@@ -347,6 +360,7 @@ impl Work {
     fn read_channel(
         &self,
         token: &Secret,
+        me: &str,
         channel: &str,
         asks: &mpsc::Receiver<Ask>,
         tell: &mut dyn FnMut(RoomNews),
@@ -354,7 +368,7 @@ impl Work {
         loop {
             match Instance::discover(&self.address) {
                 Ok(instance) => {
-                    if let Err(bug) = instance.read_channel(token, channel, asks, tell) {
+                    if let Err(bug) = instance.read_channel(token, me, channel, asks, tell) {
                         tell(RoomNews::Failed(NetError::BadAnswer(bug.to_string())));
                     }
                     return;

@@ -415,3 +415,59 @@ fn a_message_cancelled_during_an_edit_waits_for_it() {
     press(&mut rt, "take-back");
     assert_eq!(names(&compose(&rt).files), ["a.png"]);
 }
+
+fn reacted(rt: &mut Runtime<State>, name: &str, result: Result<(), NetError>) {
+    let write = Write::React {
+        me: "1".into(),
+        id: "3".into(),
+        emoji: fluxo_net::Emoji {
+            name: name.into(),
+            id: String::new(),
+        },
+        on: true,
+    };
+    rt.update(move |s, _| s.on_written("102", &write, result));
+    settle(rt);
+}
+
+fn focused(rt: &Runtime<State>) -> Option<String> {
+    let elements = rt.elements();
+    let found = elements.iter().find(|e| e.focused)?;
+    found.key.as_ref().map(ToString::to_string)
+}
+
+#[test]
+fn a_reaction_is_chosen_with_the_keyboard() {
+    let mut rt = start("chat");
+    press(&mut rt, "more-3");
+    press(&mut rt, "react");
+    assert!(rt.state.desk.reactions.choosing("3"));
+    assert_eq!(focused(&rt).as_deref(), Some("react-0"));
+    key(&mut rt, Key::Right, false);
+    assert_eq!(focused(&rt).as_deref(), Some("react-1"));
+    key(&mut rt, Key::Escape, false);
+    assert!(!rt.state.desk.reactions.choosing("3"));
+
+    press(&mut rt, "more-3");
+    press(&mut rt, "react");
+    key(&mut rt, Key::Enter, false);
+    assert!(!rt.state.desk.reactions.choosing("3"));
+    assert!(rt.state.desk.reactions.is_busy("3", "👍"));
+}
+
+#[test]
+fn a_refused_reaction_says_why_until_the_next_one() {
+    let mut rt = start("chat");
+    press(&mut rt, "reaction-3-❤️");
+    assert!(rt.state.desk.reactions.is_busy("3", "❤️"));
+    let refused = NetError::Api {
+        status: 400,
+        code: "MAX_REACTIONS".into(),
+        retry_after: None,
+    };
+    reacted(&mut rt, "❤️", Err(refused));
+    assert!(!rt.state.desk.reactions.is_busy("3", "❤️"));
+    assert!(rt.find("problem").is_some());
+    press(&mut rt, "reaction-3-🎉");
+    assert!(rt.find("problem").is_none());
+}
