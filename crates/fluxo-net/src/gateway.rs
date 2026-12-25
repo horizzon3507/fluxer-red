@@ -195,7 +195,7 @@ fn connection(
         code: None,
         why: error.to_string(),
     };
-    let (mut socket, clock) = match open(address) {
+    let mut socket = match open(address) {
         Ok(open) => open,
         Err(error) => return Ok(dropped(error)),
     };
@@ -240,7 +240,7 @@ fn connection(
             due = Instant::now() + every;
             out = Some(beat);
         } else {
-            if let Err(error) = clock.set_read_timeout(Some(left.min(TICK))) {
+            if let Err(error) = wait_at_most(&socket, left.min(TICK)) {
                 return Ok(dropped(error.into()));
             }
             let frame = match socket.read() {
@@ -329,7 +329,7 @@ fn connection(
 /// Also returns a second handle to the socket, to set how long a read waits.
 // The size of the error is up to tungstenite.
 #[allow(clippy::result_large_err)]
-fn open(address: &str) -> Result<(Socket, TcpStream), Error> {
+fn open(address: &str) -> Result<Socket, Error> {
     let mut request = with_version(address).into_client_request()?;
     if let Ok(agent) = user_agent().parse() {
         request.headers_mut().insert(USER_AGENT, agent);
@@ -338,12 +338,21 @@ fn open(address: &str) -> Result<(Socket, TcpStream), Error> {
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(PATIENCE))?;
     stream.set_write_timeout(Some(PATIENCE))?;
-    let clock = stream.try_clone()?;
     match tungstenite::client_tls(request, stream) {
-        Ok((socket, _)) => Ok((socket, clock)),
+        Ok((socket, _)) => Ok(socket),
         Err(HandshakeError::Failure(error)) => Err(error),
         Err(HandshakeError::Interrupted(_)) => Err(io::Error::from(ErrorKind::TimedOut).into()),
     }
+}
+
+/// Takes the stream of the socket itself: on Windows a clone keeps its own timeout.
+fn wait_at_most(socket: &Socket, time: Duration) -> io::Result<()> {
+    match socket.get_ref() {
+        MaybeTlsStream::Plain(stream) => stream,
+        MaybeTlsStream::Rustls(stream) => &stream.sock,
+        _ => return Err(ErrorKind::Unsupported.into()),
+    }
+    .set_read_timeout(Some(time))
 }
 
 fn dial(uri: &Uri) -> io::Result<TcpStream> {
