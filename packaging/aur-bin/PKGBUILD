@@ -1,0 +1,25 @@
+# Maintainer: horizzon3507 <148660626+horizzon3507@users.noreply.github.com>
+# Installs what packaging/linux.sh built. It only works once a release has that file: run `updpkgsums`
+# then, before publishing. Until then the checksum matches nothing.
+
+pkgname=fluxer-red-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Unofficial desktop client for Fluxer"
+arch=('x86_64')
+url="https://github.com/horizzon3507/fluxer-red"
+license=('AGPL-3.0-or-later')
+depends=('fontconfig' 'gcc-libs' 'glibc' 'hicolor-icon-theme' 'libx11' 'libxcb' 'libxkbcommon'
+         'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
+optdepends=('org.freedesktop.secrets: stay signed in after closing the app'
+            'vulkan-driver: draw with the GPU'
+            'xdg-desktop-portal: choose files to send')
+provides=('fluxer-red')
+conflicts=('fluxer-red')
+options=('!debug')
+source=("fluxer-red-$pkgver.tar.gz::$url/releases/download/v$pkgver/fluxer-red-linux-x86_64.tar.gz")
+sha256sums=('0000000000000000000000000000000000000000000000000000000000000000')
+
+package() {
+    cp -r --no-preserve=ownership fluxer-red-linux-x86_64/usr "$pkgdir"
+}
