@@ -1,0 +1,3 @@
+[env]
+# The oldest macOS that Blood builds for.
+MACOSX_DEPLOYMENT_TARGET = "15.0"
