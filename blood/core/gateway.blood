@@ -123,6 +123,7 @@ pub fn new_gateway() -> Gateway {
 /// `now` is in milliseconds since 1970.
 pub fn receive(mut gateway: Gateway, frame: [u8], now: u64) -> Step fails { std.Malformed, std.json.Bad } {
     let envelope = read_envelope(frame)?
+    let before = gateway.reads.now
     gateway.reads.now = now
     gateway.notice = .None
     match envelope.op {
@@ -176,7 +177,7 @@ pub fn receive(mut gateway: Gateway, frame: [u8], now: u64) -> Step fails { std.
         }
         11 => {
             gateway.waiting = false
-            .Idle
+            if timeout_expired(gateway.directory.communities, before, now) { .Directory } else { .Idle }
         }
         _ => .Idle
     }

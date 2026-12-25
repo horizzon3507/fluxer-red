@@ -61,11 +61,13 @@ test "administrator and owner bypass overwrites while timeout blocks writing and
     assert !dir.communities[2].channels[0].can_write
     assert !dir.communities[2].channels[0].can_delete
 
-    // After timeout expires (2026-07-01T00:00:00Z -> 1782864000000 ms), permissions return
-    g.reads.now = 1782864000000
+    // After timeout expires (2026-07-01T00:00:00Z -> 1782864000000 ms), heartbeat ACK refreshes directory
+    assert receive(mut g, b"{\"op\":11}", 1782864000000)? == .Directory
     let after = arranged(g.directory, g.reads)
     assert after.communities[2].channels[0].can_write
     assert after.communities[2].channels[0].can_delete
+    // A subsequent heartbeat ACK does not emit another Directory
+    assert receive(mut g, b"{\"op\":11}", 1782864041000)? == .Idle
 }
 
 test "member, role and channel updates recalculate permissions live" {

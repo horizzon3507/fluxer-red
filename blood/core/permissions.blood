@@ -97,6 +97,14 @@ priv fn is_timed_out(until: str, now: u64) -> bool {
     try { instant(now)? < std.time.parse_rfc3339(until)? } catch { std.Malformed { .. } => false }
 }
 
+/// Whether any community's timeout ended between `before` and `now`.
+pub fn timeout_expired(communities: Vec<Community>, before: u64, now: u64) -> bool {
+    for c in communities {
+        if is_timed_out(c.timed_out, before) && !is_timed_out(c.timed_out, now) { return true }
+    }
+    false
+}
+
 /// Fills `can_write` and `can_delete` on each channel of a community and drops raw overwrites.
 pub fn set_permissions(mut channels: Vec<Channel>, community: Community, me: str, now: u64) {
     for channel in mut channels {
