@@ -155,7 +155,7 @@ pub fn arranged(directory: Directory, reads: Reads) -> Directory {
         let c = directory.communities[i].clone()
         c.channels = arrange(c.channels)
         set_permissions(mut c.channels, directory.communities[i], reads.me, reads.now, reads.mfa_enabled)
-        c.colors = member_colors(c.titles, c.member_roles)
+        c.colors = member_colors(c.titles, c.id, c.member_roles)
         // Only the member list and permission calculation need them.
         c.titles = Vec.new()
         c.member_roles = std.Map.new()
@@ -232,8 +232,8 @@ priv fn read_role(wire: WireRole) -> Title {
     }
 }
 
-/// The color of the highest colored role among `roles`, or `0` when none has a color.
-pub fn role_color(titles: Vec<Title>, roles: Vec<str>) -> u64 {
+/// The color of the highest colored role among `roles`, falling back to `@everyone` (`default_role`), or `0` when none has a color.
+pub fn role_color(titles: Vec<Title>, default_role: str, roles: Vec<str>) -> u64 {
     let best_color: u64 = 0
     let best_pos: i64 = 0
     let best_id = ""
@@ -253,13 +253,19 @@ pub fn role_color(titles: Vec<Title>, roles: Vec<str>) -> u64 {
             }
         }
     }
-    best_color
+    if has { return best_color }
+    for title in titles {
+        if title.id == default_role && title.color != 0 {
+            return title.color
+        }
+    }
+    0
 }
 
-priv fn member_colors(titles: Vec<Title>, members: std.Map<str, Vec<str>>) -> std.Map<str, u64> {
+priv fn member_colors(titles: Vec<Title>, default_role: str, members: std.Map<str, Vec<str>>) -> std.Map<str, u64> {
     let out: std.Map<str, u64> = std.Map.new()
     members.for_each(|id: str, roles: Vec<str>| {
-        let color = role_color(titles, roles)
+        let color = role_color(titles, default_role, roles)
         if color != 0 { out.insert(id.clone(), color) }
     })
     out

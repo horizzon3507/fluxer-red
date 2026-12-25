@@ -102,7 +102,7 @@ priv fn read_item(item: Item, communities: Vec<Community>, community: str) -> Me
         if member.presence is Some(presence) { status = presence.status.clone() }
         let color: u64 = 0
         if find(communities, community) is Some(at) {
-            color = role_color(communities[at].titles, member.roles ?? Vec.new())
+            color = role_color(communities[at].titles, community, member.roles ?? Vec.new())
         }
         return MemberRow {
             id: who.id.clone()

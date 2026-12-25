@@ -75,5 +75,14 @@ test "tied colored roles prefer the lower role id" {
     let roles: Vec<str> = Vec.new()
     roles.push("20")
     roles.push("10")
-    assert role_color(titles, roles) == 14707829
+    assert role_color(titles, "1", roles) == 14707829
+}
+
+test "uncolored assigned roles fall back to the default server role color" {
+    let titles: Vec<Title> = Vec.new()
+    titles.push(Title { id: "1", name: "@everyone", permissions: 0, color: 9934743, position: 0 })
+    titles.push(Title { id: "10", name: "Base", permissions: 0, color: 0, position: 1 })
+    let roles: Vec<str> = Vec.new()
+    roles.push("10")
+    assert role_color(titles, "1", roles) == 9934743
 }
