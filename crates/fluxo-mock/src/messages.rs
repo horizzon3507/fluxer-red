@@ -225,7 +225,9 @@ pub(crate) fn api(
                 .iter()
                 .enumerate()
                 .map(|(i, bytes)| {
-                    let name = body["attachments"][i]["filename"].as_str().unwrap();
+                    let name = body["attachments"][i]["filename"]
+                        .as_str()
+                        .unwrap_or("arquivo");
                     files.add(name, bytes, 0)
                 })
                 .collect();
