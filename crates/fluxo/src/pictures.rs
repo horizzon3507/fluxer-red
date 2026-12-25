@@ -115,6 +115,11 @@ impl State {
                 }
                 self.show_pictures();
             }
+            FileNews::Read {
+                channel,
+                files,
+                refused,
+            } => self.on_files_read(&channel, files, refused),
             FileNews::Address { id, address } => {
                 if !matches!(self.session, Session::SignedIn { .. }) {
                     return;

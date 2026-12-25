@@ -2,6 +2,9 @@
 
 use std::{
     collections::HashMap,
+    fs::{self, File},
+    io::Read as _,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
         mpsc::{self, RecvTimeoutError, Sender, TryRecvError},
@@ -11,8 +14,8 @@ use std::{
 };
 
 use fluxo_net::{
-    Ask, Draft, End, Handoff, HandoffStatus, Instance, NetError, News, Notice, Pace, RoomNews,
-    Secret, Watch,
+    Ask, Attachment, Draft, End, Handoff, HandoffStatus, Instance, NetError, News, Notice, Pace,
+    RoomNews, Secret, Watch,
 };
 use rune::{
     credentials::Credentials,
@@ -20,7 +23,10 @@ use rune::{
     machine::Attempt,
 };
 
-use crate::session::{Account, Answer, Problem};
+use crate::{
+    compose::{MAX_BYTES, Trouble},
+    session::{Account, Answer, Problem},
+};
 
 const VAULT: &str = "fluxo";
 /// The server takes 60 status requests a minute.
@@ -49,6 +55,12 @@ pub enum FileNews {
     Picture {
         id: String,
         image: Option<Image>,
+    },
+    /// Files of this machine, for a message to this channel, and why some aren't there.
+    Read {
+        channel: String,
+        files: Vec<Attachment>,
+        refused: Option<Trouble>,
     },
     /// Where a browser can open it.
     Address {
@@ -218,6 +230,25 @@ impl Service {
         spawn("file address", move || {
             let address = work.file(|server| server.link(&token, &url));
             files(FileNews::Address { id, address });
+        });
+    }
+
+    /// Reads files of this machine.
+    pub fn read_files(&self, channel: String, paths: Vec<PathBuf>) {
+        let report = self.files.clone();
+        spawn("read files", move || {
+            let (mut files, mut refused) = (vec![], None);
+            for path in paths {
+                match read_file(&path) {
+                    Ok(file) => files.push(file),
+                    Err(trouble) => refused = Some(trouble),
+                }
+            }
+            report(FileNews::Read {
+                channel,
+                files,
+                refused,
+            });
         });
     }
 
@@ -552,6 +583,36 @@ impl Work {
         };
         if let Err(error) = removed {
             eprintln!("fluxo: can't remove the login from the keychain: {error}");
+        }
+    }
+}
+
+fn read_file(path: &Path) -> Result<Attachment, Trouble> {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let name = name.to_string_lossy().into_owned();
+    let read = || -> std::io::Result<Option<Vec<u8>>> {
+        // Opening a pipe would wait for someone to write to it.
+        if !fs::metadata(path)?.is_file() {
+            return Err(std::io::Error::other("not a file"));
+        }
+        let mut bytes = vec![];
+        let file = File::open(path)?;
+        if file.metadata()?.len() > MAX_BYTES {
+            return Ok(None);
+        }
+        // It can grow while it is read.
+        file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        Ok((bytes.len() as u64 <= MAX_BYTES).then_some(bytes))
+    };
+    match read() {
+        Ok(Some(bytes)) => Ok(Attachment {
+            name,
+            bytes: bytes.into(),
+        }),
+        Ok(None) => Err(Trouble::TooBig(name)),
+        Err(error) => {
+            eprintln!("fluxo: can't read a file to send: {error}");
+            Err(Trouble::Unreadable(name))
         }
     }
 }

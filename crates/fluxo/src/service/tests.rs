@@ -371,3 +371,32 @@ fn an_image_comes_ready_to_be_drawn_and_a_file_that_is_not_one_does_not() {
     assert!(picture("3/notas.txt").is_none());
     assert!(picture("99/nada.png").is_none());
 }
+
+#[test]
+fn files_are_read_and_the_ones_that_cannot_be_are_named() {
+    let bench = Bench::new();
+    let dir = std::env::temp_dir().join(format!("fluxo-files-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("a.txt"), "oi").unwrap();
+    let big = File::create(dir.join("filme.mp4")).unwrap();
+    big.set_len(MAX_BYTES + 1).unwrap();
+    let read = |names: &[&str]| {
+        let paths = names.iter().map(|name| dir.join(name)).collect();
+        bench.service.read_files("5".into(), paths);
+        match bench.files.recv_timeout(Duration::from_secs(10)) {
+            Ok(FileNews::Read { files, refused, .. }) => (files, refused),
+            _ => panic!("an answer about the files"),
+        }
+    };
+    let (files, refused) = read(&["filme.mp4", "a.txt"]);
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        (files[0].name.as_str(), &files[0].bytes[..]),
+        ("a.txt", &b"oi"[..])
+    );
+    assert_eq!(refused, Some(Trouble::TooBig("filme.mp4".into())));
+    // A folder isn't a file.
+    let (files, refused) = read(&["."]);
+    assert!(files.is_empty() && matches!(refused, Some(Trouble::Unreadable(_))));
+    fs::remove_dir_all(dir).unwrap();
+}

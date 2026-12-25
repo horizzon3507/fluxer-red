@@ -209,22 +209,31 @@ pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
             s.show_pictures();
             rows.start < NEAR && s.ask_older(false)
         });
-    let mut view = col().key("page").w_full().h_full().child(
-        // Another channel is another list, which opens at its end.
-        col()
-            .key(format!("chat-{}", chat.channel))
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll(ScrollSpec::stick_bottom())
-            .on_at_bottom(|s: &mut State, at_end| {
-                if let Some(chat) = &mut s.chat {
-                    chat.at_end = at_end;
-                }
-                s.mark_read();
-            })
-            .child(list),
-    );
+    let mut view = col()
+        .key("page")
+        .w_full()
+        .h_full()
+        .on_drop_files(|s: &mut State, paths, _| {
+            s.desk.over = false;
+            s.attach(paths);
+        })
+        .on_drop_hover(|s: &mut State, over, _| s.desk.over = over)
+        .child(
+            // Another channel is another list, which opens at its end.
+            col()
+                .key(format!("chat-{}", chat.channel))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::stick_bottom())
+                .on_at_bottom(|s: &mut State, at_end| {
+                    if let Some(chat) = &mut s.chat {
+                        chat.at_end = at_end;
+                    }
+                    s.mark_read();
+                })
+                .child(list),
+        );
     if !chat.at_end {
         let id = format!("chat-{}", chat.channel);
         let jump = Button::new("Ir para as mais novas")

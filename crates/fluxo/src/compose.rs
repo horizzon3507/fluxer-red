@@ -1,8 +1,11 @@
 //! Writing: the field below the messages, what is on its way, and the actions of a message.
 
+mod attach;
+
 use std::collections::{HashMap, VecDeque};
 
-use fluxo_net::{Draft, Message, NetError};
+pub use attach::{MAX_BYTES, Trouble};
+use fluxo_net::{Attachment, Draft, Message, NetError};
 use jiff::Timestamp;
 use rune::{Color, El, Icon, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{
@@ -27,11 +30,17 @@ pub struct Desk {
     /// The message with its actions open.
     menu: Option<String>,
     deletion: Option<Deletion>,
+    /// Files are being dragged over the messages.
+    pub over: bool,
 }
 
 #[derive(Default)]
 struct Compose {
     text: TextEdit,
+    files: Vec<Attachment>,
+    /// Groups of files still being read. The message waits for them.
+    reading: usize,
+    trouble: Option<Trouble>,
     /// The message the next one answers.
     answer: Option<Answer>,
     edit: Option<Edit>,
@@ -83,6 +92,8 @@ enum Refusal {
     /// The message, or the one it answers, was deleted.
     Gone,
     Text,
+    /// A file, or all of them.
+    TooBig,
     Server,
 }
 
@@ -90,6 +101,7 @@ impl Desk {
     pub fn open(&mut self, channel: &str) {
         self.menu = None;
         self.deletion = None;
+        self.over = false;
         self.channels.entry(channel.to_owned()).or_default();
     }
 
@@ -114,7 +126,18 @@ impl Compose {
         if self.answer.is_some() && self.answer != failed.answer {
             return Some("Para voltar ao texto, cancele a resposta abaixo.");
         }
+        if self.files.len() + failed.draft.files.len() > attach::MAX {
+            return Some("Para voltar ao texto, tire alguns anexos abaixo.");
+        }
         None
+    }
+
+    fn is_ready(&self) -> bool {
+        let words = !self.text.text.trim().is_empty();
+        match &self.edit {
+            Some(edit) => words && edit.phase != Phase::Busy,
+            None => self.reading == 0 && (words || !self.files.is_empty()),
+        }
     }
 
     /// Leaves the edit and brings back what was in the field before.
@@ -212,13 +235,10 @@ impl State {
             return;
         };
         let words = tidy(&compose.text.text).to_owned();
-        if words.is_empty() {
+        if !compose.is_ready() {
             return;
         }
         if let Some(edit) = &mut compose.edit {
-            if edit.phase == Phase::Busy {
-                return;
-            }
             edit.phase = Phase::Busy;
             let id = edit.id.clone();
             let whole = compose.text.text.clone();
@@ -233,13 +253,15 @@ impl State {
             return;
         }
         compose.text.clear();
+        compose.trouble = None;
+        let files = std::mem::take(&mut compose.files);
         let answer = compose.answer.take();
         compose.queue.push_back(Outgoing {
             draft: Draft {
                 nonce: Timestamp::now().as_nanosecond().to_string(),
                 text: words,
                 reply: answer.as_ref().map(|a| a.id.clone()),
-                files: vec![],
+                files,
             },
             answer,
         });
@@ -282,9 +304,13 @@ impl State {
         compose.first = Phase::Idle;
         let mut words = out.draft.text;
         if !compose.text.text.trim().is_empty() {
-            words = format!("{words}\n{}", compose.text.text);
+            if !words.is_empty() {
+                words.push('\n');
+            }
+            words.push_str(&compose.text.text);
         }
         compose.text = TextEdit::new(words);
+        compose.files.splice(0..0, out.draft.files);
         compose.answer = out.answer.filter(|_| !gone);
         tx.focus_when_shown(FIELD, true);
         if let Some(channel) = self.chat.as_ref().map(|c| c.channel.clone()) {
@@ -373,6 +399,7 @@ fn refusal(error: &NetError) -> Refusal {
             }
             ("UNKNOWN_MESSAGE", _) => Refusal::Gone,
             ("INVALID_FORM_BODY" | "CANNOT_SEND_EMPTY_MESSAGE", _) => Refusal::Text,
+            ("FILE_SIZE_TOO_LARGE", _) | (_, 413) => Refusal::TooBig,
             (_, 403) => Refusal::Forbidden,
             _ => Refusal::Server,
         },
@@ -390,6 +417,7 @@ fn why(refusal: Refusal) -> String {
         Refusal::Closed => "Esta pessoa não recebe mensagens suas.".into(),
         Refusal::Gone => "A mensagem não existe mais.".into(),
         Refusal::Text => "O Fluxer recusou o texto. Ele pode ser longo demais.".into(),
+        Refusal::TooBig => "O Fluxer recusou os anexos. Eles são grandes demais.".into(),
         Refusal::Server => "O Fluxer respondeu com um erro.".into(),
     }
 }
@@ -420,14 +448,15 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
     } else {
         "Enviar"
     };
-    let ready = !compose.text.text.trim().is_empty()
-        && compose.edit.as_ref().is_none_or(|e| e.phase != Phase::Busy);
+    out = out.children(attach::view(compose, s.desk.over, k));
+    let ready = compose.is_ready();
     let field = TextArea::new(&compose.text)
         .label(format!("Mensagem para {name}"))
         .placeholder(format!("Mensagem para {name}"))
         .width(None)
         .auto_grow(1, 8)
         .on_edit_opt(|s: &mut State| s.compose().map(|c| &mut c.text))
+        .on_input_paste(|s: &mut State, content, _| s.paste(content))
         .on_submit(|s: &mut State, tx: &mut Tx| s.submit(tx))
         .on_key_preview(|s: &mut State, key: &KeyEvent, tx: &mut Tx| match key.key {
             Key::Escape => s.step_back(),
@@ -441,12 +470,14 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         })
         .build(k)
         .key(FIELD);
+    let clip = compose.edit.is_none().then(|| attach::button(k));
     Some(
         out.child(
             row()
                 .w_full()
                 .gap(8.0)
                 .items_end()
+                .children(clip)
                 .child(col().grow(1.0).min_w(0.0).child(field))
                 .child(
                     Button::new(action)
@@ -530,13 +561,19 @@ pub fn outgoing(s: &State, channel: &str, i: usize, k: &Kit) -> El {
                 .truncate(),
         );
     }
-    let place = place.child(
-        text(out.draft.text.clone())
-            .font(k.ty.body)
-            .color(k.c.text_muted)
-            .w_full()
-            .wrap(),
-    );
+    if !out.draft.text.is_empty() {
+        place = place.child(
+            text(out.draft.text.clone())
+                .font(k.ty.body)
+                .color(k.c.text_muted)
+                .w_full()
+                .wrap(),
+        );
+    }
+    for file in &out.draft.files {
+        let words = format!("Anexo: {}", file.name);
+        place = place.child(line(&words, k.c.text_muted, k));
+    }
     match compose.first {
         Phase::Failed(refusal) if i == 0 => {
             let in_the_way = compose.in_the_way();
@@ -718,6 +755,31 @@ pub fn sample(s: &mut State) {
         ]
         .into();
         compose.first = Phase::Failed(Refusal::Offline);
+    }
+}
+
+pub fn sample_files(s: &mut State) {
+    if let Some(compose) = s.compose() {
+        let file = |name: &str, size: usize| Attachment {
+            name: name.into(),
+            bytes: vec![0; size].into(),
+        };
+        compose.files = vec![
+            file("tela.png", 184_320),
+            file("notas da reunião de planejamento do mês.txt", 900),
+        ];
+        compose.trouble = Some(Trouble::TooBig("férias.mp4".into()));
+        compose.queue = [Outgoing {
+            draft: Draft {
+                nonce: "a".into(),
+                text: String::new(),
+                reply: None,
+                files: vec![file("bolo.jpg", 2048)],
+            },
+            answer: None,
+        }]
+        .into();
+        compose.first = Phase::Failed(Refusal::TooBig);
     }
 }
 
