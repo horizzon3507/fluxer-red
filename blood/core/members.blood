@@ -12,6 +12,12 @@ pub struct MemberRow {
     pub status: str
     /// How many people a heading has under it.
     pub count: u64
+    /// The person's avatar hash on the media CDN, or empty.
+    pub avatar: str
+    /// The person's per-community avatar hash, or empty.
+    pub guild_avatar: str
+    /// The person's display role color (`0xRRGGBB`), or `0` for none.
+    pub color: u64
 }
 
 @derive(std.Json)
@@ -30,7 +36,13 @@ pub struct Members {
 priv struct Status { priv status: str }
 
 @derive(std.Json)
-priv struct Listed { priv user: WireUser, priv nick: Option<str>, priv presence: Option<Status> }
+priv struct Listed {
+    priv user: WireUser
+    priv nick: Option<str>
+    priv avatar: Option<str>
+    priv roles: Option<Vec<str>>
+    priv presence: Option<Status>
+}
 
 @derive(std.Json)
 priv struct Heading { priv id: str, priv count: u64 }
@@ -88,11 +100,18 @@ priv fn read_item(item: Item, communities: Vec<Community>, community: str) -> Me
         let nick = member.nick ?? ""
         let status = "offline"
         if member.presence is Some(presence) { status = presence.status.clone() }
+        let color: u64 = 0
+        if find(communities, community) is Some(at) {
+            color = role_color(communities[at].titles, member.roles ?? Vec.new())
+        }
         return MemberRow {
             id: who.id.clone()
             name: if nick != "" { nick.clone() } else { who.name.clone() }
             status: status
             count: 0
+            avatar: who.avatar.clone()
+            guild_avatar: (member.avatar ?? "").clone()
+            color: color
         }
     }
     let id = ""
@@ -107,5 +126,5 @@ priv fn read_item(item: Item, communities: Vec<Community>, community: str) -> Me
             if title.id == id { name = title.name.clone() }
         }
     }
-    MemberRow { id: id, name: name, status: "", count: count }
+    MemberRow { id: id, name: name, status: "", count: count, avatar: "", guild_avatar: "", color: 0 }
 }

@@ -239,7 +239,7 @@ pub fn update_room(mut room: Room, frame: [u8]) -> bool fails { std.Malformed, s
     } else if event == "TYPING_START" {
         let typing = std.json.decode<TypingFrame>(text)?
         if typing.d.channel_id == room.channel && typing.d.user_id != room.me {
-            let typist = Person { id: typing.d.user_id.clone(), name: "" }
+            let typist = Person { id: typing.d.user_id.clone(), name: "", avatar: "" }
             if typing.d.member is Some(member) {
                 if member.user is Some(user) { typist = person(user) }
             }
@@ -400,7 +400,7 @@ priv fn read_reply(wire: WireReply) -> Reply {
     }
 }
 
-priv fn no_reply() -> Reply { Reply { id: "", author: Person { id: "", name: "" }, text: "" } }
+priv fn no_reply() -> Reply { Reply { id: "", author: Person { id: "", name: "", avatar: "" }, text: "" } }
 
 priv fn read_people(list: Option<Vec<WireUser>>) -> Vec<Person> {
     let people: Vec<Person> = Vec.new()

@@ -200,6 +200,7 @@ mod tests {
                 id: "1".into(),
                 username: "marina".into(),
                 global_name: None,
+                avatar: None,
             },
             token: Secret::new("t"),
             saved: true,
@@ -264,8 +265,10 @@ mod tests {
             communities: vec![Community {
                 id: "1".into(),
                 name: "Um".into(),
+                icon: String::new(),
                 available: true,
                 channels: vec![],
+                colors: Default::default(),
             }],
             direct: vec![],
         };

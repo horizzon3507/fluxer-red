@@ -1,6 +1,9 @@
 //! The gateway protocol. `blood/core/gateway.blood` has the rules; this owns its handle.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::{
+    collections::HashMap,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
 use serde::Deserialize;
 
@@ -40,10 +43,16 @@ pub struct Community {
     pub id: String,
     /// Empty when the server never said it, as for one that is down since the start.
     pub name: String,
+    /// The icon hash on the media CDN, or empty.
+    #[serde(default)]
+    pub icon: String,
     /// False while the server can't reach it.
     pub available: bool,
     /// Categories come right before their channels.
     pub channels: Vec<Channel>,
+    /// Each known member's display role color (`0xRRGGBB`), by user ID.
+    #[serde(default)]
+    pub colors: HashMap<String, u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -88,6 +97,9 @@ pub struct Notice {
 pub struct Person {
     pub id: String,
     pub name: String,
+    /// The avatar hash on the media CDN, or empty.
+    #[serde(default)]
+    pub avatar: String,
 }
 
 /// Every place the account can open, in the order to show it.
@@ -118,6 +130,15 @@ pub struct MemberRow {
     pub status: String,
     /// How many people a heading has under it.
     pub count: u64,
+    /// The person's avatar hash on the media CDN, or empty.
+    #[serde(default)]
+    pub avatar: String,
+    /// The person's per-community avatar hash, or empty.
+    #[serde(default)]
+    pub guild_avatar: String,
+    /// The person's display role color (`0xRRGGBB`), or `0` for none.
+    #[serde(default)]
+    pub color: u64,
 }
 
 /// Who is in a channel.

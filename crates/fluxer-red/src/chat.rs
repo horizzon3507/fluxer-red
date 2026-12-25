@@ -466,6 +466,7 @@ fn person(id: &str, name: &str) -> Person {
     Person {
         id: id.into(),
         name: name.into(),
+        avatar: String::new(),
     }
 }
 

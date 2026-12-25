@@ -13,7 +13,30 @@ pub struct Instance {
     pub(crate) api: String,
     gateway: String,
     webapp: String,
+    /// Where community icons and user avatars are served, if announced.
+    media: Option<String>,
 }
+
+/// An icon or avatar served from the instance's media CDN.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Asset {
+    Icon {
+        community: String,
+        hash: String,
+    },
+    Avatar {
+        user: String,
+        hash: String,
+    },
+    MemberAvatar {
+        community: String,
+        user: String,
+        hash: String,
+    },
+}
+
+const MAX_ASSET: u64 = 2 * 1024 * 1024;
+const ASSET_SIZE: u32 = 128;
 
 #[derive(Deserialize)]
 struct Discovery {
@@ -25,6 +48,8 @@ struct Endpoints {
     api_public: String,
     gateway: String,
     webapp: String,
+    #[serde(default)]
+    media: Option<String>,
 }
 
 impl Instance {
@@ -42,10 +67,17 @@ impl Instance {
             None,
             None,
         )?;
+        let media = endpoints
+            .media
+            .as_deref()
+            .filter(|m| !m.is_empty())
+            .map(|m| checked(m, "https", local))
+            .transpose()?;
         Ok(Self {
             api: format!("{}/v1", checked(&endpoints.api_public, "https", local)?),
             gateway: checked(&endpoints.gateway, "wss", local)?,
             webapp: checked(&endpoints.webapp, "https", local)?,
+            media,
             address: address.to_owned(),
             http,
         })
@@ -67,6 +99,41 @@ impl Instance {
 
     pub(crate) fn url(&self, path: &str) -> String {
         format!("{}{path}", self.api)
+    }
+
+    /// The CDN address of a community icon or user avatar, or `None` when none can be built.
+    pub fn asset_url(&self, asset: &Asset) -> Option<String> {
+        let base = self.media.as_deref()?;
+        match asset {
+            Asset::Icon { community, hash } if !community.is_empty() && !hash.is_empty() => Some(
+                format!("{base}/icons/{community}/{hash}.png?size={ASSET_SIZE}"),
+            ),
+            Asset::Avatar { user, hash } if !user.is_empty() && !hash.is_empty() => {
+                let ext = if hash.starts_with("a_") { "gif" } else { "png" };
+                Some(format!(
+                    "{base}/avatars/{user}/{hash}.{ext}?size={ASSET_SIZE}"
+                ))
+            }
+            Asset::MemberAvatar {
+                community,
+                user,
+                hash,
+            } if !community.is_empty() && !user.is_empty() && !hash.is_empty() => {
+                let ext = if hash.starts_with("a_") { "gif" } else { "png" };
+                Some(format!(
+                    "{base}/guilds/{community}/users/{user}/avatars/{hash}.{ext}?size={ASSET_SIZE}"
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// Downloads a community icon or user avatar from the media CDN, without sending any token.
+    pub fn asset(&self, asset: &Asset) -> Result<Vec<u8>, NetError> {
+        let url = self
+            .asset_url(asset)
+            .ok_or_else(|| NetError::BadAnswer("no media endpoint for asset".into()))?;
+        self.http.file(&url, None, MAX_ASSET)
     }
 }
 
@@ -111,5 +178,46 @@ mod tests {
         assert!(is_local("http://127.0.0.1:8080"));
         assert!(!is_local("http://localhost.example"));
         assert!(!is_local("https://fluxer.com"));
+    }
+
+    #[test]
+    fn asset_urls_follow_the_media_cdn_layout() {
+        let instance = Instance {
+            http: Http::new(true),
+            address: "https://fluxer.com".into(),
+            api: "https://fluxer.com/api/v1".into(),
+            gateway: "wss://gateway.fluxer.com".into(),
+            webapp: "https://fluxer.com".into(),
+            media: Some("https://fluxerusercontent.com".into()),
+        };
+        assert_eq!(
+            instance.asset_url(&Asset::Icon {
+                community: "10".into(),
+                hash: "abc".into(),
+            }),
+            Some("https://fluxerusercontent.com/icons/10/abc.png?size=128".into())
+        );
+        assert_eq!(
+            instance.asset_url(&Asset::Avatar {
+                user: "2".into(),
+                hash: "a_anim".into(),
+            }),
+            Some("https://fluxerusercontent.com/avatars/2/a_anim.gif?size=128".into())
+        );
+        assert_eq!(
+            instance.asset_url(&Asset::MemberAvatar {
+                community: "10".into(),
+                user: "2".into(),
+                hash: "xyz".into(),
+            }),
+            Some("https://fluxerusercontent.com/guilds/10/users/2/avatars/xyz.png?size=128".into())
+        );
+        assert_eq!(
+            instance.asset_url(&Asset::Avatar {
+                user: "2".into(),
+                hash: String::new(),
+            }),
+            None
+        );
     }
 }

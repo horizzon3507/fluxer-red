@@ -20,7 +20,7 @@ pub use fluxer_red_core::{
 pub use gateway::{End, News, Pace, Watch};
 pub use handoff::{Handoff, HandoffStatus};
 pub use http::NetError;
-pub use instance::Instance;
+pub use instance::{Asset, Instance};
 pub use room::{Ask, RoomNews};
 pub use secret::Secret;
 pub use transfer::Transfer;

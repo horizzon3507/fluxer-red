@@ -495,6 +495,7 @@ fn someone_writing_shows_until_their_message_or_ten_seconds() {
     let bia = fluxer_red_net::Person {
         id: "2".into(),
         name: String::new(),
+        avatar: String::new(),
     };
     let one = bia.clone();
     rt.update(|s, tx| s.on_typing(one, tx));

@@ -82,12 +82,16 @@ impl Default for State {
             guilds: vec![
                 json!({
                     "id": "10",
-                    "properties": { "name": "Fluxer em Português", "owner_id": "2" },
+                    "properties": { "name": "Fluxer em Português", "icon": "ico-fluxer", "owner_id": "2" },
                     "roles": [
-                        { "id": "10", "name": "@everyone", "permissions": everyone },
-                        { "id": "90", "name": "Equipe", "permissions": moderator },
+                        { "id": "10", "name": "@everyone", "permissions": everyone, "color": 0, "position": 0 },
+                        { "id": "90", "name": "Equipe", "permissions": moderator, "color": 0xE06C75, "position": 2 },
+                        { "id": "91", "name": "Membros", "permissions": everyone, "color": 0x61AFEF, "position": 1 },
                     ],
-                    "members": [{ "user": { "id": "1" }, "roles": ["90"] }],
+                    "members": [
+                        { "user": { "id": "1", "username": "marina", "global_name": "Marina", "avatar": "ava-marina" }, "roles": ["90"] },
+                        { "user": { "id": "2", "username": "bia", "global_name": "Bia", "avatar": "ava-bia" }, "roles": ["91"] },
+                    ],
                     "channels": [
                         {
                             "id": "100", "type": 5, "name": "avisos", "parent_id": null, "position": 0,
@@ -122,7 +126,7 @@ impl Default for State {
             direct: vec![
                 json!({
                     "id": "200", "type": 1, "last_message_id": "900",
-                    "recipients": [{ "id": "2", "username": "bia", "global_name": "Bia" }],
+                    "recipients": [{ "id": "2", "username": "bia", "global_name": "Bia", "avatar": "ava-bia" }],
                 }),
                 json!({
                     "id": "201", "type": 3, "name": null, "last_message_id": "901",
@@ -351,9 +355,20 @@ impl State {
             groups.push(head.clone());
             rows.push(json!({ "group": head }));
             rows.extend(people.iter().map(|(id, name, status)| {
+                let avatar = match id.as_str() {
+                    "1" => Some("ava-marina"),
+                    "2" => Some("ava-bia"),
+                    _ => None,
+                };
+                let roles: &[&str] = match id.as_str() {
+                    "1" => &["90"],
+                    "2" => &["91"],
+                    _ => &[],
+                };
                 json!({ "member": {
-                    "user": { "id": id, "username": name },
+                    "user": { "id": id, "username": name, "avatar": avatar },
                     "nick": null,
+                    "roles": roles,
                     "presence": { "status": status, "mobile": false, "afk": false },
                 } })
             }));

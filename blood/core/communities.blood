@@ -6,6 +6,8 @@ pub struct Community {
     pub id: str
     /// Empty when the server never said it, as for one that is down since the start.
     pub name: str
+    /// The icon hash on the media CDN, or empty.
+    pub icon: str
     /// False while the server can't reach it.
     pub available: bool
     pub channels: Vec<Channel>
@@ -19,6 +21,10 @@ pub struct Community {
     pub large: bool
     /// Every role here.
     pub titles: Vec<Title>
+    /// Each known member's role IDs, kept only in the gateway state.
+    pub member_roles: std.Map<str, Vec<str>>
+    /// Each known member's display role color (`0xRRGGBB`). Only a directory from `arranged` has this.
+    pub colors: std.Map<str, u64>
     /// The community owner's user ID, or empty.
     pub owner: str
     /// When the account's timeout ends, as RFC 3339, or empty.
@@ -27,15 +33,17 @@ pub struct Community {
     pub mfa_level: u64
 }
 
-/// A role, with its name and permission bitfield.
+/// A role, with its name, permission bitfield, display color and position.
 @derive(std.Json)
-pub struct Title { pub id: str, pub name: str, pub permissions: u64 }
+pub struct Title { pub id: str, pub name: str, pub permissions: u64, pub color: u64, pub position: i64 }
 
 @derive(std.Json)
 priv struct WireRole {
     priv id: str
     priv name: Option<str>
     priv permissions: Option<str>
+    priv color: Option<u64>
+    priv position: Option<i64>
 }
 
 @derive(std.Json)
@@ -59,6 +67,7 @@ pub struct Directory {
 @derive(std.Json)
 priv struct GuildName {
     priv name: str
+    priv icon: Option<str>
     priv owner_id: Option<str>
     priv mfa_level: Option<u64>
     priv default_message_notifications: Option<u64>
@@ -90,6 +99,7 @@ priv const LARGE: u64 = 250
 @derive(std.Json)
 priv struct Guild {
     priv id: str
+    priv icon: Option<str>
     priv owner_id: Option<str>
     priv mfa_level: Option<u64>
     priv properties: Option<GuildName>
@@ -109,6 +119,7 @@ priv struct GuildFrame { priv d: Guild }
 priv struct GuildUpdate {
     priv id: str
     priv name: str
+    priv icon: Option<str>
     priv owner_id: Option<str>
     priv mfa_level: Option<u64>
     priv default_message_notifications: Option<u64>
@@ -144,8 +155,10 @@ pub fn arranged(directory: Directory, reads: Reads) -> Directory {
         let c = directory.communities[i].clone()
         c.channels = arrange(c.channels)
         set_permissions(mut c.channels, directory.communities[i], reads.me, reads.now, reads.mfa_enabled)
+        c.colors = member_colors(c.titles, c.member_roles)
         // Only the member list and permission calculation need them.
         c.titles = Vec.new()
+        c.member_roles = std.Map.new()
         mark_channels(mut c.channels, c.id, c.joined, reads)
         communities.push(move c)
     }
@@ -165,6 +178,7 @@ pub fn update_communities(mut list: Vec<Community>, event: str, frame: str, me: 
         let updated = std.json.decode<GuildUpdateFrame>(frame)?
         if find(list, updated.d.id) is Some(at) {
             list[at].name = updated.d.name.clone()
+            list[at].icon = (updated.d.icon ?? "").clone()
             if updated.d.owner_id is Some(owner) { list[at].owner = owner.clone() }
             if updated.d.mfa_level is Some(mfa) { list[at].mfa_level = mfa }
             list[at].level = usual_level(list[at].large, updated.d.features, updated.d.default_message_notifications)
@@ -180,12 +194,18 @@ pub fn update_communities(mut list: Vec<Community>, event: str, frame: str, me: 
         true
     } else if event == "GUILD_MEMBER_UPDATE" {
         let changed = std.json.decode<MemberUpdateFrame>(frame)?
-        if changed.d.user.id == me {
-            if find(list, changed.d.guild_id) is Some(at) {
-                if changed.d.roles is Some(roles) { list[at].roles = roles.clone() }
-                list[at].timed_out = (changed.d.communication_disabled_until ?? "").clone()
-                return true
+        if find(list, changed.d.guild_id) is Some(at) {
+            let any = false
+            if changed.d.roles is Some(roles) {
+                list[at].member_roles.insert(changed.d.user.id.clone(), roles.clone())
+                if changed.d.user.id == me { list[at].roles = roles.clone() }
+                any = true
             }
+            if changed.d.user.id == me {
+                list[at].timed_out = (changed.d.communication_disabled_until ?? "").clone()
+                any = true
+            }
+            return any
         }
         false
     } else if event.starts_with("GUILD_ROLE_") {
@@ -207,7 +227,42 @@ priv fn read_role(wire: WireRole) -> Title {
         id: wire.id.clone()
         name: (wire.name ?? "").clone()
         permissions: parse_bits(wire.permissions ?? "")
+        color: wire.color ?? 0
+        position: wire.position ?? 0
     }
+}
+
+/// The color of the highest colored role among `roles`, or `0` when none has a color.
+pub fn role_color(titles: Vec<Title>, roles: Vec<str>) -> u64 {
+    let best_color: u64 = 0
+    let best_pos: i64 = 0
+    let best_id = ""
+    let has = false
+    for role in roles {
+        for title in titles {
+            if title.id == role && title.color != 0 {
+                let higher = !has
+                    || title.position > best_pos
+                    || (title.position == best_pos && compare_ids(title.id, best_id) == .Greater)
+                if higher {
+                    best_color = title.color
+                    best_pos = title.position
+                    best_id = title.id.clone()
+                    has = true
+                }
+            }
+        }
+    }
+    best_color
+}
+
+priv fn member_colors(titles: Vec<Title>, members: std.Map<str, Vec<str>>) -> std.Map<str, u64> {
+    let out: std.Map<str, u64> = std.Map.new()
+    members.for_each(|id: str, roles: Vec<str>| {
+        let color = role_color(titles, roles)
+        if color != 0 { out.insert(id.clone(), color) }
+    })
+    out
 }
 
 priv fn put_title(mut titles: Vec<Title>, title: Title) {
@@ -229,11 +284,15 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         return
     }
     let name = ""
+    let icon = ""
     if guild.properties is Some(properties) {
         name = properties.name.clone()
+        icon = (properties.icon ?? "").clone()
     } else if at is Some(i) {
         name = list[i].name.clone()
+        icon = list[i].icon.clone()
     }
+    if guild.icon is Some(h) { icon = h.clone() }
     let channels: Vec<Channel> = Vec.new()
     if guild.channels is Some(sent) {
         for i in 0..sent.len() { put_channel(mut channels, sent[i]) }
@@ -245,6 +304,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
     let level: u64 = 0
     let large = false
     let titles: Vec<Title> = Vec.new()
+    let member_roles: std.Map<str, Vec<str>> = std.Map.new()
     let owner = ""
     let timed_out = ""
     let mfa_level: u64 = 0
@@ -254,6 +314,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         level = list[i].level
         large = list[i].large
         titles = list[i].titles.clone()
+        member_roles = list[i].member_roles.clone()
         owner = list[i].owner.clone()
         timed_out = list[i].timed_out.clone()
         mfa_level = list[i].mfa_level
@@ -263,8 +324,10 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
     if guild.members is Some(members) {
         for member in members {
             if member.user is Some(user) {
+                let their_roles = (member.roles ?? Vec.new()).clone()
+                member_roles.insert(user.id.clone(), their_roles.clone())
                 if user.id == me {
-                    roles = (member.roles ?? Vec.new()).clone()
+                    roles = move their_roles
                     timed_out = (member.communication_disabled_until ?? "").clone()
                 }
             }
@@ -284,6 +347,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
     let community = Community {
         id: guild.id.clone()
         name: name
+        icon: icon
         available: !down
         channels: move channels
         roles: move roles
@@ -291,6 +355,8 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         level: level
         large: large
         titles: move titles
+        member_roles: move member_roles
+        colors: std.Map.new()
         owner: owner
         timed_out: timed_out
         mfa_level: mfa_level

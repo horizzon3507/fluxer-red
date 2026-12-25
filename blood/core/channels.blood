@@ -33,13 +33,14 @@ pub struct Channel {
 }
 
 @derive(std.Json)
-pub struct Person { pub id: str, pub name: str }
+pub struct Person { pub id: str, pub name: str, pub avatar: str }
 
 @derive(std.Json)
 priv struct WireUser {
     priv id: str
     priv username: Option<str>
     priv global_name: Option<str>
+    priv avatar: Option<str>
     priv mfa_enabled: Option<bool>
 }
 
@@ -243,7 +244,7 @@ pub fn compare_ids(a: str, b: str) -> std.Ordering {
 pub fn person(user: WireUser) -> Person {
     let shown = user.global_name ?? ""
     let name = if shown != "" { shown.clone() } else { (user.username ?? "").clone() }
-    Person { id: user.id.clone(), name: name }
+    Person { id: user.id.clone(), name: name, avatar: (user.avatar ?? "").clone() }
 }
 
 pub fn find_channel(list: Vec<Channel>, id: str) -> Option<u64> {
