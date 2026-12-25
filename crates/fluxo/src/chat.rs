@@ -320,6 +320,7 @@ pub fn sample(id: &str, words: &str) -> Message {
         time: "2026-12-20T12:00:00.000Z".into(),
         edited: false,
         blocks: vec![block(BlockKind::Text, vec![run(words, 0)])],
+        source: words.into(),
         reply: None,
         files: vec![],
         people: vec![],

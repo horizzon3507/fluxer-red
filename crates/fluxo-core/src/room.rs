@@ -25,6 +25,8 @@ pub struct Message {
     pub time: String,
     pub edited: bool,
     pub blocks: Vec<Block>,
+    /// What its author wrote, to edit.
+    pub source: String,
     /// The message it answers, if it answers one.
     pub reply: Option<Reply>,
     /// The names of its files.
@@ -157,6 +159,7 @@ mod tests {
             .unwrap();
         let page = room.read().unwrap();
         assert!(!page.more);
+        assert_eq!(page.messages[0].source, content);
         let kinds: Vec<_> = page.messages[0].blocks.iter().map(|b| b.kind).collect();
         use BlockKind::*;
         assert_eq!(kinds, [Heading, Small, Quote, Item, Text, Code]);
