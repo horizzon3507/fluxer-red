@@ -8,7 +8,9 @@ mod typing;
 use std::collections::{HashMap, VecDeque};
 
 pub use attach::{MAX_BYTES, Trouble};
-use fluxer_red_net::{Attachment, Block, BlockKind, Draft, Message, NetError, Run, RunKind, Transfer};
+use fluxer_red_net::{
+    Attachment, Block, BlockKind, Draft, Message, NetError, Run, RunKind, Transfer,
+};
 use jiff::Timestamp;
 pub use reactions::{sample as sample_reactions, view as reactions};
 use rune::{Color, El, Icon, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
