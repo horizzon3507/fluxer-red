@@ -209,6 +209,7 @@ impl State {
             }
             chat.on(news);
             self.confirm_sent();
+            self.apply_pending();
             self.show_pictures();
             self.show_avatars();
             self.mark_read();

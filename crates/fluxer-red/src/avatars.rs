@@ -26,20 +26,34 @@ pub struct Avatars {
     all: HashMap<Asset, Slot>,
     order: VecDeque<Asset>,
     busy: usize,
+    /// Bumped each time a decoded image lands, so memos know when an asset changed.
+    next_rev: u64,
 }
 
 enum Slot {
     Waiting,
     Loading,
-    Ready(Image),
+    Ready(u64, Image),
     Failed,
 }
 
 impl Avatars {
     pub fn get(&self, asset: &Asset) -> Option<&Image> {
         match self.all.get(asset) {
-            Some(Slot::Ready(image)) => Some(image),
+            Some(Slot::Ready(_, image)) => Some(image),
             _ => None,
+        }
+    }
+
+    /// What a memoized view needs to know about an asset's image state.
+    pub fn version(&self, asset: Option<&Asset>) -> (u8, u64) {
+        let Some(asset) = asset else {
+            return (0, 0);
+        };
+        match self.all.get(asset) {
+            Some(Slot::Ready(rev, _)) => (2, *rev),
+            Some(Slot::Failed) => (1, 0),
+            _ => (0, 0),
         }
     }
 
@@ -47,7 +61,9 @@ impl Avatars {
         if !self.all.contains_key(&asset) {
             self.order.push_back(asset.clone());
         }
-        self.all.insert(asset, Slot::Ready(image));
+        self.next_rev += 1;
+        let rev = self.next_rev;
+        self.all.insert(asset, Slot::Ready(rev, image));
         self.trim();
     }
 
@@ -73,7 +89,7 @@ impl Avatars {
         self.all
             .values()
             .map(|slot| match slot {
-                Slot::Ready(image) => image.decoded_bytes(),
+                Slot::Ready(_, image) => image.decoded_bytes(),
                 _ => 0,
             })
             .sum()
@@ -109,7 +125,13 @@ impl State {
     pub fn on_asset(&mut self, asset: Asset, image: Option<Image>) {
         self.avatars.busy = self.avatars.busy.saturating_sub(1);
         if let Some(slot) = self.avatars.all.get_mut(&asset) {
-            *slot = image.map_or(Slot::Failed, Slot::Ready);
+            *slot = match image {
+                Some(image) => {
+                    self.avatars.next_rev += 1;
+                    Slot::Ready(self.avatars.next_rev, image)
+                }
+                None => Slot::Failed,
+            };
         }
         self.avatars.trim();
         self.show_avatars();

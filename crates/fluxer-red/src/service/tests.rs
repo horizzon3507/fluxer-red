@@ -550,3 +550,18 @@ fn signing_in_with_another_account_clears_a_legacy_login() {
     bench.wait_for(|mock| mock.sessions() == 1);
     assert_eq!(bench.restore(), Answer::NothingSaved);
 }
+
+#[test]
+fn every_image_format_is_shown() {
+    for (name, bytes) in [
+        ("bmp", &include_bytes!("formats/red.bmp")[..]),
+        ("gif", include_bytes!("formats/red.gif")),
+        ("ico", include_bytes!("formats/red.ico")),
+        ("jpg", include_bytes!("formats/red.jpg")),
+        ("png", include_bytes!("formats/red.png")),
+        ("svg", include_bytes!("formats/red.svg")),
+        ("webp", include_bytes!("formats/red.webp")),
+    ] {
+        assert!(decode(bytes.to_vec()).is_some(), "{name}");
+    }
+}

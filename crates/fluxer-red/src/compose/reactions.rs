@@ -1,11 +1,11 @@
 //! Reactions to messages: the ones below each message, and the emoji to choose from.
 
-use fluxer_red_net::{Emoji, Message, NetError, Reaction};
+use fluxer_red_net::{Emoji, Message, NetError, Page, Reaction};
 use rune::{El, Tx, col, row, text};
 use rune_kit::{Kit, Popover};
 
 use super::{Refusal, menu_key, problem, refusal, why};
-use crate::{app::State, service::Write};
+use crate::{app::State, chat::Loaded, service::Write};
 
 /// The emoji to choose from, with the name a screen reader says.
 const CHOICES: [(&str, &str); 40] = [
@@ -58,10 +58,17 @@ const PICKER: &str = "reactions";
 pub struct Reactions {
     /// The message getting a reaction.
     picker: Option<String>,
-    /// The ones the server hasn't answered, each with its message.
-    busy: Vec<(String, Emoji)>,
+    /// The ones the server hasn't answered, each with its channel, message and desired state.
+    busy: Vec<Pending>,
     /// The message whose last reaction didn't work.
     refused: Option<(String, Refusal)>,
+}
+
+struct Pending {
+    channel: String,
+    message: String,
+    emoji: Emoji,
+    on: bool,
 }
 
 impl Reactions {
@@ -69,11 +76,26 @@ impl Reactions {
         self.picker.as_deref() == Some(message)
     }
 
+    pub(super) fn refused_for(&self, message: &str) -> Option<Refusal> {
+        self.refused
+            .as_ref()
+            .filter(|(id, _)| id == message)
+            .map(|(_, refusal)| *refusal)
+    }
+
+    pub(super) fn reapply(&self, channel: &str, page: &mut Page) {
+        for pending in &self.busy {
+            if pending.channel == channel {
+                apply(page, &pending.message, &pending.emoji, pending.on);
+            }
+        }
+    }
+
     #[cfg(test)]
     pub fn is_busy(&self, message: &str, name: &str) -> bool {
         self.busy
             .iter()
-            .any(|(of, e)| of == message && e.name == name)
+            .any(|p| p.message == message && p.emoji.name == name)
     }
 
     pub fn close(&mut self) {
@@ -101,22 +123,81 @@ impl State {
         let (me, channel) = (me.to_owned(), channel.clone());
         let on = !message.reactions.iter().any(|r| r.mine && is(r, &emoji));
         let reactions = &mut self.desk.reactions;
-        let change = (id.to_owned(), emoji.clone());
-        if reactions.busy.contains(&change) {
+        if reactions
+            .busy
+            .iter()
+            .any(|p| p.channel == channel && p.message == id && p.emoji == emoji)
+        {
             return;
         }
-        reactions.busy.push(change);
+        reactions.busy.push(Pending {
+            channel: channel.clone(),
+            message: id.to_owned(),
+            emoji: emoji.clone(),
+            on,
+        });
         reactions.refused = None;
+        if let Some(chat) = &mut self.chat
+            && chat.channel == channel
+            && let Loaded::Ready { page, .. } = &mut chat.page
+        {
+            apply(page, id, &emoji, on);
+        }
         let id = id.to_owned();
         self.write(channel, Write::React { me, id, emoji, on });
     }
 
-    pub(super) fn on_reacted(&mut self, id: &str, emoji: &Emoji, result: &Result<(), NetError>) {
+    pub(super) fn on_reacted(
+        &mut self,
+        channel: &str,
+        id: &str,
+        emoji: &Emoji,
+        result: &Result<(), NetError>,
+    ) {
         let reactions = &mut self.desk.reactions;
-        reactions.busy.retain(|(of, e)| of != id || e != emoji);
+        let pos = reactions
+            .busy
+            .iter()
+            .position(|p| p.channel == channel && p.message == id && p.emoji == *emoji);
+        let pending = pos.map(|i| reactions.busy.remove(i));
         if let Err(error) = result {
             reactions.refused = Some((id.to_owned(), refusal(error)));
+            if let Some(pending) = pending
+                && let Some(chat) = &mut self.chat
+                && chat.channel == channel
+                && let Loaded::Ready { page, .. } = &mut chat.page
+            {
+                apply(page, id, emoji, !pending.on);
+            }
         }
+    }
+}
+
+/// Applies or reverts one reaction on `page`, idempotently.
+fn apply(page: &mut Page, id: &str, emoji: &Emoji, on: bool) {
+    let Some(message) = page.messages.iter_mut().find(|m| m.id == id) else {
+        return;
+    };
+    if let Some(pos) = message.reactions.iter().position(|r| is(r, emoji)) {
+        let r = &mut message.reactions[pos];
+        if on && !r.mine {
+            r.mine = true;
+            r.count += 1;
+        } else if !on && r.mine {
+            if r.count <= 1 {
+                message.reactions.remove(pos);
+            } else {
+                r.mine = false;
+                r.count -= 1;
+            }
+        }
+    } else if on {
+        message.reactions.push(Reaction {
+            name: emoji.name.clone(),
+            id: emoji.id.clone(),
+            count: 1,
+            mine: true,
+        });
     }
 }
 

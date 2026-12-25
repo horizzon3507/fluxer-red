@@ -638,3 +638,130 @@ fn the_author_can_still_edit_their_own_message_in_a_readonly_channel() {
     assert!(rt.find(FIELD).is_none());
     assert!(rt.find("read-only").is_some());
 }
+
+#[test]
+fn a_reaction_shows_immediately_and_rolls_back_on_refusal() {
+    let mut rt = start("chat");
+    let reaction = |rt: &Runtime<State>, name: &str| {
+        rt.state
+            .message("3")
+            .unwrap()
+            .reactions
+            .iter()
+            .find(|r| r.name == name)
+            .map(|r| (r.count, r.mine))
+    };
+
+    // Adding to an existing reaction updates immediately and rolls back on refusal.
+    assert_eq!(reaction(&rt, "❤️"), Some((1, false)));
+    press(&mut rt, "reaction-3-❤️");
+    assert_eq!(reaction(&rt, "❤️"), Some((2, true)));
+    reacted(&mut rt, "❤️", Err(offline()));
+    assert_eq!(reaction(&rt, "❤️"), Some((1, false)));
+    assert!(rt.find("problem").is_some());
+
+    // Adding a new reaction via picker appears immediately and disappears on refusal.
+    assert_eq!(reaction(&rt, "👍"), None);
+    press(&mut rt, "more-3");
+    press(&mut rt, "react");
+    key(&mut rt, Key::Enter, false);
+    assert_eq!(reaction(&rt, "👍"), Some((1, true)));
+    reacted(&mut rt, "👍", Err(offline()));
+    assert_eq!(reaction(&rt, "👍"), None);
+
+    // Removing own reaction decrements immediately and restores on refusal.
+    assert_eq!(reaction(&rt, "🎉"), Some((12, true)));
+    press(&mut rt, "reaction-3-🎉");
+    assert_eq!(reaction(&rt, "🎉"), Some((11, false)));
+    reacted(&mut rt, "🎉", Err(offline()));
+    assert_eq!(reaction(&rt, "🎉"), Some((12, true)));
+}
+
+#[test]
+fn an_edit_shows_immediately_and_rolls_back_on_refusal() {
+    let mut rt = start("chat-mine");
+    let before = rt.state.message("5").unwrap().clone();
+    press(&mut rt, "more-5");
+    press(&mut rt, "edit");
+    rt.paste("!");
+    key(&mut rt, Key::Enter, false);
+
+    // Visible immediately before the server answers.
+    let updated = rt.state.message("5").unwrap();
+    assert_eq!(updated.source, "Minha **mensagem**!");
+    assert!(updated.edited);
+
+    // Server refusal restores the previous message and keeps the draft for retry.
+    let edit = |result| {
+        move |s: &mut State, _: &mut Tx| {
+            let write = Write::Edit {
+                id: "5".into(),
+                text: "Minha **mensagem**!".into(),
+            };
+            s.on_written("102", &write, result);
+        }
+    };
+    rt.update(edit(Err(offline())));
+    settle(&mut rt);
+    let reverted = rt.state.message("5").unwrap();
+    assert_eq!(reverted.source, before.source);
+    assert_eq!(reverted.blocks, before.blocks);
+    assert_eq!(reverted.edited, before.edited);
+    assert!(rt.find("problem").is_some());
+
+    // Retrying applies immediately again and commits on Ok.
+    key(&mut rt, Key::Enter, false);
+    assert_eq!(rt.state.message("5").unwrap().source, "Minha **mensagem**!");
+    rt.update(edit(Ok(())));
+    settle(&mut rt);
+    assert_eq!(rt.state.message("5").unwrap().source, "Minha **mensagem**!");
+}
+
+#[test]
+fn a_deletion_hides_immediately_and_rolls_back_on_refusal() {
+    let mut rt = start("chat-mine");
+    assert!(rt.state.message("5").is_some());
+    press(&mut rt, "more-5");
+    press(&mut rt, "delete");
+    press(&mut rt, "delete-now");
+
+    // Gone from the list and dialog closed immediately before the server answers.
+    assert!(rt.state.message("5").is_none());
+    assert!(rt.find("delete-now").is_none());
+
+    // Refusal brings the message back and shows the error in the dialog.
+    rt.update(|s, _| s.on_written("102", &Write::Delete { id: "5".into() }, Err(offline())));
+    settle(&mut rt);
+    assert!(rt.state.message("5").is_some());
+    assert!(rt.find("delete-now").is_some());
+    assert!(rt.find("problem").is_some());
+}
+
+#[test]
+fn cancelling_edit_while_saving_still_rolls_back_on_refusal() {
+    let mut rt = start("chat-mine");
+    let before = rt.state.message("5").unwrap().clone();
+    press(&mut rt, "more-5");
+    press(&mut rt, "edit");
+    rt.paste("!");
+    key(&mut rt, Key::Enter, false);
+    assert_eq!(rt.state.message("5").unwrap().source, "Minha **mensagem**!");
+
+    // User cancels the editor while the save is still in flight.
+    key(&mut rt, Key::Escape, false);
+    assert!(compose(&rt).edit.is_none());
+
+    // Server refuses: the message still rolls back to its original content.
+    rt.update(|s, _| {
+        let write = Write::Edit {
+            id: "5".into(),
+            text: "Minha **mensagem**!".into(),
+        };
+        s.on_written("102", &write, Err(offline()));
+    });
+    settle(&mut rt);
+    let reverted = rt.state.message("5").unwrap();
+    assert_eq!(reverted.source, before.source);
+    assert_eq!(reverted.blocks, before.blocks);
+    assert_eq!(reverted.edited, before.edited);
+}

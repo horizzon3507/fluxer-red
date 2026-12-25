@@ -49,7 +49,7 @@ Os pacotes não têm assinatura paga, então o Windows e o macOS avisam antes de
 ```sh
 (cd blood/core && ~/.blood/bin/blood check . && ~/.blood/bin/blood lint . && ~/.blood/bin/blood test .)
 cargo test --workspace
-cargo run -p fluxer-red -- --snap out/start.png --scene signed-out --theme dark --scale 2
+cargo run -p fluxer-red --features tooling -- --snap out/start.png --scene signed-out --theme dark --scale 2
 ```
 
 Para usar o app sem uma conta, abra a instância local em um terminal e o app em outro:

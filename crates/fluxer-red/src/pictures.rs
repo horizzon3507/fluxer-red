@@ -38,12 +38,14 @@ pub struct Pictures {
     busy: usize,
     /// The last file someone wanted to open didn't have an address.
     unopened: Option<String>,
+    /// Bumped each time a decoded image lands, so memos know when a file changed.
+    next_rev: u64,
 }
 
 enum Picture {
     Waiting,
     Loading,
-    Ready(Image),
+    Ready(u64, Image),
     Failed,
 }
 
@@ -53,15 +55,25 @@ impl Pictures {
         self.unopened = None;
     }
 
+    /// What a message row needs to know about a file's picture state for memoization.
+    pub fn version(&self, id: &str) -> (u8, u64, bool) {
+        let state = match self.all.get(id) {
+            Some(Picture::Ready(rev, _)) => (2, *rev),
+            Some(Picture::Failed) => (1, 0),
+            _ => (0, 0),
+        };
+        (state.0, state.1, self.unopened.as_deref() == Some(id))
+    }
+
     /// Lets the others go when there are too many.
     fn trim(&mut self, near: &[&File]) {
         let bytes = self.all.values().map(|picture| match picture {
-            Picture::Ready(image) => image.decoded_bytes(),
+            Picture::Ready(_, image) => image.decoded_bytes(),
             _ => 0,
         });
         let full = bytes.sum::<usize>() > MAX_BYTES || self.all.len() > MAX_COUNT;
         self.all.retain(|id, picture| {
-            let kept = !full && matches!(picture, Picture::Ready(_) | Picture::Failed);
+            let kept = !full && matches!(picture, Picture::Ready(..) | Picture::Failed);
             kept || near.iter().any(|file| file.id == *id)
         });
     }
@@ -112,7 +124,13 @@ impl State {
             FileNews::Picture { id, image } => {
                 self.pictures.busy = self.pictures.busy.saturating_sub(1);
                 if let Some(picture) = self.pictures.all.get_mut(&id) {
-                    *picture = image.map_or(Picture::Failed, Picture::Ready);
+                    *picture = match image {
+                        Some(image) => {
+                            self.pictures.next_rev += 1;
+                            Picture::Ready(self.pictures.next_rev, image)
+                        }
+                        None => Picture::Failed,
+                    };
                 }
                 self.show_pictures();
             }
@@ -202,7 +220,7 @@ fn frame(file: &File, k: &Kit) -> El {
 fn picture(s: &State, file: &File, k: &Kit) -> El {
     let frame = frame(file, k);
     match s.pictures.all.get(&file.id) {
-        Some(Picture::Ready(image)) => {
+        Some(Picture::Ready(_, image)) => {
             let (id, url) = (file.id.clone(), file.url.clone());
             frame
                 .role("button")
@@ -353,7 +371,7 @@ pub fn sample(s: &mut State) -> Message {
     let cache = rune::image::ImageCache::new(std::sync::Arc::new(|| {}));
     let image = cache.rgba(w, h, pixels.collect::<Vec<u8>>());
     let all = &mut s.pictures.all;
-    all.insert("ready".into(), Picture::Ready(image));
+    all.insert("ready".into(), Picture::Ready(1, image));
     all.insert("failed".into(), Picture::Failed);
     message
 }
