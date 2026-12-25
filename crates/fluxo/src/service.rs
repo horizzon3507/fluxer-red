@@ -1,0 +1,251 @@
+//! The slow work behind the session: the network and the system's keychain, off the UI thread.
+
+use std::{
+    sync::{
+        Arc,
+        mpsc::{self, RecvTimeoutError, Sender, TryRecvError},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use fluxo_net::{Handoff, HandoffStatus, Instance, NetError, Secret};
+use rune::{credentials::Credentials, machine::Attempt};
+
+use crate::session::{Account, Answer, Problem};
+
+const VAULT: &str = "fluxo";
+/// The server takes 60 status requests a minute.
+const POLL: Duration = Duration::from_secs(2);
+/// The server ends a code after 5 minutes. This is for when it can't be reached to say so.
+const LOGIN_LIMIT: Duration = Duration::from_secs(6 * 60);
+
+type Report = Arc<dyn Fn(Attempt, Answer) + Send + Sync>;
+
+pub struct Service {
+    work: Work,
+    report: Report,
+    /// Dropping it cancels the login in progress.
+    login: Option<Sender<()>>,
+    /// Logins and logouts, which have to end before the app does.
+    running: Vec<JoinHandle<()>>,
+}
+
+#[derive(Clone)]
+struct Work {
+    address: String,
+    vault: Credentials,
+    poll: Duration,
+}
+
+impl Service {
+    pub fn new(address: String, vault: Credentials, report: Report) -> Self {
+        let work = Work {
+            address,
+            vault,
+            poll: POLL,
+        };
+        Self {
+            work,
+            report,
+            login: None,
+            running: Vec::new(),
+        }
+    }
+
+    pub fn restore(&self, attempt: Attempt) {
+        let (work, report) = (self.work.clone(), self.report.clone());
+        spawn("restore login", move || report(attempt, work.restore()));
+    }
+
+    pub fn sign_in(&mut self, attempt: Attempt) {
+        let (work, report) = (self.work.clone(), self.report.clone());
+        let (keep, cancelled) = mpsc::channel();
+        self.login = Some(keep);
+        self.keep(spawn("login", move || {
+            let show = |answer| report(attempt, answer);
+            if let Some(answer) = work.sign_in(&cancelled, &show) {
+                show(answer);
+            }
+        }));
+    }
+
+    pub fn cancel(&mut self) {
+        self.login = None;
+    }
+
+    pub fn sign_out(&mut self, token: Secret) {
+        let work = self.work.clone();
+        self.keep(spawn("logout", move || work.sign_out(&token)));
+    }
+
+    /// Cancels the login in progress and calls `done` when nothing is left halfway.
+    pub fn shut_down(&mut self, done: impl FnOnce() + Send + 'static) {
+        self.cancel();
+        let running = std::mem::take(&mut self.running);
+        spawn("quit", move || {
+            for work in running {
+                let _ = work.join();
+            }
+            done();
+        });
+    }
+
+    fn keep(&mut self, work: JoinHandle<()>) {
+        self.running.retain(|work| !work.is_finished());
+        self.running.push(work);
+    }
+}
+
+impl Work {
+    fn restore(&self) -> Answer {
+        let saved = match self.vault.read_account(VAULT, &self.address) {
+            Ok(Some(saved)) => saved,
+            Ok(None) => return Answer::NothingSaved,
+            Err(error) => {
+                eprintln!("fluxo: can't read the keychain: {error}");
+                return Answer::NothingSaved;
+            }
+        };
+        let Ok(token) = std::str::from_utf8(saved.secret()).map(Secret::new) else {
+            eprintln!("fluxo: the login in the keychain is damaged");
+            return Answer::NothingSaved;
+        };
+        let instance = match Instance::discover(&self.address) {
+            Ok(instance) => instance,
+            Err(error) => {
+                eprintln!("fluxo: can't confirm the saved login: {error}");
+                return Answer::Unconfirmed;
+            }
+        };
+        // Only an answer to the token itself can say that it was revoked.
+        match instance.me(&token) {
+            Ok(user) => Answer::SignedIn(Account {
+                user,
+                token,
+                saved: true,
+            }),
+            Err(error) if error.is_signed_out() => {
+                self.forget(&token);
+                Answer::Failed(Problem::Revoked)
+            }
+            Err(error) => {
+                eprintln!("fluxo: can't confirm the saved login: {error}");
+                Answer::Unconfirmed
+            }
+        }
+    }
+
+    /// Returns `None` if the person cancelled.
+    fn sign_in(&self, cancelled: &mpsc::Receiver<()>, show: &dyn Fn(Answer)) -> Option<Answer> {
+        let started = Instance::discover(&self.address)
+            .and_then(|instance| Ok((Handoff::start(&instance)?, instance)));
+        let (handoff, instance) = match started {
+            Ok(started) => started,
+            Err(error) => return Some(Answer::Failed(problem(&error))),
+        };
+        show(Answer::Code {
+            code: handoff.code(),
+            page: handoff.approval_page(),
+        });
+        let deadline = Instant::now() + LOGIN_LIMIT;
+        let mut wait = self.poll;
+        loop {
+            if cancelled.recv_timeout(wait) == Err(RecvTimeoutError::Disconnected) {
+                if let Err(error) = handoff.cancel() {
+                    eprintln!("fluxo: can't withdraw the login code: {error}");
+                }
+                return None;
+            }
+            wait = self.poll;
+            match handoff.status() {
+                Ok(HandoffStatus::Pending) => {}
+                Ok(HandoffStatus::Denied) => return Some(Answer::Failed(Problem::Denied)),
+                Ok(HandoffStatus::Expired) => return Some(Answer::Failed(Problem::Expired)),
+                Ok(HandoffStatus::Completed { token, user }) => {
+                    // The server won't send the token again, so it is saved before anything else.
+                    let saved = self.save(&token);
+                    let user = match user.map_or_else(|| instance.me(&token), Ok) {
+                        Ok(user) => user,
+                        Err(_) if cancelled.try_recv() == Err(TryRecvError::Disconnected) => {
+                            self.sign_out(&token);
+                            return None;
+                        }
+                        Err(_) if saved => return Some(Answer::Unconfirmed),
+                        Err(error) => return Some(Answer::Failed(problem(&error))),
+                    };
+                    return Some(Answer::SignedIn(Account { user, token, saved }));
+                }
+                Err(NetError::Api {
+                    status: 429,
+                    retry_after,
+                    code,
+                }) if code != "HANDOFF_ATTEMPTS_EXCEEDED" => {
+                    wait = retry_after.unwrap_or_default().max(self.poll);
+                }
+                Err(NetError::Unreachable(_)) => {}
+                Err(NetError::Api { status, .. }) if status >= 500 => {}
+                Err(error) => return Some(Answer::Failed(problem(&error))),
+            }
+            if Instant::now() > deadline {
+                return Some(Answer::Failed(Problem::Offline));
+            }
+        }
+    }
+
+    fn save(&self, token: &Secret) -> bool {
+        let saved = self
+            .vault
+            .write_account(VAULT, &self.address, token.expose().as_bytes());
+        if let Err(error) = &saved {
+            eprintln!("fluxo: can't save the login in the keychain: {error}");
+        }
+        saved.is_ok()
+    }
+
+    fn sign_out(&self, token: &Secret) {
+        self.forget(token);
+        let ended = Instance::discover(&self.address).and_then(|i| i.sign_out(token));
+        if let Err(error) = ended {
+            eprintln!("fluxo: the session is still open on the server: {error}");
+        }
+    }
+
+    /// Removes this login from the keychain, unless a newer one took its place.
+    fn forget(&self, token: &Secret) {
+        let removed = match self.vault.read_account(VAULT, &self.address) {
+            Ok(Some(saved)) if saved.secret() == token.expose().as_bytes() => {
+                self.vault.delete_account(VAULT, &self.address).map(drop)
+            }
+            Ok(_) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = removed {
+            eprintln!("fluxo: can't remove the login from the keychain: {error}");
+        }
+    }
+}
+
+fn problem(error: &NetError) -> Problem {
+    eprintln!("fluxo: login failed: {error}");
+    match error {
+        NetError::Unreachable(_) => Problem::Offline,
+        // For a code the server has just made, an "invalid code" means this network is blocked.
+        NetError::Api { code, .. }
+            if code == "HANDOFF_ATTEMPTS_EXCEEDED" || code == "INVALID_HANDOFF_CODE" =>
+        {
+            Problem::Blocked
+        }
+        NetError::Api { .. } | NetError::BadAnswer(_) => Problem::Server,
+    }
+}
+
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
+    thread::Builder::new()
+        .name(name.into())
+        .spawn(work)
+        .expect("start a thread")
+}
+
+#[cfg(test)]
+mod tests;

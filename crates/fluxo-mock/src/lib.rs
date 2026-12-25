@@ -1,0 +1,302 @@
+//! A Fluxer instance on this computer, with one account. It speaks enough of the API to test the
+//! app and has a page to approve or deny a login.
+
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex, MutexGuard},
+    thread::{self, JoinHandle},
+};
+
+use serde_json::{Value, json};
+use tiny_http::{Header, Method, Request, Response, Server};
+
+const POLL_SECRET: &str = "mock-poll-secret";
+
+pub struct Mock {
+    address: String,
+    server: Arc<Server>,
+    state: Arc<Mutex<State>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct State {
+    handoffs: Vec<Handoff>,
+    codes_made: usize,
+    /// Tokens that are signed in.
+    sessions: HashSet<String>,
+    tokens_made: usize,
+    refusal: Option<(u16, Value)>,
+    refuses_discovery: bool,
+}
+
+struct Handoff {
+    code: String,
+    status: &'static str,
+}
+
+impl Mock {
+    pub fn start() -> Self {
+        Self::on_port(0)
+    }
+
+    pub fn on_port(port: u16) -> Self {
+        let server = Arc::new(Server::http(("127.0.0.1", port)).expect("open the port"));
+        let address = format!("http://{}", server.server_addr());
+        let state = Arc::new(Mutex::new(State::default()));
+        let thread = thread::spawn({
+            let (server, state, address) = (server.clone(), state.clone(), address.clone());
+            move || {
+                for request in server.incoming_requests() {
+                    answer(request, &mut state.lock().unwrap(), &address);
+                }
+            }
+        });
+        Self {
+            address,
+            server,
+            state,
+            thread: Some(thread),
+        }
+    }
+
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    /// Does what the person would do in the browser: `completed`, `denied` or `expired`.
+    pub fn settle_login(&self, status: &'static str) {
+        let mut state = self.state();
+        state
+            .handoffs
+            .last_mut()
+            .expect("a login has started")
+            .status = status;
+    }
+
+    /// Signs in a device and returns its token.
+    pub fn sign_in(&self) -> String {
+        self.state().new_session()
+    }
+
+    pub fn sessions(&self) -> usize {
+        self.state().sessions.len()
+    }
+
+    /// How many sessions ever started.
+    pub fn sessions_made(&self) -> usize {
+        self.state().tokens_made
+    }
+
+    /// Ends every session, as "sign out everywhere" does.
+    pub fn revoke_all(&self) {
+        self.state().sessions.clear();
+    }
+
+    /// Codes the server still accepts.
+    pub fn open_logins(&self) -> usize {
+        let state = self.state();
+        state
+            .handoffs
+            .iter()
+            .filter(|h| h.status == "pending")
+            .count()
+    }
+
+    /// Refuses every API request with this answer, or stops refusing.
+    pub fn refuse(&self, refusal: Option<(u16, Value)>) {
+        self.state().refusal = refusal;
+    }
+
+    /// Answers 401 to discovery, as a proxy with its own login does.
+    pub fn refuse_discovery(&self, refuses: bool) {
+        self.state().refuses_discovery = refuses;
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+}
+
+impl Drop for Mock {
+    fn drop(&mut self) {
+        self.server.unblock();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl State {
+    fn new_session(&mut self) -> String {
+        self.tokens_made += 1;
+        let token = format!("flx_mock_{}", self.tokens_made);
+        self.sessions.insert(token.clone());
+        token
+    }
+
+    fn find(&mut self, code: &str) -> Option<&mut Handoff> {
+        let code = code.replace('-', "");
+        self.handoffs.iter_mut().find(|h| h.code == code)
+    }
+}
+
+fn answer(mut request: Request, state: &mut State, address: &str) {
+    let mut body = String::new();
+    let _ = request.as_reader().read_to_string(&mut body);
+    let body: Value = serde_json::from_str(&body).unwrap_or_default();
+    let url = request.url().to_owned();
+    let (path, query) = url.split_once('?').unwrap_or((&url, ""));
+
+    if path == "/login" {
+        let code = query.split("code=").nth(1).unwrap_or_default();
+        let page = login_page(state, code, None);
+        return send(request, 200, "text/html; charset=utf-8", page);
+    }
+    if let Some((action, code)) = path
+        .strip_prefix("/login/")
+        .and_then(|rest| rest.split_once('/'))
+    {
+        let status = if action == "approve" {
+            "completed"
+        } else {
+            "denied"
+        };
+        let page = login_page(state, code, Some(status));
+        return send(request, 200, "text/html; charset=utf-8", page);
+    }
+    let token = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Authorization"))
+        .map(|h| h.value.to_string());
+    let (status, body) = match &state.refusal {
+        Some(refusal) if path.starts_with("/api/") => refusal.clone(),
+        _ => api(request.method(), path, token, &body, state, address),
+    };
+    send(request, status, "application/json", body.to_string());
+}
+
+fn api(
+    method: &Method,
+    path: &str,
+    token: Option<String>,
+    body: &Value,
+    state: &mut State,
+    address: &str,
+) -> (u16, Value) {
+    let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    let has_secret = body["poll_secret"] == POLL_SECRET;
+    match (method, parts.as_slice()) {
+        (_, [".well-known", ..]) if state.refuses_discovery => (401, json!({})),
+        (Method::Get, [".well-known", "fluxer"]) => (
+            200,
+            json!({ "endpoints": {
+                "api_public": format!("{address}/api"),
+                "gateway": address.replacen("http", "ws", 1),
+                "webapp": address,
+            }}),
+        ),
+        (Method::Post, ["api", "v1", "auth", "handoff", "initiate"]) => {
+            state.codes_made += 1;
+            let code = format!("MOCKAB{:06}", state.codes_made);
+            state.handoffs.push(Handoff {
+                code: code.clone(),
+                status: "pending",
+            });
+            (
+                200,
+                json!({ "code": code, "poll_secret": POLL_SECRET, "return_method": "code" }),
+            )
+        }
+        (Method::Post, ["api", "v1", "auth", "handoff", code, "status"]) => {
+            let status = match state.find(code) {
+                Some(_) if !has_secret => "pending",
+                Some(handoff) => {
+                    let status = handoff.status;
+                    if status == "completed" {
+                        handoff.status = "expired";
+                    }
+                    status
+                }
+                None => "expired",
+            };
+            if status == "completed" {
+                let token = state.new_session();
+                (
+                    200,
+                    json!({ "status": status, "token": token, "user": user() }),
+                )
+            } else {
+                (200, json!({ "status": status }))
+            }
+        }
+        (Method::Delete, ["api", "v1", "auth", "handoff", code]) if has_secret => {
+            let code = code.to_string();
+            state.handoffs.retain(|h| h.code != code);
+            (204, Value::Null)
+        }
+        (_, ["api", "v1", rest @ ..]) => {
+            let Some(token) = token.filter(|t| state.sessions.contains(t)) else {
+                return (
+                    401,
+                    json!({ "code": "UNAUTHORIZED", "message": "Unauthorized" }),
+                );
+            };
+            match (method, rest) {
+                (Method::Get, ["users", "@me"]) => (200, user()),
+                (Method::Post, ["auth", "logout"]) => {
+                    state.sessions.remove(&token);
+                    (204, Value::Null)
+                }
+                _ => not_found(),
+            }
+        }
+        _ => not_found(),
+    }
+}
+
+fn user() -> Value {
+    json!({ "id": "1", "username": "marina", "global_name": "Marina" })
+}
+
+fn not_found() -> (u16, Value) {
+    (404, json!({ "code": "NOT_FOUND", "message": "Not found" }))
+}
+
+fn login_page(state: &mut State, code: &str, settle: Option<&'static str>) -> String {
+    let content = match (state.find(code), settle) {
+        (Some(handoff), Some(status)) if handoff.status == "pending" => {
+            handoff.status = status;
+            if status == "completed" {
+                "<h1>Entrada aprovada</h1>".to_owned()
+            } else {
+                "<h1>Entrada recusada</h1>".to_owned()
+            }
+        }
+        (Some(handoff), None) if handoff.status == "pending" => {
+            let code = &handoff.code;
+            let (a, b) = code.split_at(code.len() / 2);
+            format!(
+                "<h1>{a}-{b}</h1><p>Entrar como Marina?</p>\
+                 <p><a href=\"/login/approve/{code}\">Aprovar</a> \
+                 <a href=\"/login/deny/{code}\">Recusar</a></p>"
+            )
+        }
+        _ => "<h1>Este código não vale mais</h1>".to_owned(),
+    };
+    format!(
+        "<!doctype html><meta charset=utf-8><title>Instância local</title>\
+         <body style=\"font:18px sans-serif;max-width:32rem;margin:4rem auto\">{content}"
+    )
+}
+
+fn send(request: Request, status: u16, kind: &str, body: String) {
+    let body = if status == 204 { String::new() } else { body };
+    let kind = Header::from_bytes("Content-Type", kind).expect("a valid header");
+    let _ = request.respond(
+        Response::from_string(body)
+            .with_status_code(status)
+            .with_header(kind),
+    );
+}

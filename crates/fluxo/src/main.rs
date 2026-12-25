@@ -1,55 +1,35 @@
-use rune::{AppSpec, Cx, El, col, text};
-use rune_kit::Kit;
+mod app;
+mod login;
+mod service;
+mod session;
 
-struct State;
+use std::{sync::Arc, time::Duration};
 
-fn view(_: &State, cx: &mut Cx<State>) -> El {
-    let k = Kit::neutral(cx.system_dark());
-    col()
-        .key("window")
-        .w_full()
-        .h_full()
-        .center()
-        .gap(4.0)
-        .fill(k.c.page)
-        .child(
-            text("Fluxo")
-                .key("title")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        )
-        .child(
-            text("Um cliente para o Fluxer")
-                .key("subtitle")
-                .font(k.ty.body)
-                .color(k.c.text_muted),
-        )
-}
+use rune::credentials::Credentials;
 
-fn spec() -> AppSpec<State> {
-    AppSpec::<State> {
-        min_size: Some((360.0, 480.0)),
-        scenes: &[("start", |_| {})],
-        ..AppSpec::new("Fluxo", (1080.0, 720.0), || State, view)
-    }
-}
+use crate::{service::Service, session::Event};
+
+const INSTANCE: &str = "https://fluxer.com";
+/// How long a logout can hold the app after its windows close.
+const QUIT_LIMIT: Duration = Duration::from_secs(5);
 
 fn main() {
     rune::prewarm_gpu();
-    rune::App::new(spec()).run();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use rune::{Env, Runtime};
-
-    #[test]
-    fn the_first_screen_reaches_assistive_technology() {
-        for dark in [false, true] {
-            let mut rt = Runtime::new(State, view, (1080.0, 720.0), Env::new(dark, 2.0));
-            rt.frame(0.0);
-            assert!(rt.accessibility_json().to_string().contains("Fluxo"));
-        }
-    }
+    let app = rune::App::new(app::spec());
+    let handle = app.handle();
+    // Headless runs skip `on_ready`, so they never reach the network or the keychain.
+    app.on_ready(move |_| {
+        let answers = handle.clone();
+        handle.update(move |s, tx| {
+            let address = std::env::var("FLUXO_INSTANCE").unwrap_or_else(|_| INSTANCE.into());
+            let report = Arc::new(move |attempt, answer| {
+                answers.update(move |s: &mut app::State, tx| {
+                    s.on(Event::Answer(attempt, answer), tx);
+                });
+            });
+            s.connect(Service::new(address, Credentials::system(), report), tx);
+        });
+    })
+    .on_quit_cleanup(QUIT_LIMIT, |s, cleanup, _| s.quit(cleanup))
+    .run();
 }
