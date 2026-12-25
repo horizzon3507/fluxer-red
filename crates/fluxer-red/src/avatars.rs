@@ -154,6 +154,10 @@ impl State {
     }
 
     fn needed_assets(&self) -> Vec<Asset> {
+        const MAX_RAIL: usize = 96;
+        const MAX_DIRECT: usize = 64;
+        const MAX_MEMBERS: usize = 96;
+
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         let mut push = |asset: Asset| {
@@ -167,11 +171,29 @@ impl State {
             push(asset);
         }
         let open_community = self.directory().and_then(|d| self.home.community(d));
-        if let Some(community) = open_community {
-            if let Some(asset) = community_asset(community) {
-                push(asset);
+        if let Some(community) = open_community
+            && let Some(asset) = community_asset(community)
+        {
+            push(asset);
+        }
+        if let Some(directory) = self.directory() {
+            for community in directory.communities.iter().take(MAX_RAIL) {
+                if let Some(asset) = community_asset(community) {
+                    push(asset);
+                }
             }
-            for row in self.people.visible_rows() {
+            if open_community.is_none() {
+                for channel in directory.direct.iter().take(MAX_DIRECT) {
+                    for person in &channel.people {
+                        if let Some(asset) = person_asset(person) {
+                            push(asset);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(community) = open_community {
+            for row in self.people.visible_rows().iter().take(MAX_MEMBERS) {
                 if let Some(asset) = member_asset(&community.id, row) {
                     push(asset);
                 }
@@ -180,7 +202,7 @@ impl State {
         if let Some(chat) = &self.chat
             && let Some(page) = chat.page()
         {
-            for message in &page.messages {
+            for message in page.messages.iter().rev() {
                 if let Some(asset) = person_asset(&message.author) {
                     push(asset);
                 }
@@ -506,6 +528,104 @@ mod tests {
         assert!(wanted.contains(&Asset::Avatar {
             user: "305".into(),
             hash: "ava-305".into(),
+        }));
+    }
+
+    #[test]
+    fn chat_history_does_not_crowd_out_sidebar_icons_or_dm_avatars() {
+        let mut s = State::new();
+        let messages: Vec<fluxer_red_net::Message> = (0..(MAX_COUNT + 40))
+            .map(|i| fluxer_red_net::Message {
+                id: format!("m-{i}"),
+                author: Person {
+                    id: format!("u-{i}"),
+                    name: format!("Author {i}"),
+                    avatar: format!("ava-{i}"),
+                },
+                kind: 0,
+                sent: String::new(),
+                edited: String::new(),
+                pinned: false,
+                text: "oi".into(),
+                blocks: vec![],
+                files: vec![],
+                reactions: vec![],
+                reply: None,
+                mentions: vec![],
+                nonce: String::new(),
+                everyone: false,
+            })
+            .collect();
+        s.session = Session::SignedIn {
+            attempt: rune::machine::Attempt(0),
+            account: crate::session::Account {
+                user: User {
+                    id: "1".into(),
+                    username: "marina".into(),
+                    global_name: Some("Marina".into()),
+                    avatar: Some("ava-1".into()),
+                },
+                token: fluxer_red_net::Secret::new("t"),
+                saved: true,
+            },
+            link: crate::session::Link::Live(fluxer_red_net::Directory {
+                communities: vec![
+                    Community {
+                        id: "10".into(),
+                        name: "Um".into(),
+                        icon: "ico-10".into(),
+                        available: true,
+                        channels: vec![],
+                        colors: Default::default(),
+                    },
+                    Community {
+                        id: "20".into(),
+                        name: "Dois".into(),
+                        icon: "ico-20".into(),
+                        available: true,
+                        channels: vec![],
+                        colors: Default::default(),
+                    },
+                ],
+                direct: vec![fluxer_red_net::Channel {
+                    id: "200".into(),
+                    name: String::new(),
+                    kind: 1,
+                    parent: String::new(),
+                    url: String::new(),
+                    last: String::new(),
+                    seen: String::new(),
+                    unread: false,
+                    mentions: 0,
+                    can_write: true,
+                    can_delete: false,
+                    people: vec![Person {
+                        id: "2".into(),
+                        name: "Bia".into(),
+                        avatar: "ava-bia".into(),
+                    }],
+                }],
+            }),
+        };
+        s.home.go_to(None);
+        let mut chat = crate::chat::Chat::new(rune::machine::Attempt(0), "200".into());
+        chat.page = crate::chat::Loaded::Ready {
+            page: fluxer_red_net::Page {
+                messages,
+                more: false,
+            },
+            stale: false,
+        };
+        s.chat = Some(chat);
+        let wanted = s.needed_assets();
+        assert_eq!(wanted.len(), MAX_COUNT);
+        assert!(wanted.contains(&Asset::Icon {
+            community: "20".into(),
+            hash: "ico-20".into(),
+        }));
+        assert!(wanted.contains(&Asset::Avatar {
+            user: "2".into(),
+            hash: "ava-bia".into(),
         }));
     }
 }
