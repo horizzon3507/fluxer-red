@@ -20,6 +20,7 @@ impl Bench {
         });
         let mut service = Service::new(mock.address().into(), Credentials::memory(), report);
         service.work.poll = Duration::from_millis(5);
+        service.work.lost = Duration::from_millis(5);
         Self {
             mock,
             service,
@@ -178,4 +179,59 @@ fn shutting_down_withdraws_a_pending_code() {
     bench.service.shut_down(move || done.send(()).unwrap());
     wait.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(bench.mock.open_logins(), 0);
+}
+
+#[test]
+fn the_live_connection_ends_with_the_login() {
+    let mut bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    bench.service.follow(Attempt(1), token.clone());
+    assert!(matches!(bench.next(), Answer::Live(list) if list.len() == 3));
+    bench.service.sign_out(token);
+    bench.wait_for(|mock| mock.seen().goodbyes == 1 && mock.sessions() == 0);
+    assert!(
+        bench
+            .answers
+            .recv_timeout(Duration::from_millis(50))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_login_revoked_while_connected_is_forgotten() {
+    let mut bench = Bench::new();
+    bench.login_until_code();
+    bench.mock.settle_login("completed");
+    let Answer::SignedIn(account) = bench.next() else {
+        panic!("the login should work");
+    };
+    bench.service.follow(Attempt(3), account.token);
+    assert!(matches!(bench.next(), Answer::Live(_)));
+    bench.mock.revoke_all();
+    bench.mock.cut(Some(4004));
+    assert_eq!(bench.next(), Answer::Failed(Problem::Revoked));
+    assert_eq!(bench.restore(), Answer::NothingSaved);
+}
+
+#[test]
+fn a_refusal_the_api_does_not_confirm_keeps_the_login() {
+    let mut bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    bench.service.follow(Attempt(1), token);
+    assert!(matches!(bench.next(), Answer::Live(_)));
+    bench.mock.cut(Some(4004));
+    assert_eq!(bench.next(), Answer::Down);
+    assert!(matches!(bench.next(), Answer::Live(_)));
+}
+
+#[test]
+fn shutting_down_says_goodbye() {
+    let mut bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    bench.service.follow(Attempt(1), token);
+    bench.next();
+    let (done, wait) = channel();
+    bench.service.shut_down(move || done.send(()).unwrap());
+    wait.recv_timeout(Duration::from_secs(10)).unwrap();
+    bench.wait_for(|mock| mock.seen().goodbyes == 1);
 }

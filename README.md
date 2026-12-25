@@ -1,12 +1,12 @@
 # Fluxo
 
-Um cliente multiplataforma para o [Fluxer](https://fluxer.com), não oficial. Em desenvolvimento: por enquanto ele só entra na sua conta.
+Um cliente multiplataforma para o [Fluxer](https://fluxer.com), não oficial. Em desenvolvimento: por enquanto ele entra na sua conta e se mantém conectado.
 
 | Pasta | O que tem |
 |---|---|
 | `blood/core` | O núcleo, em [Blood](https://github.com/anomalyco/blood) |
 | `crates/fluxo-core` | A ponte segura entre Rust e o núcleo |
-| `crates/fluxo-net` | O cliente HTTP do Fluxer |
+| `crates/fluxo-net` | O cliente HTTP e a conexão ao vivo com o Fluxer |
 | `crates/fluxo-mock` | Uma instância local, para testes |
 | `crates/fluxo` | O app, em [Rune](https://github.com/anomalyco/rune) e `rune-kit` |
 

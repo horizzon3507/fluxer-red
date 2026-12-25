@@ -1,0 +1,53 @@
+namespace fluxo_core
+
+test "a session starts, beats and resumes" {
+    let g = new_gateway()
+    assert receive(mut g, b"{\"op\":10,\"d\":{\"heartbeat_interval\":41250}}")? == .Hello(41250)
+    assert hail(g, "t", "Linux").contains("\"op\":2")
+    assert beat(mut g) == "{\"op\":1,\"d\":null}"
+    assert g.waiting
+    assert receive(mut g, b"{\"op\":11}")? == .Idle
+    assert !g.waiting
+    assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"guilds\":[]}}")? == .Ready
+    assert hail(g, "t", "Linux") == "{\"op\":6,\"d\":{\"token\":\"t\",\"session_id\":\"abc\",\"seq\":1}}"
+}
+
+test "a lost session identifies again" {
+    let g = Gateway { session: "abc", seq: .Some(4), waiting: false, communities: Vec.new() }
+    assert receive(mut g, b"{\"op\":9,\"d\":false}")? == .Lost
+    assert hail(g, "t", "Linux").contains("\"op\":2")
+}
+
+test "a close code decides what happens next" {
+    let g = Gateway { session: "abc", seq: .Some(4), waiting: false, communities: Vec.new() }
+    assert close(mut g, 1006) == .Retry
+    assert g.session == "abc"
+    assert close(mut g, 4007) == .Retry
+    assert g.session == ""
+    assert close(mut g, 4004) == .SignedOut
+    assert close(mut g, 4012) == .Outdated
+}
+
+test "events keep the communities current" {
+    let g = new_gateway()
+    assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"guilds\":[{\"id\":\"1\",\"properties\":{\"name\":\"Um\"}},{\"id\":\"2\",\"unavailable\":true}]}}")? == .Ready
+    assert g.communities.len() == 2
+    assert !g.communities[1].available
+    assert receive(mut g, b"{\"op\":0,\"s\":2,\"t\":\"GUILD_CREATE\",\"d\":{\"id\":\"2\",\"properties\":{\"name\":\"Dois\"}}}")? == .Communities
+    assert g.communities[1].name == "Dois"
+    assert receive(mut g, b"{\"op\":0,\"s\":3,\"t\":\"GUILD_DELETE\",\"d\":{\"id\":\"2\",\"unavailable\":true}}")? == .Communities
+    assert g.communities[1].name == "Dois"
+    assert !g.communities[1].available
+    assert receive(mut g, b"{\"op\":0,\"s\":4,\"t\":\"GUILD_UPDATE\",\"d\":{\"id\":\"1\",\"name\":\"Uno\"}}")? == .Communities
+    assert g.communities[0].name == "Uno"
+    assert receive(mut g, b"{\"op\":0,\"s\":5,\"t\":\"GUILD_DELETE\",\"d\":{\"id\":\"1\"}}")? == .Communities
+    assert g.communities.len() == 1
+    assert receive(mut g, b"{\"op\":0,\"s\":6,\"t\":\"GUILD_DELETE\",\"d\":{\"id\":\"2\",\"unavailable\":true,\"unavailable_hidden\":true}}")? == .Communities
+    assert g.communities.len() == 0
+}
+
+test "an event with a bad body is skipped and not asked for again" {
+    let g = new_gateway()
+    assert receive(mut g, b"{\"op\":0,\"s\":9,\"t\":\"GUILD_CREATE\",\"d\":{\"id\":3}}")? == .Event
+    assert g.seq == .Some(9)
+}

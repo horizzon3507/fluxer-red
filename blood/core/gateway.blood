@@ -1,0 +1,172 @@
+/// The gateway protocol: what each frame means, what to send back and what a close leaves behind.
+/// It does no I/O. The caller owns the socket and the clock.
+namespace fluxo_core
+
+/// What the server can resume after the connection drops.
+pub struct Gateway {
+    /// Empty when there is no session to resume.
+    pub session: str
+    /// The last Dispatch that was handled.
+    pub seq: Option<u64>
+    /// A heartbeat is still waiting for its answer.
+    pub waiting: bool
+    /// Stays while there is no connection, until the next Ready.
+    pub communities: Vec<Community>
+}
+
+/// What a frame asks of the caller.
+@derive(Copy, Eq)
+pub enum Step {
+    /// Nothing to do.
+    Idle
+    /// Start heartbeats with this interval, in milliseconds, and send the hail.
+    Hello(u64)
+    /// Send a heartbeat now.
+    Beat
+    /// Open a new connection.
+    Reconnect
+    /// The session is gone. Send the hail again on this connection.
+    Lost
+    /// A new session started, with this frame as its state.
+    Ready
+    /// The old session goes on, with nothing missed.
+    Resumed
+    /// Any other event.
+    Event
+    /// The list of communities changed.
+    Communities
+}
+
+/// What to do after a connection closes.
+@derive(Copy, Eq)
+pub enum Close {
+    Retry
+    /// The token is no good.
+    SignedOut
+    /// This version of the app can't talk to the server.
+    Outdated
+}
+
+@derive(std.Json, Copy)
+priv struct Hello { priv heartbeat_interval: u64 }
+
+@derive(std.Json, Copy)
+priv struct HelloFrame { priv d: Hello }
+
+@derive(std.Json)
+priv struct Ready { priv session_id: str }
+
+@derive(std.Json)
+priv struct ReadyFrame { priv d: Ready }
+
+@derive(std.Json)
+priv struct Properties { priv os: str, priv browser: str, priv device: str }
+
+@derive(std.Json)
+priv struct Identify { priv token: str, priv properties: Properties }
+
+@derive(std.Json)
+priv struct IdentifyFrame { priv op: u64, priv d: Identify }
+
+@derive(std.Json)
+priv struct Resume { priv token: str, priv session_id: str, priv seq: u64 }
+
+@derive(std.Json)
+priv struct ResumeFrame { priv op: u64, priv d: Resume }
+
+@derive(std.Json, Copy)
+priv struct BeatFrame { priv op: u64, priv d: Option<u64> }
+
+pub fn new_gateway() -> Gateway {
+    Gateway { session: "", seq: .None, waiting: false, communities: Vec.new() }
+}
+
+/// Handles one frame. An event with a body that can't be read is skipped, because a Resume would
+/// only bring it back. A Ready like that fails, since there is no state without it.
+pub fn receive(mut gateway: Gateway, frame: [u8]) -> Step fails { std.Malformed, std.json.Bad } {
+    let envelope = read_envelope(frame)?
+    match envelope.op {
+        0 => {
+            let event = envelope.t ?? ""
+            let step: Step = .Event
+            if event == "READY" {
+                let text = std.bytes.to_str(frame)?
+                let ready = std.json.decode<ReadyFrame>(text)?
+                gateway.communities = read_communities(text)?
+                gateway.session = ready.d.session_id
+                step = .Ready
+            } else if event == "RESUMED" {
+                step = .Resumed
+            } else {
+                let text = std.bytes.to_str(frame)?
+                let changed = try { update_communities(mut gateway.communities, event, text)? } catch {
+                    std.json.Bad { .. } => false
+                }
+                if changed { step = .Communities }
+            }
+            if envelope.s is Some(_) { gateway.seq = envelope.s }
+            step
+        }
+        1 => .Beat
+        7 => .Reconnect
+        9 => {
+            forget(mut gateway)
+            .Lost
+        }
+        10 => {
+            let hello = std.json.decode<HelloFrame>(std.bytes.to_str(frame)?)?
+            gateway.waiting = false
+            .Hello(hello.d.heartbeat_interval)
+        }
+        11 => {
+            gateway.waiting = false
+            .Idle
+        }
+        _ => .Idle
+    }
+}
+
+/// The first message on a connection: Resume if there is a session, or Identify.
+pub fn hail(gateway: Gateway, token: str, os: str) -> str {
+    if gateway.session != "" {
+        if gateway.seq is Some(seq) {
+            return std.json.encode(ResumeFrame {
+                op: 6
+                d: Resume { token: token.clone(), session_id: gateway.session.clone(), seq: seq }
+            })
+        }
+    }
+    std.json.encode(IdentifyFrame {
+        op: 2
+        d: Identify {
+            token: token.clone()
+            properties: Properties { os: os.clone(), browser: "Fluxo", device: "desktop" }
+        }
+    })
+}
+
+pub fn beat(mut gateway: Gateway) -> str {
+    gateway.waiting = true
+    std.json.encode(BeatFrame { op: 1, d: gateway.seq })
+}
+
+/// Decides what a close code means and drops a session the server won't resume.
+pub fn close(mut gateway: Gateway, code: u64) -> Close {
+    match code {
+        4004 => {
+            forget(mut gateway)
+            .SignedOut
+        }
+        4010 | 4011 | 4012 => .Outdated
+        1000 | 1001 | 4003 | 4005 | 4007 => {
+            forget(mut gateway)
+            .Retry
+        }
+        _ => .Retry
+    }
+}
+
+priv fn forget(mut gateway: Gateway) {
+    gateway.session = ""
+    gateway.seq = .None
+}

@@ -1,8 +1,11 @@
 //! A safe API over Fluxo's Blood core. The Blood side is `blood/core/exports.blood`.
 
 mod ffi;
+mod gateway;
 
 use std::fmt;
+
+pub use gateway::{Close, Community, Gateway, Step};
 
 /// The fields shared by all gateway frames.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +19,8 @@ pub struct Envelope {
 pub enum CoreError {
     NotUtf8,
     BadEnvelope,
+    /// The core has no room for another gateway.
+    Full,
     /// The Blood code stopped on a runtime check. This is a bug in the core.
     Trap {
         code: i32,
@@ -28,6 +33,7 @@ impl fmt::Display for CoreError {
         match self {
             Self::NotUtf8 => f.write_str("the frame isn't UTF-8"),
             Self::BadEnvelope => f.write_str("the frame isn't a JSON object with an opcode"),
+            Self::Full => f.write_str("the core has no room for another gateway"),
             Self::Trap { code, message } => {
                 write!(f, "the Blood core stopped (code {code}): {message}")
             }

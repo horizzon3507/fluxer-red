@@ -1,0 +1,177 @@
+use std::{
+    sync::mpsc::{Receiver, Sender, channel},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use fluxo_mock::Mock;
+use fluxo_net::{End, Instance, News, Pace, Secret};
+use serde_json::json;
+
+const LIMIT: Duration = Duration::from_secs(10);
+
+struct Bench {
+    mock: Mock,
+    news: Receiver<News>,
+    stop: Option<Sender<()>>,
+    thread: Option<JoinHandle<End>>,
+}
+
+impl Bench {
+    fn new(mock: Mock, token: String) -> Self {
+        let instance = Instance::discover(mock.address()).unwrap();
+        let (stop, stopped) = channel();
+        let (send, news) = channel();
+        let thread = thread::spawn(move || {
+            let pace = Pace(Duration::from_millis(5));
+            let mut tell = |news| drop(send.send(news));
+            instance
+                .follow(&Secret::new(token), pace, &stopped, &mut tell)
+                .unwrap()
+        });
+        Self {
+            mock,
+            news,
+            stop: Some(stop),
+            thread: Some(thread),
+        }
+    }
+
+    fn live() -> Self {
+        let mock = Mock::start();
+        let token = mock.sign_in();
+        let bench = Self::new(mock, token);
+        assert_eq!(bench.names().len(), 3);
+        bench
+    }
+
+    fn next(&self) -> News {
+        self.news.recv_timeout(LIMIT).expect("news")
+    }
+
+    /// The names in the next news, which has to be good.
+    fn names(&self) -> Vec<String> {
+        match self.next() {
+            News::Live(list) => list.into_iter().map(|c| c.name).collect(),
+            News::Down => panic!("the connection dropped"),
+        }
+    }
+
+    fn end(&mut self) -> End {
+        self.thread.take().unwrap().join().unwrap()
+    }
+
+    fn wait_for(&self, what: impl Fn(&Mock) -> bool) {
+        let start = Instant::now();
+        while !what(&self.mock) {
+            assert!(start.elapsed() < LIMIT, "{:?}", self.mock.seen());
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+#[test]
+fn it_connects_follows_events_and_says_goodbye() {
+    let mut bench = Bench::live();
+    let guild = json!({ "id": "20", "properties": { "name": "Nova" } });
+    bench.mock.dispatch("GUILD_CREATE", guild);
+    assert_eq!(bench.names()[3], "Nova");
+    bench.stop = None;
+    assert_eq!(bench.end(), End::Stopped);
+    bench.wait_for(|m| m.seen().goodbyes == 1);
+}
+
+#[test]
+fn a_drop_resumes_without_missing_an_event() {
+    let bench = Bench::live();
+    bench.mock.cut(None);
+    bench.mock.dispatch("GUILD_DELETE", json!({ "id": "10" }));
+    // The event can still make it through the old connection.
+    let mut names: Vec<String> = Vec::new();
+    while names.len() != 2 || bench.mock.seen().resumes == 0 {
+        if let News::Live(list) = bench.next() {
+            names = list.into_iter().map(|c| c.name).collect();
+        }
+    }
+    let seen = bench.mock.seen();
+    assert_eq!((seen.identifies, seen.resumes), (1, 1));
+}
+
+#[test]
+fn a_session_the_server_forgot_starts_over_on_the_same_connection() {
+    let bench = Bench::live();
+    bench.mock.forget_sessions();
+    bench.mock.cut(Some(4000));
+    assert_eq!(bench.next(), News::Down);
+    assert_eq!(bench.names().len(), 3);
+    let seen = bench.mock.seen();
+    assert_eq!((seen.connections, seen.identifies, seen.resumes), (2, 2, 1));
+}
+
+#[test]
+fn a_gateway_that_moved_is_found_again() {
+    let mut bench = Bench::live();
+    bench.mock.move_gateway();
+    assert_eq!(bench.next(), News::Down);
+    bench.wait_for(|m| m.seen().resumes == 1);
+    assert_eq!(bench.mock.seen().identifies, 1);
+}
+
+#[test]
+fn a_connection_that_stops_answering_is_replaced() {
+    let mock = Mock::start();
+    mock.set_heartbeat_interval(Duration::from_millis(50));
+    let token = mock.sign_in();
+    let bench = Bench::new(mock, token);
+    bench.names();
+    bench.wait_for(|m| m.seen().heartbeats >= 3);
+    assert_eq!(bench.mock.seen().connections, 1);
+    bench.mock.ignore_heartbeats(true);
+    assert_eq!(bench.next(), News::Down);
+    bench.mock.ignore_heartbeats(false);
+    bench.wait_for(|m| m.seen().resumes >= 1);
+}
+
+#[test]
+fn a_heartbeat_the_server_asks_for_comes_at_once() {
+    let bench = Bench::live();
+    assert_eq!(bench.mock.seen().heartbeats, 0);
+    bench.mock.ask_for_heartbeat();
+    bench.wait_for(|m| m.seen().heartbeats == 1);
+}
+
+#[test]
+fn a_bad_token_or_an_old_version_ends_it() {
+    let mut bench = Bench::new(Mock::start(), "wrong".into());
+    assert_eq!(bench.end(), End::SignedOut);
+
+    let mut bench = Bench::live();
+    bench.mock.cut(Some(4012));
+    assert_eq!(bench.end(), End::Outdated);
+}
+
+#[test]
+fn a_ready_that_makes_no_sense_is_not_resumed() {
+    let bench = Bench::live();
+    bench.mock.dispatch("READY", json!({ "session_id": 5 }));
+    assert_eq!(bench.next(), News::Down);
+    assert_eq!(bench.names().len(), 3);
+    assert_eq!(bench.mock.seen().resumes, 0);
+}
+
+#[test]
+fn stopping_works_while_the_server_is_away() {
+    let mock = Mock::start();
+    let token = mock.sign_in();
+    let instance = Instance::discover(mock.address()).unwrap();
+    drop(mock);
+    let (stop, stopped) = channel();
+    let pace = Pace(Duration::from_secs(60));
+    let thread =
+        thread::spawn(move || instance.follow(&Secret::new(token), pace, &stopped, &mut |_| {}));
+    thread::sleep(Duration::from_millis(50));
+    let start = Instant::now();
+    drop(stop);
+    assert_eq!(thread.join().unwrap().unwrap(), End::Stopped);
+    assert!(start.elapsed() < Duration::from_secs(5));
+}

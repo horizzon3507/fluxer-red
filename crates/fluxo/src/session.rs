@@ -1,6 +1,6 @@
 //! Who is signed in, and how the app gets there.
 
-use fluxo_net::{Secret, User};
+use fluxo_net::{Community, Secret, User};
 use rune::machine::{Attempt, Effects, Seq};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +24,23 @@ pub enum Session {
         code: String,
         page: String,
     },
-    SignedIn(Account),
+    SignedIn {
+        /// The live connection answers to this one.
+        attempt: Attempt,
+        account: Account,
+        link: Link,
+    },
+}
+
+/// The live connection to the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Link {
+    Connecting,
+    Live(Vec<Community>),
+    /// It dropped and is coming back. These are the communities from before.
+    Lost(Vec<Community>),
+    /// The server needs a newer version of the app.
+    Outdated,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +81,9 @@ pub enum Answer {
     Code { code: String, page: String },
     SignedIn(Account),
     Failed(Problem),
+    Live(Vec<Community>),
+    Down,
+    Outdated,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +92,9 @@ pub enum Effect {
     SignIn(Attempt),
     /// Stops the login in progress and withdraws its code.
     Cancel,
+    /// Opens the live connection and keeps it.
+    Follow(Attempt, Secret),
+    /// Closes the live connection and ends the login.
     SignOut(Secret),
     /// Opens the page where the person approves the login.
     Open(String),
@@ -95,7 +117,7 @@ impl Session {
                 *self = Self::SignedOut { problem: None };
                 Effects::one(Effect::Cancel)
             }
-            (Self::SignedIn(account), Event::SignOut) => {
+            (Self::SignedIn { account, .. }, Event::SignOut) => {
                 let token = account.token.clone();
                 *self = Self::SignedOut { problem: None };
                 Effects::one(Effect::SignOut(token))
@@ -103,7 +125,8 @@ impl Session {
             (
                 Self::Restoring { attempt }
                 | Self::Starting { attempt }
-                | Self::Waiting { attempt, .. },
+                | Self::Waiting { attempt, .. }
+                | Self::SignedIn { attempt, .. },
                 Event::Answer(of, answer),
             ) if *attempt == of => self.answer(of, answer),
             // The login finished just as it was cancelled, so it is already saved.
@@ -116,6 +139,24 @@ impl Session {
 
     fn answer(&mut self, attempt: Attempt, answer: Answer) -> Effects<Effect> {
         let mut effects = Effects::none();
+        if let Self::SignedIn { link, .. } = self {
+            match answer {
+                Answer::Live(communities) => *link = Link::Live(communities),
+                Answer::Down => {
+                    if let Link::Live(communities) = link {
+                        *link = Link::Lost(std::mem::take(communities));
+                    }
+                }
+                Answer::Outdated => *link = Link::Outdated,
+                Answer::Failed(problem) => {
+                    *self = Self::SignedOut {
+                        problem: Some(problem),
+                    };
+                }
+                _ => {}
+            }
+            return effects;
+        }
         *self = match answer {
             Answer::NothingSaved => Self::SignedOut { problem: None },
             Answer::Unconfirmed => Self::Unconfirmed,
@@ -127,10 +168,19 @@ impl Session {
                     page,
                 }
             }
-            Answer::SignedIn(account) => Self::SignedIn(account),
+            Answer::SignedIn(account) => {
+                effects = Effects::one(Effect::Follow(attempt, account.token.clone()));
+                Self::SignedIn {
+                    attempt,
+                    account,
+                    link: Link::Connecting,
+                }
+            }
             Answer::Failed(problem) => Self::SignedOut {
                 problem: Some(problem),
             },
+            // These only come once signed in.
+            Answer::Live(_) | Answer::Down | Answer::Outdated => return effects,
         };
         effects
     }
@@ -171,8 +221,11 @@ mod tests {
             [Effect::Open("https://p".into())]
         );
         let done = Event::Answer(attempt, Answer::SignedIn(account()));
-        assert!(effects(&mut session, &mut seq, done).is_empty());
-        assert_eq!(session, Session::SignedIn(account()));
+        assert_eq!(
+            effects(&mut session, &mut seq, done),
+            [Effect::Follow(attempt, Secret::new("t"))]
+        );
+        assert!(matches!(session, Session::SignedIn { .. }));
         assert_eq!(
             effects(&mut session, &mut seq, Event::SignOut),
             [Effect::SignOut(Secret::new("t"))]
@@ -196,6 +249,39 @@ mod tests {
             [Effect::SignOut(Secret::new("t"))]
         );
         assert_eq!(session, before);
+    }
+
+    #[test]
+    fn a_drop_keeps_the_communities_and_a_revoked_login_ends() {
+        let (mut session, mut seq) = (Session::SignedOut { problem: None }, Seq::new());
+        effects(&mut session, &mut seq, Event::Launch);
+        let attempt = seq.current();
+        let list = vec![Community {
+            id: "1".into(),
+            name: "Um".into(),
+            available: true,
+        }];
+        let link = |session: &Session| match session {
+            Session::SignedIn { link, .. } => link.clone(),
+            other => panic!("{other:?}"),
+        };
+        let mut answer = |session: &mut Session, answer| {
+            session.step(&mut seq, Event::Answer(attempt, answer));
+        };
+        answer(&mut session, Answer::SignedIn(account()));
+        answer(&mut session, Answer::Down);
+        assert_eq!(link(&session), Link::Connecting);
+        answer(&mut session, Answer::Live(list.clone()));
+        answer(&mut session, Answer::Down);
+        answer(&mut session, Answer::Down);
+        assert_eq!(link(&session), Link::Lost(list));
+        answer(&mut session, Answer::Failed(Problem::Revoked));
+        let revoked = Session::SignedOut {
+            problem: Some(Problem::Revoked),
+        };
+        assert_eq!(session, revoked);
+        answer(&mut session, Answer::Live(vec![]));
+        assert_eq!(session, revoked);
     }
 
     #[test]

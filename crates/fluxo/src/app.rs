@@ -1,11 +1,11 @@
-use fluxo_net::{Secret, User};
+use fluxo_net::{Community, Secret, User};
 use rune::{AppSpec, Cx, El, QuitCleanup, Tx, machine::Seq};
 use rune_kit::{CopyButtonState, Kit};
 
 use crate::{
     login,
     service::Service,
-    session::{Account, Effect, Event, Problem, Session},
+    session::{Account, Effect, Event, Link, Problem, Session},
 };
 
 pub struct State {
@@ -51,6 +51,7 @@ impl State {
                 Effect::Restore(attempt) => service.restore(attempt),
                 Effect::SignIn(attempt) => service.sign_in(attempt),
                 Effect::Cancel => service.cancel(),
+                Effect::Follow(attempt, token) => service.follow(attempt, token),
                 Effect::SignOut(token) => service.sign_out(token),
                 Effect::Open(_) => {}
             }
@@ -93,9 +94,23 @@ pub fn spec() -> AppSpec<State> {
             ("blocked", |s| failed(s, Problem::Blocked)),
             ("revoked", |s| failed(s, Problem::Revoked)),
             ("server-error", |s| failed(s, Problem::Server)),
-            ("signed-in", |s| signed_in(s, "Marina", true)),
+            ("signed-in", |s| {
+                signed_in(s, "Marina", true, Link::Live(communities()))
+            }),
+            ("connecting", |s| {
+                signed_in(s, "Marina", true, Link::Connecting)
+            }),
+            ("reconnecting", |s| {
+                signed_in(s, "Marina", true, Link::Lost(communities()))
+            }),
+            ("outdated", |s| signed_in(s, "Marina", true, Link::Outdated)),
             ("signed-in-unsaved", |s| {
-                signed_in(s, "Maria Antonieta de Albuquerque Cavalcanti", false)
+                signed_in(
+                    s,
+                    "Maria Antonieta de Albuquerque Cavalcanti",
+                    false,
+                    Link::Live(communities()),
+                )
             }),
         ],
         ..AppSpec::new("Fluxo", (1080.0, 720.0), State::new, view)
@@ -108,8 +123,8 @@ fn failed(s: &mut State, problem: Problem) {
     };
 }
 
-fn signed_in(s: &mut State, name: &str, saved: bool) {
-    s.session = Session::SignedIn(Account {
+fn signed_in(s: &mut State, name: &str, saved: bool, link: Link) {
+    let account = Account {
         user: User {
             id: "1".into(),
             username: "marina".into(),
@@ -117,7 +132,24 @@ fn signed_in(s: &mut State, name: &str, saved: bool) {
         },
         token: Secret::new("scene"),
         saved,
-    });
+    };
+    s.session = Session::SignedIn {
+        attempt: s.seq.next(),
+        account,
+        link,
+    };
+}
+
+fn communities() -> Vec<Community> {
+    ["Fluxer em Português", "Clube do Livro", "Rust Brasil"]
+        .into_iter()
+        .enumerate()
+        .map(|(id, name)| Community {
+            id: id.to_string(),
+            name: name.into(),
+            available: true,
+        })
+        .collect()
 }
 
 #[cfg(test)]

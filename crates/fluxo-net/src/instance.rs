@@ -7,6 +7,8 @@ use crate::{NetError, http::Http};
 #[derive(Debug, Clone)]
 pub struct Instance {
     pub(crate) http: Http,
+    /// Where discovery is.
+    address: String,
     /// Has the version, and no slash at the end.
     api: String,
     gateway: String,
@@ -44,8 +46,14 @@ impl Instance {
             api: format!("{}/v1", checked(&endpoints.api_public, "https", local)?),
             gateway: checked(&endpoints.gateway, "wss", local)?,
             webapp: checked(&endpoints.webapp, "https", local)?,
+            address: address.to_owned(),
             http,
         })
+    }
+
+    /// Asks the same instance again, since its services can move.
+    pub(crate) fn rediscover(&self) -> Result<Self, NetError> {
+        Self::discover(&self.address)
     }
 
     pub fn gateway(&self) -> &str {

@@ -1,6 +1,8 @@
 //! A Fluxer instance on this computer, with one account. It speaks enough of the API to test the
 //! app and has a page to approve or deny a login.
 
+mod gateway;
+
 use std::{
     collections::HashSet,
     sync::{Arc, Mutex, MutexGuard},
@@ -17,6 +19,7 @@ pub struct Mock {
     server: Arc<Server>,
     state: Arc<Mutex<State>>,
     thread: Option<JoinHandle<()>>,
+    gateway: gateway::Listener,
 }
 
 #[derive(Default)]
@@ -28,6 +31,7 @@ struct State {
     tokens_made: usize,
     refusal: Option<(u16, Value)>,
     refuses_discovery: bool,
+    gateway: gateway::State,
 }
 
 struct Handoff {
@@ -44,6 +48,7 @@ impl Mock {
         let server = Arc::new(Server::http(("127.0.0.1", port)).expect("open the port"));
         let address = format!("http://{}", server.server_addr());
         let state = Arc::new(Mutex::new(State::default()));
+        let gateway = gateway::Listener::start(state.clone());
         let thread = thread::spawn({
             let (server, state, address) = (server.clone(), state.clone(), address.clone());
             move || {
@@ -57,6 +62,7 @@ impl Mock {
             server,
             state,
             thread: Some(thread),
+            gateway,
         }
     }
 
@@ -120,6 +126,7 @@ impl Mock {
 
 impl Drop for Mock {
     fn drop(&mut self) {
+        self.gateway.stop();
         self.server.unblock();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -193,7 +200,7 @@ fn api(
             200,
             json!({ "endpoints": {
                 "api_public": format!("{address}/api"),
-                "gateway": address.replacen("http", "ws", 1),
+                "gateway": state.gateway.url,
                 "webapp": address,
             }}),
         ),

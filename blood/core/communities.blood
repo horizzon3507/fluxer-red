@@ -1,0 +1,104 @@
+/// The communities the account is in, kept current by gateway events.
+namespace fluxo_core
+
+@derive(std.Json)
+pub struct Community {
+    pub id: str
+    /// Empty when the server never said it, as for one that is down since the start.
+    pub name: str
+    /// False while the server can't reach it.
+    pub available: bool
+}
+
+@derive(std.Json)
+priv struct GuildName { priv name: str }
+
+/// A guild as Ready and Guild Create send it. One that is down has no `properties`.
+@derive(std.Json)
+priv struct Guild {
+    priv id: str
+    priv properties: Option<GuildName>
+    priv unavailable: Option<bool>
+    priv unavailable_hidden: Option<bool>
+}
+
+@derive(std.Json)
+priv struct GuildFrame { priv d: Guild }
+
+@derive(std.Json)
+priv struct GuildUpdate { priv id: str, priv name: str }
+
+@derive(std.Json)
+priv struct GuildUpdateFrame { priv d: GuildUpdate }
+
+@derive(std.Json)
+priv struct Guilds { priv guilds: Vec<Guild> }
+
+@derive(std.Json)
+priv struct GuildsFrame { priv d: Guilds }
+
+/// Reads the whole list from a Ready.
+pub fn read_communities(frame: str) -> Vec<Community> fails { std.json.Bad } {
+    let ready = std.json.decode<GuildsFrame>(frame)?
+    let list: Vec<Community> = Vec.new()
+    let i: u64 = 0
+    while i < ready.d.guilds.len() {
+        put(mut list, ready.d.guilds[i])
+        i += 1
+    }
+    list
+}
+
+/// Applies one event. Returns false for an event that isn't about the list.
+pub fn update_communities(mut list: Vec<Community>, event: str, frame: str) -> bool fails { std.json.Bad } {
+    if event == "GUILD_CREATE" || event == "GUILD_SYNC" {
+        let created = std.json.decode<GuildFrame>(frame)?
+        put(mut list, created.d)
+        true
+    } else if event == "GUILD_UPDATE" {
+        let updated = std.json.decode<GuildUpdateFrame>(frame)?
+        if find(list, updated.d.id) is Some(at) { list[at].name = updated.d.name.clone() }
+        true
+    } else if event == "GUILD_DELETE" {
+        let gone = std.json.decode<GuildFrame>(frame)?
+        if gone.d.unavailable ?? false {
+            put(mut list, gone.d)
+        } else {
+            take_out(mut list, gone.d.id)
+        }
+        true
+    } else {
+        false
+    }
+}
+
+/// Adds the guild or replaces the one with its ID. A hidden one is taken out.
+priv fn put(mut list: Vec<Community>, guild: Guild) {
+    let at = find(list, guild.id)
+    let down = guild.unavailable ?? false
+    if down && (guild.unavailable_hidden ?? false) {
+        take_out(mut list, guild.id)
+        return
+    }
+    let name = ""
+    if guild.properties is Some(properties) {
+        name = properties.name.clone()
+    } else if at is Some(i) {
+        name = list[i].name.clone()
+    }
+    let community = Community { id: guild.id.clone(), name: name, available: !down }
+    if at is Some(i) { list[i] = move community } else { list.push(move community) }
+}
+
+priv fn take_out(mut list: Vec<Community>, id: str) {
+    list.retain(|c: Community| -> bool { c.id != id })
+}
+
+priv fn find(list: Vec<Community>, id: str) -> Option<u64> {
+    let i: u64 = 0
+    while i < list.len() {
+        if list[i].id == id { return .Some(i) }
+        i += 1
+    }
+    .None
+}

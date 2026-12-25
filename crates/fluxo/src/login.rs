@@ -5,7 +5,7 @@ use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, Kit, Spi
 
 use crate::{
     app::State,
-    session::{Event, Problem, Session},
+    session::{Event, Link, Problem, Session},
 };
 
 const WIDTH: f32 = 312.0;
@@ -100,12 +100,14 @@ pub fn view(s: &State, k: &Kit) -> El {
             )
             .child(quiet("Cancelar", Event::Cancel, k).key("cancel"))
         }
-        Session::SignedIn(account) => {
-            let mut card = card.child(heading(
-                &format!("Olá, {}", account.user.display_name()),
-                &format!("Você entrou como @{}.", account.user.username),
-                k,
-            ));
+        Session::SignedIn { account, link, .. } => {
+            let mut card = card
+                .child(heading(
+                    &format!("Olá, {}", account.user.display_name()),
+                    &format!("Você entrou como @{}.", account.user.username),
+                    k,
+                ))
+                .child(connection(link, k));
             if !account.saved {
                 card = card.child(
                     Callout::warning()
@@ -127,6 +129,32 @@ pub fn view(s: &State, k: &Kit) -> El {
         .center()
         .fill(k.c.page)
         .child(card)
+}
+
+fn connection(link: &Link, k: &Kit) -> El {
+    let label = match link {
+        Link::Connecting => return busy("Conectando ao Fluxer…", k),
+        Link::Lost(_) => return busy("Sem conexão. Tentando de novo…", k),
+        Link::Live(communities) => match communities.len() {
+            0 => "Conectado. Você ainda não está em nenhuma comunidade.".to_owned(),
+            1 => "Conectado, com 1 comunidade.".to_owned(),
+            n => format!("Conectado, com {n} comunidades."),
+        },
+        Link::Outdated => {
+            return Callout::warning()
+                .title("Esta versão do Fluxo é antiga")
+                .description(
+                    "O Fluxer não aceita mais esta versão. Atualize o Fluxo para continuar.",
+                )
+                .build(k)
+                .key("outdated");
+        }
+    };
+    text(label)
+        .key("connection")
+        .font(k.ty.body)
+        .color(k.c.text_base)
+        .wrap()
 }
 
 fn explain(problem: Problem) -> (&'static str, &'static str) {
