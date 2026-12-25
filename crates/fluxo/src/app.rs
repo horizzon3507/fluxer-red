@@ -344,7 +344,7 @@ fn in_channel(s: &mut State) {
     s.desk.open("102");
 }
 
-fn sample_chat(messages: Vec<Message>) -> Chat {
+pub fn sample_chat(messages: Vec<Message>) -> Chat {
     let mut chat = Chat::new(Attempt(0), "102".into());
     chat.on(RoomNews::Page(Page {
         messages,

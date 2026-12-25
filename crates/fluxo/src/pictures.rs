@@ -163,10 +163,10 @@ fn size(file: &File) -> [f32; 2] {
 }
 
 pub fn view(s: &State, message: &Message, file: &File, k: &Kit) -> El {
-    let shown = if !is_picture(file) {
-        other(file, k)
-    } else if file.covered && !is_revealed(s, message) {
+    let shown = if file.covered && !is_revealed(s, message) {
         covered(message, file, k)
+    } else if !is_picture(file) {
+        other(file, k)
     } else {
         picture(s, file, k)
     };
@@ -238,7 +238,12 @@ fn picture(s: &State, file: &File, k: &Kit) -> El {
 
 fn covered(message: &Message, file: &File, k: &Kit) -> El {
     let id = message.id.clone();
-    let show = Button::new("Mostrar imagem com spoiler")
+    let what = if is_picture(file) {
+        "Mostrar imagem com spoiler"
+    } else {
+        "Mostrar arquivo com spoiler"
+    };
+    let show = Button::new(what)
         .on_press(move |s: &mut State, _: &mut Tx| s.reveal(&id))
         .build(k)
         .key(format!("file-{}", file.id));
