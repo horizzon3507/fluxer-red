@@ -70,3 +70,41 @@ fn a_spoiler_covers_any_file_until_it_is_opened() {
     rt.frame(1.0 / 60.0);
     assert!(rt.find("open").is_some());
 }
+
+#[test]
+fn an_image_opens_from_the_keyboard() {
+    let spec = crate::app::spec();
+    let (_, set) = spec
+        .scenes
+        .iter()
+        .find(|(name, _)| *name == "chat-files")
+        .unwrap();
+    let mut state = State::new();
+    set(&mut state);
+    let id = state
+        .pictures
+        .all
+        .iter()
+        .find(|(_, picture)| matches!(picture, Picture::Ready(_)))
+        .map(|(id, _)| format!("file-{id}"))
+        .unwrap();
+    let mut rt = rune::Runtime::new(state, spec.view, (800.0, 600.0), rune::Env::new(true, 1.0));
+    rt.frame(1.0 / 60.0);
+    let press = |rt: &mut rune::Runtime<State>, key| {
+        rt.key(rune::KeyEvent {
+            key,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(1.0 / 60.0);
+    };
+    let reached = (0..60).any(|_| {
+        press(&mut rt, rune::Key::Tab);
+        let focused = rt.elements().into_iter().find(|e| e.focused);
+        focused.and_then(|e| e.key).is_some_and(|key| key == id)
+    });
+    assert!(reached);
+    // Opening a file forgets the one that didn't open.
+    rt.update(|s, _| s.pictures.unopened = Some("other".into()));
+    press(&mut rt, rune::Key::Enter);
+    assert_eq!(rt.state.pictures.unopened, None);
+}

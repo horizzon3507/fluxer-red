@@ -203,8 +203,10 @@ fn picture(s: &State, file: &File, k: &Kit) -> El {
         Some(Picture::Ready(image)) => {
             let (id, url) = (file.id.clone(), file.url.clone());
             frame
+                .role("button")
                 .label(format!("Abrir a imagem {}", file.name))
-                .focus_ring(2.0, 2.0, k.c.text_accent)
+                .focusable(true)
+                .focus_ring(2.0, 2.0, k.c.border_focus)
                 .child(
                     el().w_full()
                         .h_full()
