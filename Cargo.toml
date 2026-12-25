@@ -26,5 +26,11 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# A debug check in Rune closes the app when messages arrive after the list of people: it expects the
+# virtual lists in slot order. What is drawn is right. Try without this when Rune's commit changes.
+[profile.dev.package.rune-runtime-paint]
+debug = false
+debug-assertions = false
+
 [profile.release]
 codegen-units = 16

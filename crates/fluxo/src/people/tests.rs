@@ -207,3 +207,24 @@ fn the_button_shows_the_list_when_the_channels_are_hidden() {
         assert!(x < width, "{width}");
     }
 }
+
+#[test]
+fn messages_come_after_the_list() {
+    let mut rt = start("chat", 1080.0);
+    let ready = match &rt.state.chat.as_ref().unwrap().page {
+        crate::chat::Loaded::Ready { page, .. } => page.clone(),
+        _ => panic!("the scene has messages"),
+    };
+    press(&mut rt, "people-toggle");
+    for channel in ["103", "102", "103", "102"] {
+        rt.update(|s, tx| s.go_to_channel(channel, tx));
+        settle(&mut rt);
+        answer(&mut rt, list(channel, 5, 5));
+        let page = ready.clone();
+        rt.update(|s, _| {
+            s.chat.as_mut().unwrap().page = crate::chat::Loaded::Ready { page, stale: false };
+        });
+        settle(&mut rt);
+        assert!(rt.find("person-1").is_some() && rt.find("messages").is_some());
+    }
+}
