@@ -317,6 +317,14 @@ fn the_member_list_comes_while_it_is_open() {
     assert_eq!(first.rows[1].status, "online");
     look("102", 2);
     assert_eq!(members().rows.len(), 157);
+    // Faster than the connection can tell, it closes and opens again.
+    for _ in 0..5 {
+        look("103", 1);
+        look("102", 1);
+        while members().channel != "102" {}
+    }
+    look("102", 2);
+    assert_eq!(members().rows.len(), 157);
 
     bench.mock.set_member("3", "caio", "dnd");
     assert_eq!(members().online, 3);

@@ -73,6 +73,8 @@ pub struct Watch {
     open: Focus,
     /// The one the session knows of. A Resume keeps it.
     told: Focus,
+    /// The list changed since the session was told. It can be back to the same one.
+    moved: bool,
 }
 
 impl Watch {
@@ -82,15 +84,32 @@ impl Watch {
             changes,
             open: Focus::default(),
             told: Focus::default(),
+            moved: false,
         };
         (send, watch)
+    }
+
+    fn take(&mut self, open: Focus) {
+        self.moved |= open.list != self.open.list;
+        self.open = open;
+    }
+
+    /// What to tell the session now. The server doesn't send again a list that it thinks is open,
+    /// so one that was closed in between has to be closed there first.
+    fn next(&mut self) -> Focus {
+        let mut next = self.open.clone();
+        if std::mem::take(&mut self.moved) && next.list == self.told.list {
+            next.list.clear();
+            next.pages = 0;
+        }
+        next
     }
 
     /// Takes in what changed. False means stop.
     fn catch_up(&mut self) -> bool {
         loop {
             match self.changes.try_recv() {
-                Ok(open) => self.open = open,
+                Ok(open) => self.take(open),
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => return false,
             }
@@ -103,7 +122,7 @@ impl Watch {
         loop {
             let left = end.saturating_duration_since(Instant::now());
             match self.changes.recv_timeout(left) {
-                Ok(open) => self.open = open,
+                Ok(open) => self.take(open),
                 Err(RecvTimeoutError::Timeout) => return true,
                 Err(RecvTimeoutError::Disconnected) => return false,
             }
@@ -191,10 +210,11 @@ fn connection(
             goodbye(&mut socket);
             return Ok(Outcome::Stopped);
         }
-        if up && (tell_again || watch.told != watch.open) {
+        while up && (tell_again || watch.moved || watch.told != watch.open) {
             let sync = tell_again || watch.told.community != watch.open.community;
-            let message = Gateway::subscribe(&watch.told, &watch.open, sync)?;
-            watch.told.clone_from(&watch.open);
+            let next = watch.next();
+            let message = Gateway::subscribe(&watch.told, &next, sync)?;
+            watch.told = next;
             tell_again = false;
             if let Some(message) = message
                 && let Err(error) = socket.send(Message::text(message))

@@ -360,7 +360,12 @@ impl State {
             ranges.retain(|(start, end)| start <= end && end - start < 100);
             // As if the account can't see who is in this one.
             let open = !ranges.is_empty() && channel != "106";
-            let update = open.then(|| self.list(channel, &ranges));
+            // Only what the session doesn't have yet.
+            let held = self.sessions.get(session).and_then(|s| s.list.as_ref());
+            let held = held.filter(|(id, _)| id == channel).map(|(_, had)| had);
+            let mut new = ranges.clone();
+            new.retain(|range| !held.is_some_and(|had| had.contains(range)));
+            let update = (open && !new.is_empty()).then(|| self.list(channel, &new));
             if let Some(session) = self.sessions.get_mut(session) {
                 session.list = open.then(|| (channel.clone(), ranges));
                 if let Some(update) = update {
