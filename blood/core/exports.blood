@@ -1,0 +1,19 @@
+/// The C ABI that the Rust side calls. Keep it in step with `crates/fluxo-core/src/lib.rs`.
+namespace fluxo_core
+
+/// Reads a frame's envelope. Writes the opcode, 1 if there is a sequence, and the sequence to
+/// `numbers`, and the event name to `name`, as much as fits.
+/// Returns the name's whole length, -1 for text that isn't UTF-8 or -2 for a bad envelope.
+@export("fluxo_read_envelope")
+pub fn read_envelope_abi(frame: [u8], mut numbers: [u64], mut name: [u8]) -> i64 {
+    let envelope = try { read_envelope(frame)? } catch {
+        std.Malformed { .. } => return -1
+        std.json.Bad { .. } => return -2
+    }
+    numbers[0] = envelope.op
+    numbers[1] = if envelope.s is Some(_) { 1 } else { 0 }
+    numbers[2] = envelope.s ?? 0
+    let event = std.bytes.of_str(envelope.t ?? "")
+    let _ = std.slice.copy_bytes(mut name, event)
+    event.len().to_i64()
+}

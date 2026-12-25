@@ -1,0 +1,15 @@
+[package]
+name = "fluxo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A cross-platform Fluxer client"
+
+[features]
+# Headless flags (--snap, --tree, --script) in release builds. Debug builds always have them.
+tooling = ["rune/tooling"]
+
+[dependencies]
+rune.workspace = true
+rune-kit.workspace = true

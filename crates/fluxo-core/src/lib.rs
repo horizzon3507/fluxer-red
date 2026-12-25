@@ -1,0 +1,66 @@
+//! A safe API over Fluxo's Blood core. The Blood side is `blood/core/exports.blood`.
+
+mod ffi;
+
+use std::fmt;
+
+/// The fields shared by all gateway frames.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Envelope {
+    pub op: u64,
+    pub seq: Option<u64>,
+    pub event: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoreError {
+    NotUtf8,
+    BadEnvelope,
+    /// The Blood code stopped on a runtime check. This is a bug in the core.
+    Trap {
+        code: i32,
+        message: String,
+    },
+}
+
+impl fmt::Display for CoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotUtf8 => f.write_str("the frame isn't UTF-8"),
+            Self::BadEnvelope => f.write_str("the frame isn't a JSON object with an opcode"),
+            Self::Trap { code, message } => {
+                write!(f, "the Blood core stopped (code {code}): {message}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for CoreError {}
+
+/// Reads the envelope of one gateway frame.
+pub fn read_envelope(frame: &[u8]) -> Result<Envelope, CoreError> {
+    // Longer than any event name today; a longer one takes a second call.
+    let mut name = vec![0; 64];
+    loop {
+        let mut numbers = [0; 3];
+        let len = match ffi::read_envelope(frame, &mut numbers, &mut name)? {
+            -1 => return Err(CoreError::NotUtf8),
+            len => usize::try_from(len).map_err(|_| CoreError::BadEnvelope)?,
+        };
+        if len > name.len() {
+            name.resize(len, 0);
+            continue;
+        }
+        name.truncate(len);
+        let event = String::from_utf8(name).map_err(|_| CoreError::NotUtf8)?;
+        let [op, has_seq, seq] = numbers;
+        return Ok(Envelope {
+            op,
+            seq: (has_seq == 1).then_some(seq),
+            event: (!event.is_empty()).then_some(event),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests;

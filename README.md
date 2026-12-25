@@ -1,2 +1,33 @@
-# fluxo
-Cliente multiplataforma para o Fluxer, em Rune + Blood
+# Fluxo
+
+Um cliente multiplataforma para o [Fluxer](https://fluxer.com), não oficial. Em desenvolvimento: por enquanto ele só abre uma janela.
+
+| Pasta | O que tem |
+|---|---|
+| `blood/core` | O núcleo, em [Blood](https://github.com/anomalyco/blood) |
+| `crates/fluxo-core` | A ponte segura entre Rust e o núcleo |
+| `crates/fluxo` | O app, em [Rune](https://github.com/anomalyco/rune) e `rune-kit` |
+
+Rede, TLS e o token ficam em Rust, porque o TLS do Blood ainda não foi auditado.
+
+## Compilar no Linux
+
+Você precisa do Rust (o `rustup` instala a versão certa), do Clang 16 ou mais novo, de `libxkbcommon` e `wayland` com os arquivos de desenvolvimento, e do Blood na versão de [`.blood-version`](.blood-version):
+
+```sh
+curl -fsSLO "https://raw.githubusercontent.com/anomalyco/blood/v$(cat .blood-version)/tools/install/install.sh"
+sh install.sh --version "$(cat .blood-version)"
+cargo run -p fluxo
+```
+
+Se o `clang` padrão for antigo, aponte `BLOOD_CC` para outro, como `BLOOD_CC=clang-18`.
+
+## Testar
+
+```sh
+(cd blood/core && ~/.blood/bin/blood check . && ~/.blood/bin/blood lint . && ~/.blood/bin/blood test .)
+cargo test --workspace
+cargo run -p fluxo -- --snap out/start.png --scene start --theme dark --scale 2
+```
+
+Licença: [AGPL-3.0-or-later](LICENSE).
