@@ -42,6 +42,8 @@ cargo install --locked --git https://github.com/anomalyco/rune --rev "$(sed -n '
 | Windows | `packaging/windows.ps1` | instalador e `.zip` | Configurações > Aplicativos |
 | macOS | `packaging/macos.sh` | `.dmg` | Mova o app para o Lixo |
 
+No Arch, `packaging/aur-bin` instala o `.tar.gz` já compilado em vez de compilar. Essa receita só funciona quando houver uma versão publicada no GitHub.
+
 Os pacotes não têm assinatura paga, então o Windows e o macOS avisam antes de abrir uma cópia baixada. No macOS, libere em Ajustes > Privacidade e Segurança. Nenhum pacote é publicado ainda.
 
 ## Testar

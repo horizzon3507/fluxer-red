@@ -17,7 +17,8 @@ optdepends=('org.freedesktop.secrets: stay signed in after closing the app'
             'xdg-desktop-portal: choose files to send')
 provides=('fluxer-red')
 conflicts=('fluxer-red')
-options=('!lto')
+# Debug symbols take longer to compile, and nobody uses them.
+options=('!debug' '!lto')
 source=("git+$url.git"
         "https://github.com/anomalyco/blood/releases/download/v$_blood/blood-$_blood-linux-x86_64.tar.gz")
 sha256sums=('SKIP'
