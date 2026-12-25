@@ -16,6 +16,7 @@ fluxo-net = { path = "crates/fluxo-net" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["native-file-dialog"] }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["extra-widgets", "menu", "shell-layout"] }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["win-install"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tungstenite = "0.29"

@@ -17,6 +17,9 @@ rune.workspace = true
 rune-kit.workspace = true
 rune-notify.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+rune-update.workspace = true
+
 [dev-dependencies]
 fluxo-mock.workspace = true
 serde_json.workspace = true
