@@ -1,11 +1,13 @@
 # Fluxo
 
-Um cliente multiplataforma para o [Fluxer](https://fluxer.com), não oficial. Em desenvolvimento: por enquanto ele só abre uma janela.
+Um cliente multiplataforma para o [Fluxer](https://fluxer.com), não oficial. Em desenvolvimento: por enquanto ele só entra na sua conta.
 
 | Pasta | O que tem |
 |---|---|
 | `blood/core` | O núcleo, em [Blood](https://github.com/anomalyco/blood) |
 | `crates/fluxo-core` | A ponte segura entre Rust e o núcleo |
+| `crates/fluxo-net` | O cliente HTTP do Fluxer |
+| `crates/fluxo-mock` | Uma instância local, para testes |
 | `crates/fluxo` | O app, em [Rune](https://github.com/anomalyco/rune) e `rune-kit` |
 
 Rede, TLS e o token ficam em Rust, porque o TLS do Blood ainda não foi auditado.
@@ -27,7 +29,14 @@ Se o `clang` padrão for antigo, aponte `BLOOD_CC` para outro, como `BLOOD_CC=cl
 ```sh
 (cd blood/core && ~/.blood/bin/blood check . && ~/.blood/bin/blood lint . && ~/.blood/bin/blood test .)
 cargo test --workspace
-cargo run -p fluxo -- --snap out/start.png --scene start --theme dark --scale 2
+cargo run -p fluxo -- --snap out/start.png --scene signed-out --theme dark --scale 2
+```
+
+Para usar o app sem uma conta, abra a instância local em um terminal e o app em outro:
+
+```sh
+cargo run -p fluxo-mock
+FLUXO_INSTANCE=http://127.0.0.1:4780 cargo run -p fluxo
 ```
 
 Licença: [AGPL-3.0-or-later](LICENSE).
