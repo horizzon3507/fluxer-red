@@ -109,11 +109,12 @@ fn more_is_asked_for_near_the_end_one_page_at_a_time() {
         2,
         "the second page has not come yet"
     );
-    answer(&mut rt, list("102", 1000, 5000));
-    for _ in 0..20 {
+    answer(&mut rt, list("102", 200, 5000));
+    for pages in 2..=MOST {
+        answer(&mut rt, list("102", (pages * PAGE) as usize, 5000));
         rt.state.ask_people(1000);
     }
-    assert!(rt.state.focus().pages <= MOST);
+    assert_eq!(rt.state.focus().pages, MOST);
 
     let mut short = start("chat", 1080.0);
     press(&mut short, "people-toggle");
@@ -158,4 +159,12 @@ fn a_list_left_open_does_not_hide_a_conversation_without_one() {
     rt.update(|s, tx| s.go_to_channel("200", tx));
     settle(&mut rt);
     assert!(!rt.state.people_cover() && rt.find("people").is_none());
+}
+
+#[test]
+fn a_list_opened_again_leaves_out_what_was_not_asked_for() {
+    let mut rt = start("chat", 1080.0);
+    press(&mut rt, "people-toggle");
+    answer(&mut rt, list("102", 300, 300));
+    assert_eq!(rows(&rt.state).len(), 100);
 }

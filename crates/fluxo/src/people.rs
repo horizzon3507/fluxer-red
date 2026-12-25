@@ -58,13 +58,11 @@ impl People {
         *self = Self::new();
     }
 
-    pub fn on(&mut self, list: Members) {
+    pub fn on(&mut self, mut list: Members) {
         // One for the channel that was open before can still arrive.
-        if self
-            .asked
-            .as_ref()
-            .is_some_and(|(id, ..)| *id == list.channel)
-        {
+        if let Some((_, pages, _)) = self.asked.as_ref().filter(|(id, ..)| *id == list.channel) {
+            // The core can still have pages from before the list was closed, which are old.
+            list.rows.truncate((pages * PAGE) as usize);
             self.list = Some(list);
             self.late = false;
         }
