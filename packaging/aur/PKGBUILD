@@ -1,0 +1,55 @@
+# Maintainer: horizzon3507 <148660626+horizzon3507@users.noreply.github.com>
+# Blood comes from its own release and not from the AUR: each commit of Fluxo needs one exact version.
+
+pkgname=fluxo-git
+pkgver=0.1.0
+pkgrel=1
+_blood=0.0.22
+pkgdesc="Unofficial desktop client for Fluxer"
+arch=('x86_64')
+url="https://github.com/horizzon3507/fluxo"
+license=('AGPL-3.0-or-later')
+depends=('fontconfig' 'gcc-libs' 'glibc' 'hicolor-icon-theme' 'libx11' 'libxcb' 'libxkbcommon'
+         'libxkbcommon-x11' 'vulkan-icd-loader' 'wayland')
+makedepends=('cargo' 'clang' 'git' 'lld')
+optdepends=('org.freedesktop.secrets: stay signed in after closing the app'
+            'vulkan-driver: draw with the GPU'
+            'xdg-desktop-portal: choose files to send')
+provides=('fluxo')
+conflicts=('fluxo')
+options=('!lto')
+source=("git+$url.git"
+        "https://github.com/anomalyco/blood/releases/download/v$_blood/blood-$_blood-linux-x86_64.tar.gz")
+sha256sums=('SKIP'
+            'f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b')
+
+pkgver() {
+    cd fluxo
+    printf '%s.r%s.g%s' "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" \
+        "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+    cd fluxo
+    if [ "$(cat .blood-version)" != "$_blood" ]; then
+        echo "Fluxo now needs Blood $(cat .blood-version): change _blood and its checksum" >&2
+        return 1
+    fi
+    export CARGO_HOME="$srcdir/cargo"
+    cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+    cd fluxo
+    export CARGO_HOME="$srcdir/cargo" CARGO_TARGET_DIR=target
+    export BLOOD="$srcdir/blood"
+    cargo build --frozen --release -p fluxo
+}
+
+package() {
+    cd fluxo
+    local id=io.github.horizzon3507.fluxo
+    install -Dm755 target/release/fluxo "$pkgdir/usr/bin/fluxo"
+    install -Dm644 crates/fluxo/assets/fluxo.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
+    install -Dm644 "packaging/aur/$id.desktop" -t "$pkgdir/usr/share/applications"
+}

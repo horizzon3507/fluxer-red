@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Fluxo
+Comment=Unofficial client for Fluxer
+Comment[pt_BR]=Cliente não oficial do Fluxer
+Exec=fluxo
+Icon=io.github.horizzon3507.fluxo
+Terminal=false
+StartupWMClass=io.github.horizzon3507.fluxo
+Categories=Network;InstantMessaging;

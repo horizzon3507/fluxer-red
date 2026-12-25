@@ -12,9 +12,9 @@ Um cliente multiplataforma para o [Fluxer](https://fluxer.com), não oficial. Em
 
 Rede, TLS e o token ficam em Rust, porque o TLS do Blood ainda não foi auditado.
 
-## Compilar no Linux
+## Compilar
 
-Você precisa do Rust (o `rustup` instala a versão certa), do Clang 16 ou mais novo, de `libxkbcommon` e `wayland` com os arquivos de desenvolvimento, e do Blood na versão de [`.blood-version`](.blood-version):
+Você precisa do Rust (o `rustup` instala a versão certa), do Clang 16 ou mais novo e do Blood na versão de [`.blood-version`](.blood-version). No Linux, também de `libxkbcommon` e `wayland` com os arquivos de desenvolvimento. No Linux e no macOS:
 
 ```sh
 curl -fsSLO "https://raw.githubusercontent.com/anomalyco/blood/v$(cat .blood-version)/tools/install/install.sh"
@@ -23,6 +23,26 @@ cargo run -p fluxo
 ```
 
 Se o `clang` padrão for antigo, aponte `BLOOD_CC` para outro, como `BLOOD_CC=clang-18`.
+
+No macOS, só funciona em Apple Silicon, a partir do macOS 15. No Windows, você também precisa do Visual Studio Build Tools com C++ e do LLVM no `PATH`, e o Blood se instala pelo `install.ps1` da mesma pasta. O núcleo vira a `fluxo_blood.dll`, que precisa ficar ao lado do `fluxo.exe`.
+
+## Empacotar
+
+Instale a ferramenta do Rune na mesma versão que o app usa e rode o script do seu sistema. O resultado fica em `target/bundle`:
+
+```sh
+cargo install --locked --git https://github.com/anomalyco/rune --rev "$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)" rune-cli
+./packaging/linux.sh
+```
+
+| Sistema | Script | Pacotes | Para remover |
+|---|---|---|---|
+| Linux | `packaging/linux.sh` | `.deb` e `.tar.gz` | `sudo apt remove fluxo` |
+| Arch Linux | `makepkg -si` em `packaging/aur` | `fluxo-git` | `sudo pacman -R fluxo-git` |
+| Windows | `packaging/windows.ps1` | instalador e `.zip` | Configurações > Aplicativos |
+| macOS | `packaging/macos.sh` | `.dmg` | Mova o app para o Lixo |
+
+Os pacotes não têm assinatura paga, então o Windows e o macOS avisam antes de abrir uma cópia baixada. No macOS, libere em Ajustes > Privacidade e Segurança. Nenhum pacote é publicado ainda.
 
 ## Testar
 

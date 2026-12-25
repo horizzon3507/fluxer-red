@@ -1,4 +1,5 @@
-//! Builds the Blood package `blood/core` into a static library and links it.
+//! Builds the Blood package `blood/core` into a static library and links it. Blood has none for
+//! Windows, where it is a DLL that goes beside the app.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -10,6 +11,7 @@ fn main() {
     let version_file = root.join(".blood-version");
     println!("cargo:rerun-if-env-changed=BLOOD");
     println!("cargo:rerun-if-env-changed=BLOOD_CC");
+    println!("cargo:rerun-if-env-changed=BLOOD_CPU");
     println!("cargo:rerun-if-changed={}", version_file.display());
     println!("cargo:rerun-if-changed={}", package.display());
 
@@ -33,29 +35,48 @@ fn main() {
     );
 
     let target = env::var("TARGET").unwrap();
+    let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let windows = os == "windows";
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let status = Command::new(&blood)
+    let (kind, library) = if windows {
+        ("cdylib", out.join("fluxo_blood.dll"))
+    } else {
+        ("staticlib", out.join("libfluxo_blood.a"))
+    };
+    let mut build = Command::new(&blood);
+    if env::var_os("BLOOD_CPU").is_none() && target.starts_with("x86_64") {
+        // Blood asks for AVX2 if nothing is said, and the app has to run on older computers too.
+        build.env("BLOOD_CPU", "generic");
+    }
+    let status = build
         .current_dir(&package)
         .args([
             "build",
             ".",
             "--release",
             "--emit",
-            "staticlib",
+            kind,
             "--target",
             &target,
         ])
         .arg("--db")
         .arg(out.join("store"))
         .arg("-o")
-        .arg(out.join("libfluxo_blood.a"))
+        .arg(&library)
         .status()
         .expect("run blood build");
     assert!(status.success(), "blood build failed for {target}");
 
+    // On Windows it is how `cargo run` and `cargo test` find the DLL.
     println!("cargo:rustc-link-search=native={}", out.display());
+    if windows {
+        // OUT_DIR is `<profile>/build/<package>/out`. The packages take the DLL from beside the app.
+        let profile = out.ancestors().nth(3).expect("the folder of the profile");
+        fs::copy(&library, profile.join("fluxo_blood.dll")).expect("copy the DLL");
+        return;
+    }
     println!("cargo:rustc-link-lib=static=fluxo_blood");
-    if env::var("CARGO_CFG_TARGET_OS").unwrap() == "linux" {
+    if os == "linux" {
         println!("cargo:rustc-link-lib=m");
     }
 }

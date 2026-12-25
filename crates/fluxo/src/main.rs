@@ -1,3 +1,5 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod alerts;
 mod app;
 mod chat;
@@ -14,6 +16,8 @@ use std::{sync::Arc, time::Duration};
 
 use rune::credentials::Credentials;
 use rune_notify::{Click, Identity};
+#[cfg(windows)]
+use rune_update::win_install::ProductSpec;
 
 use crate::{service::Service, session::Event};
 
@@ -24,8 +28,17 @@ const INSTANCE: &str = "https://fluxer.com";
 const QUIT_LIMIT: Duration = Duration::from_secs(150);
 
 fn main() {
+    // The installer is this same program, and so is what uninstalls it.
+    #[cfg(windows)]
+    rune_update::win_install::run_if_asked_with_product(
+        || {
+            let version = env!("CARGO_PKG_VERSION");
+            Some(ProductSpec::new("Fluxo", APP_ID, "fluxo.exe", version))
+        },
+        || None,
+    );
     rune::prewarm_gpu();
-    let app = rune::App::new(app::spec());
+    let app = rune::App::new(app::spec()).app_id(APP_ID);
     let handle = app.handle();
     let focus = handle.clone();
     // Headless runs skip `on_ready`, so they never reach the network or the keychain.
