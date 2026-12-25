@@ -5,7 +5,7 @@ use std::{
         Arc,
         mpsc::{self, RecvTimeoutError, Sender, TryRecvError},
     },
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -27,6 +27,8 @@ pub struct Service {
     report: Report,
     /// Dropping it cancels the login in progress.
     login: Option<Sender<()>>,
+    /// Logins and logouts, which have to end before the app does.
+    running: Vec<JoinHandle<()>>,
 }
 
 #[derive(Clone)]
@@ -47,6 +49,7 @@ impl Service {
             work,
             report,
             login: None,
+            running: Vec::new(),
         }
     }
 
@@ -59,23 +62,38 @@ impl Service {
         let (work, report) = (self.work.clone(), self.report.clone());
         let (keep, cancelled) = mpsc::channel();
         self.login = Some(keep);
-        spawn("login", move || {
+        self.keep(spawn("login", move || {
             let show = |answer| report(attempt, answer);
             if let Some(answer) = work.sign_in(&cancelled, &show) {
                 show(answer);
             }
-        });
+        }));
     }
 
     pub fn cancel(&mut self) {
         self.login = None;
     }
 
-    pub fn sign_out(&self, token: Secret) {
+    pub fn sign_out(&mut self, token: Secret) {
         let work = self.work.clone();
-        spawn("logout", move || {
-            work.sign_out(&token);
+        self.keep(spawn("logout", move || work.sign_out(&token)));
+    }
+
+    /// Cancels the login in progress and calls `done` when nothing is left halfway.
+    pub fn shut_down(&mut self, done: impl FnOnce() + Send + 'static) {
+        self.cancel();
+        let running = std::mem::take(&mut self.running);
+        spawn("quit", move || {
+            for work in running {
+                let _ = work.join();
+            }
+            done();
         });
+    }
+
+    fn keep(&mut self, work: JoinHandle<()>) {
+        self.running.retain(|work| !work.is_finished());
+        self.running.push(work);
     }
 }
 
@@ -222,11 +240,11 @@ fn problem(error: &NetError) -> Problem {
     }
 }
 
-fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
     thread::Builder::new()
         .name(name.into())
         .spawn(work)
-        .expect("start a thread");
+        .expect("start a thread")
 }
 
 #[cfg(test)]

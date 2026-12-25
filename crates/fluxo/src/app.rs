@@ -1,5 +1,5 @@
 use fluxo_net::{Secret, User};
-use rune::{AppSpec, Cx, El, Tx, machine::Seq};
+use rune::{AppSpec, Cx, El, QuitCleanup, Tx, machine::Seq};
 use rune_kit::{CopyButtonState, Kit};
 
 use crate::{
@@ -29,6 +29,12 @@ impl State {
     pub fn connect(&mut self, service: Service, tx: &mut Tx) {
         self.service = Some(service);
         self.on(Event::Launch, tx);
+    }
+
+    pub fn quit(&mut self, cleanup: QuitCleanup) {
+        if let Some(service) = &mut self.service {
+            service.shut_down(move || cleanup.finish());
+        }
     }
 
     pub fn on(&mut self, event: Event, tx: &mut Tx) {

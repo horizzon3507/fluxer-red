@@ -3,13 +3,15 @@ mod login;
 mod service;
 mod session;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use rune::credentials::Credentials;
 
 use crate::{service::Service, session::Event};
 
 const INSTANCE: &str = "https://fluxer.com";
+/// How long a logout can hold the app after its windows close.
+const QUIT_LIMIT: Duration = Duration::from_secs(5);
 
 fn main() {
     rune::prewarm_gpu();
@@ -28,5 +30,6 @@ fn main() {
             s.connect(Service::new(address, Credentials::system(), report), tx);
         });
     })
+    .on_quit_cleanup(QUIT_LIMIT, |s, cleanup, _| s.quit(cleanup))
     .run();
 }

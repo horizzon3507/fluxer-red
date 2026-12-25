@@ -158,3 +158,24 @@ fn signing_out_an_old_login_keeps_the_newer_one() {
     bench.wait_for(|mock| mock.sessions() == 1);
     assert_eq!(bench.restore(), Answer::SignedIn(newer));
 }
+
+#[test]
+fn shutting_down_waits_for_the_logout() {
+    let mut bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    bench.service.sign_out(token);
+    let (done, wait) = channel();
+    bench.service.shut_down(move || done.send(()).unwrap());
+    wait.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(bench.mock.sessions(), 0);
+}
+
+#[test]
+fn shutting_down_withdraws_a_pending_code() {
+    let mut bench = Bench::new();
+    bench.login_until_code();
+    let (done, wait) = channel();
+    bench.service.shut_down(move || done.send(()).unwrap());
+    wait.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(bench.mock.open_logins(), 0);
+}
