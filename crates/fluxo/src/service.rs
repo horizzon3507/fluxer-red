@@ -74,11 +74,7 @@ impl Service {
     pub fn sign_out(&self, token: Secret) {
         let work = self.work.clone();
         spawn("logout", move || {
-            work.forget();
-            let ended = Instance::discover(&work.address).and_then(|i| i.sign_out(&token));
-            if let Err(error) = ended {
-                eprintln!("fluxo: the session is still open on the server: {error}");
-            }
+            work.sign_out(&token);
         });
     }
 }
@@ -94,7 +90,7 @@ impl Work {
             }
         };
         let Ok(token) = std::str::from_utf8(saved.secret()).map(Secret::new) else {
-            self.forget();
+            eprintln!("fluxo: the login in the keychain is damaged");
             return Answer::NothingSaved;
         };
         let instance = match Instance::discover(&self.address) {
@@ -112,7 +108,7 @@ impl Work {
                 saved: true,
             }),
             Err(error) if error.is_signed_out() => {
-                self.forget();
+                self.forget(&token);
                 Answer::Failed(Problem::Revoked)
             }
             Err(error) => {
@@ -149,16 +145,14 @@ impl Work {
                 Ok(HandoffStatus::Denied) => return Some(Answer::Failed(Problem::Denied)),
                 Ok(HandoffStatus::Expired) => return Some(Answer::Failed(Problem::Expired)),
                 Ok(HandoffStatus::Completed { token, user }) => {
-                    if cancelled.try_recv() == Err(TryRecvError::Disconnected) {
-                        if let Err(error) = instance.sign_out(&token) {
-                            eprintln!("fluxo: the session is still open on the server: {error}");
-                        }
-                        return None;
-                    }
                     // The server won't send the token again, so it is saved before anything else.
                     let saved = self.save(&token);
                     let user = match user.map_or_else(|| instance.me(&token), Ok) {
                         Ok(user) => user,
+                        Err(_) if cancelled.try_recv() == Err(TryRecvError::Disconnected) => {
+                            self.sign_out(&token);
+                            return None;
+                        }
                         Err(_) if saved => return Some(Answer::Unconfirmed),
                         Err(error) => return Some(Answer::Failed(problem(&error))),
                     };
@@ -191,8 +185,24 @@ impl Work {
         saved.is_ok()
     }
 
-    fn forget(&self) {
-        if let Err(error) = self.vault.delete_account(VAULT, &self.address) {
+    fn sign_out(&self, token: &Secret) {
+        self.forget(token);
+        let ended = Instance::discover(&self.address).and_then(|i| i.sign_out(token));
+        if let Err(error) = ended {
+            eprintln!("fluxo: the session is still open on the server: {error}");
+        }
+    }
+
+    /// Removes this login from the keychain, unless a newer one took its place.
+    fn forget(&self, token: &Secret) {
+        let removed = match self.vault.read_account(VAULT, &self.address) {
+            Ok(Some(saved)) if saved.secret() == token.expose().as_bytes() => {
+                self.vault.delete_account(VAULT, &self.address).map(drop)
+            }
+            Ok(_) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = removed {
             eprintln!("fluxo: can't remove the login from the keychain: {error}");
         }
     }

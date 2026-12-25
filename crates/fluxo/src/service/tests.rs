@@ -145,3 +145,16 @@ fn cancelling_withdraws_the_code_and_reports_nothing() {
             .is_err()
     );
 }
+
+#[test]
+fn signing_out_an_old_login_keeps_the_newer_one() {
+    let mut bench = Bench::new();
+    bench.login_until_code();
+    bench.mock.settle_login("completed");
+    let Answer::SignedIn(newer) = bench.next() else {
+        panic!("the login should work");
+    };
+    bench.service.sign_out(Secret::new(bench.mock.sign_in()));
+    bench.wait_for(|mock| mock.sessions() == 1);
+    assert_eq!(bench.restore(), Answer::SignedIn(newer));
+}

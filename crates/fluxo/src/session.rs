@@ -106,6 +106,10 @@ impl Session {
                 | Self::Waiting { attempt, .. },
                 Event::Answer(of, answer),
             ) if *attempt == of => self.answer(of, answer),
+            // The login finished just as it was cancelled, so it is already saved.
+            (_, Event::Answer(_, Answer::SignedIn(account))) => {
+                Effects::one(Effect::SignOut(account.token))
+            }
             _ => Effects::none(),
         }
     }
@@ -176,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_to_a_cancelled_login_changes_nothing() {
+    fn a_login_that_finishes_after_being_cancelled_is_undone() {
         let (mut session, mut seq) = (Session::SignedOut { problem: None }, Seq::new());
         effects(&mut session, &mut seq, Event::SignIn);
         let old = seq.current();
@@ -187,7 +191,10 @@ mod tests {
         effects(&mut session, &mut seq, Event::SignIn);
         let before = session.clone();
         let late = Event::Answer(old, Answer::SignedIn(account()));
-        effects(&mut session, &mut seq, late);
+        assert_eq!(
+            effects(&mut session, &mut seq, late),
+            [Effect::SignOut(Secret::new("t"))]
+        );
         assert_eq!(session, before);
     }
 
