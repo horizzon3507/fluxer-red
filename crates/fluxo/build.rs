@@ -9,4 +9,13 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/DELAYLOAD:fluxo_blood.dll");
         println!("cargo:rustc-link-arg-bins=delayimp.lib");
     }
+    #[cfg(windows)]
+    {
+        println!("cargo:rerun-if-changed=assets/fluxo.ico");
+        let mut resource = winresource::WindowsResource::new();
+        resource.set_icon("assets/fluxo.ico");
+        resource.set("ProductName", "Fluxo");
+        resource.set("FileDescription", "Fluxo");
+        resource.compile().expect("compile the icon of the app");
+    }
 }
