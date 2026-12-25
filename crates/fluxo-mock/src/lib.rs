@@ -308,6 +308,13 @@ fn api(
                 (Method::Post, ["users", "@me", "attachment-token"]) => {
                     (200, json!({ "token": "pass" }))
                 }
+                // Not in the real API. It lets a test add someone or change their status.
+                (Method::Put, ["people", id]) => {
+                    let text = |key: &str| body[key].as_str().unwrap_or_default().to_owned();
+                    let (name, status) = (text("name"), text("status"));
+                    state.gateway.set_member(id, &name, &status);
+                    (204, Value::Null)
+                }
                 // `user` isn't in the real API. It lets a test speak for someone else.
                 (Method::Post, ["channels", channel, "typing"]) => {
                     let user = match &body["user"] {

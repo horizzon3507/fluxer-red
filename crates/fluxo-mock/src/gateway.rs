@@ -36,6 +36,8 @@ pub(crate) struct State {
     /// The last message read in each channel and the mentions after it.
     reads: HashMap<String, (String, u64)>,
     settings: Vec<Value>,
+    /// The people of the first community, as ID, name and status.
+    members: Vec<(String, String, String)>,
     /// Milliseconds, as Hello says it.
     interval: u64,
     seen: Seen,
@@ -62,11 +64,13 @@ struct Session {
     log: Vec<Value>,
     /// The communities it opened.
     active: HashSet<String>,
+    /// The channel with its member list open, and the ranges it gets.
+    list: Option<(String, Vec<(usize, usize)>)>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        let guild = |id: &str, name: &str, channels: Value| json!({ "id": id, "properties": { "name": name }, "channels": channels });
+        let guild = |id: &str, name: &str, channels: Value| json!({ "id": id, "properties": { "name": name }, "channels": channels, "roles": [{ "id": "90", "name": "Equipe" }] });
         let channel = |id: &str, kind: u64, name: &str, parent: Option<&str>, position: u64| json!({ "id": id, "type": kind, "name": name, "parent_id": parent, "position": position });
         Self {
             url: String::new(),
@@ -114,6 +118,14 @@ impl Default for State {
                 ("201".into(), ("901".into(), 0)),
             ]),
             settings: Vec::new(),
+            members: [
+                ("1", "Marina", "online"),
+                ("2", "Bia", "idle"),
+                ("3", "caio", "offline"),
+                ("4", "Davi", "offline"),
+            ]
+            .map(|(id, name, status)| (id.into(), name.into(), status.into()))
+            .into(),
             interval: 41_250,
             seen: Seen::default(),
             cut: (0, None),
@@ -159,6 +171,18 @@ impl Mock {
         let state = self.state();
         let mut sessions = state.gateway.sessions.values();
         sessions.any(|session| session.active.contains(community))
+    }
+
+    /// Whether a session has the member list of this channel open.
+    pub fn has_list(&self, channel: &str) -> bool {
+        let state = self.state();
+        let mut lists = state.gateway.sessions.values().flat_map(|s| &s.list);
+        lists.any(|(id, _)| id == channel)
+    }
+
+    /// Adds someone to the first community, or changes them.
+    pub fn set_member(&self, id: &str, name: &str, status: &str) {
+        self.state().gateway.set_member(id, name, status);
     }
 
     /// The last message read in a channel.
@@ -266,7 +290,83 @@ impl State {
         self.large.contains(id).then(|| id.to_owned())
     }
 
+    pub fn set_member(&mut self, id: &str, name: &str, status: &str) {
+        self.members.retain(|(old, ..)| old != id);
+        self.members.push((id.into(), name.into(), status.into()));
+        let update = self
+            .sessions
+            .values()
+            .map(|s| {
+                s.list
+                    .as_ref()
+                    .map(|(channel, ranges)| self.list(channel, ranges))
+            })
+            .collect::<Vec<_>>();
+        for (session, update) in self.sessions.values_mut().zip(update) {
+            if let Some(update) = update {
+                session.push("GUILD_MEMBER_LIST_UPDATE", update);
+            }
+        }
+    }
+
+    fn list(&self, channel: &str, ranges: &[(usize, usize)]) -> Value {
+        let (mut groups, mut rows) = (Vec::new(), Vec::new());
+        for group in ["90", "online", "offline"] {
+            let place = |id: &str, status: &str| match (id, status) {
+                (_, "offline") => "offline",
+                ("1", _) => "90",
+                _ => "online",
+            };
+            let mut people: Vec<_> = self
+                .members
+                .iter()
+                .filter(|(id, _, status)| place(id, status) == group)
+                .collect();
+            people.sort_by_key(|(_, name, _)| name.to_lowercase());
+            if people.is_empty() {
+                continue;
+            }
+            let head = json!({ "id": group, "count": people.len() });
+            groups.push(head.clone());
+            rows.push(json!({ "group": head }));
+            rows.extend(people.iter().map(|(id, name, status)| {
+                json!({ "member": {
+                    "user": { "id": id, "username": name },
+                    "nick": null,
+                    "presence": { "status": status, "mobile": false, "afk": false },
+                } })
+            }));
+        }
+        let ops: Vec<Value> = ranges
+            .iter()
+            .map(|&(start, end)| {
+                let items: Vec<_> = rows.iter().skip(start).take(end + 1 - start).collect();
+                json!({ "op": "SYNC", "range": [start, end], "items": items })
+            })
+            .collect();
+        let online = self.members.iter().filter(|m| m.2 != "offline").count();
+        json!({
+            "guild_id": "10", "id": channel, "channel_id": channel,
+            "member_count": self.members.len(), "online_count": online,
+            "groups": groups, "ops": ops,
+        })
+    }
+
     fn subscribe(&mut self, session: &str, body: &Value) {
+        let lists = &body["subscriptions"]["10"]["member_list_channels"];
+        for (channel, ranges) in lists.as_object().into_iter().flatten() {
+            let ranges: Vec<(usize, usize)> =
+                serde_json::from_value(ranges.clone()).unwrap_or_default();
+            // As if the account can't see who is in this one.
+            let open = !ranges.is_empty() && channel != "106";
+            let update = open.then(|| self.list(channel, &ranges));
+            if let Some(session) = self.sessions.get_mut(session) {
+                session.list = open.then(|| (channel.clone(), ranges));
+                if let Some(update) = update {
+                    session.push("GUILD_MEMBER_LIST_UPDATE", update);
+                }
+            }
+        }
         let Some(session) = self.sessions.get_mut(session) else {
             return;
         };
@@ -450,6 +550,7 @@ fn hear(message: &Value, state: &mut crate::State, session: &mut Option<(String,
                 token,
                 log: Vec::new(),
                 active: HashSet::new(),
+                list: None,
             };
             new.push(
                 "READY",

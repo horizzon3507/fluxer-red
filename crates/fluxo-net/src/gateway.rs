@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use fluxo_core::{Close, CoreError, Directory, Gateway, Notice, Step};
+use fluxo_core::{Close, CoreError, Directory, Focus, Gateway, Members, Notice, Step};
 use tungstenite::{
     Error, HandshakeError, Message, WebSocket,
     client::IntoClientRequest,
@@ -40,6 +40,8 @@ pub enum News {
     Event(String),
     /// A new message the account wants to hear about.
     Notice(Notice),
+    /// The member list that is open, or one that was open just before.
+    Members(Members),
     /// The connection dropped, and another one is on the way.
     Down,
 }
@@ -64,23 +66,22 @@ impl Default for Pace {
     }
 }
 
-/// The community that is open in the app, or `None`. The other end changes it, and dropping that
-/// end stops the connection.
+/// What is open in the app. The other end changes it, and dropping that end stops the connection.
 #[derive(Debug)]
 pub struct Watch {
-    changes: Receiver<Option<String>>,
-    open: Option<String>,
+    changes: Receiver<Focus>,
+    open: Focus,
     /// The one the session knows of. A Resume keeps it.
-    told: Option<String>,
+    told: Focus,
 }
 
 impl Watch {
-    pub fn new() -> (Sender<Option<String>>, Self) {
+    pub fn new() -> (Sender<Focus>, Self) {
         let (send, changes) = mpsc::channel();
         let watch = Self {
             changes,
-            open: None,
-            told: None,
+            open: Focus::default(),
+            told: Focus::default(),
         };
         (send, watch)
     }
@@ -191,7 +192,8 @@ fn connection(
             return Ok(Outcome::Stopped);
         }
         if up && (tell_again || watch.told != watch.open) {
-            let message = Gateway::subscribe(watch.told.as_deref(), watch.open.as_deref())?;
+            let sync = tell_again || watch.told.community != watch.open.community;
+            let message = Gateway::subscribe(&watch.told, &watch.open, sync)?;
             watch.told.clone_from(&watch.open);
             tell_again = false;
             if let Some(message) = message
@@ -263,7 +265,7 @@ fn connection(
                 }
                 Ok(step @ (Step::Ready | Step::Resumed | Step::Synced)) => {
                     if step == Step::Ready {
-                        watch.told = None;
+                        watch.told = Focus::default();
                     }
                     if step != Step::Synced {
                         (up, tell_again) = (true, true);
@@ -279,6 +281,7 @@ fn connection(
                         tell(News::Notice(notice));
                     }
                 }
+                Ok(Step::Members) => tell(News::Members(gateway.members()?)),
                 Ok(Step::Reconnect) => {
                     return Ok(Outcome::Dropped {
                         code: None,
