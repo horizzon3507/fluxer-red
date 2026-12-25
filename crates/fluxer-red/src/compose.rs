@@ -90,7 +90,7 @@ enum Phase {
     Failed(Refusal),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Refusal {
     /// By the person.
     Cancelled,
@@ -130,6 +130,14 @@ impl Desk {
     pub fn waiting_id(&self, channel: &str, i: usize) -> Option<&str> {
         let out = self.channels.get(channel)?.queue.get(i)?;
         Some(&out.draft.nonce)
+    }
+
+    /// Hashes everything in `Desk` that affects how one message row is drawn.
+    pub fn hash_message_state(&self, id: &str, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        (self.menu.as_deref() == Some(id)).hash(h);
+        self.reactions.choosing(id).hash(h);
+        self.reactions.refused_for(id).hash(h);
     }
 }
 

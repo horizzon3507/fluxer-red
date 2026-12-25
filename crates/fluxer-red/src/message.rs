@@ -1,13 +1,32 @@
 //! One message in the list.
 
-use std::ops::Range;
+use std::{
+    collections::hash_map::DefaultHasher,
+    hash::{Hash, Hasher},
+    ops::Range,
+};
 
 use fluxer_red_net::{Block, BlockKind, Message, Person, Reply, Run, RunKind};
 use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
-use rune::{El, Link, Span, Tx, col, el, rich, row, text};
+use rune::{El, Link, Span, Tx, col, el, memo, rich, row, text};
 use rune_kit::Kit;
 
 use crate::{app::State, chat::find_channel, compose, home, pictures};
+
+#[cfg(test)]
+std::thread_local! {
+    static ROW_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub fn reset_builds() {
+    ROW_BUILDS.set(0);
+}
+
+#[cfg(test)]
+pub fn builds() -> usize {
+    ROW_BUILDS.get()
+}
 
 pub const FACE: f32 = 36.0;
 /// Messages of the same person closer than this share a header.
@@ -15,7 +34,7 @@ const TOGETHER: i64 = 7 * 60;
 const DEFAULT: u64 = 0;
 const REPLY: u64 = 19;
 
-pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> El {
+pub fn view(s: &State, message: &Message, before: Option<&Message>, today: Date, k: &Kit) -> El {
     let time = local(message, &s.zone);
     let earlier = before.and_then(|m| local(m, &s.zone));
     let new_day = match (&time, &earlier) {
@@ -28,13 +47,63 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> 
         && before.is_some_and(|m| is_normal(m) && m.author.id == message.author.id)
         && matches!((&time, &earlier), (Some(time), Some(earlier))
             if time.timestamp().as_second() - earlier.timestamp().as_second() < TOGETHER);
-
-    let mut out = col().w_full().role("listitem");
-    if new_day && let Some(time) = &time {
-        let today = Timestamp::now().to_zoned_datetime(s.zone.clone()).date();
-        out = out.child(day(&day_name(time.date(), today), k));
-    }
+    let day_label = (new_day)
+        .then(|| time.as_ref().map(|t| day_name(t.date(), today)))
+        .flatten();
     let clock = time.as_ref().map(clock).unwrap_or_default();
+    let version = row_version(s, message, goes_on, day_label.as_deref(), &clock);
+    memo(message.id.as_str(), version, || {
+        #[cfg(test)]
+        ROW_BUILDS.set(ROW_BUILDS.get() + 1);
+        build(s, message, goes_on, day_label.as_deref(), &clock, k)
+    })
+}
+
+fn row_version(
+    s: &State,
+    message: &Message,
+    goes_on: bool,
+    day_label: Option<&str>,
+    clock: &str,
+) -> u64 {
+    let mut h = DefaultHasher::new();
+    message.hash(&mut h);
+    goes_on.hash(&mut h);
+    day_label.hash(&mut h);
+    clock.hash(&mut h);
+    is_revealed(s, message).hash(&mut h);
+    for b in &message.blocks {
+        for run in &b.runs {
+            if run.kind == RunKind::Channel {
+                let target = s
+                    .directory()
+                    .and_then(|directory| find_channel(directory, &run.target))
+                    .map(|(community, ch)| {
+                        (home::channel_name(ch, community.is_some()), home::can_open(ch))
+                    });
+                target.hash(&mut h);
+            }
+        }
+    }
+    for file in &message.files {
+        s.pictures.version(&file.id).hash(&mut h);
+    }
+    s.desk.hash_message_state(&message.id, &mut h);
+    h.finish()
+}
+
+fn build(
+    s: &State,
+    message: &Message,
+    goes_on: bool,
+    day_label: Option<&str>,
+    clock: &str,
+    k: &Kit,
+) -> El {
+    let mut out = col().w_full().role("listitem");
+    if let Some(label) = day_label {
+        out = out.child(day(label, k));
+    }
     if !is_normal(message) {
         return out.child(
             row()
@@ -74,7 +143,7 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> 
                         .truncate(),
                 )
                 .child(
-                    text(clock)
+                    text(clock.to_owned())
                         .key("time")
                         .font(k.ty.small)
                         .color(k.c.text_muted)
@@ -289,6 +358,17 @@ impl<'a> Press<'a> {
 }
 
 fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit) -> El {
+    if runs
+        .iter()
+        .all(|run| run.kind == RunKind::Plain && run.style == 0)
+    {
+        let words: String = runs.iter().map(|run| run.text.as_str()).collect();
+        return text(words)
+            .color(k.c.text_base)
+            .w_full()
+            .wrap()
+            .selectable(true);
+    }
     let revealed = is_revealed(s, message);
     let mut words = String::new();
     let mut spans = Vec::new();
@@ -465,7 +545,25 @@ fn day_name(day: Date, today: Date) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::Loaded;
     use jiff::civil::date;
+
+    fn chat_runtime() -> rune::Runtime<State> {
+        let spec = crate::app::spec();
+        let (_, set) = spec
+            .scenes
+            .iter()
+            .find(|(name, _)| *name == "chat")
+            .unwrap();
+        let mut state = State::new();
+        set(&mut state);
+        let mut rt =
+            rune::Runtime::new(state, spec.view, (1000.0, 700.0), rune::Env::new(true, 1.0));
+        reset_builds();
+        rt.frame(1.0 / 60.0);
+        assert!(builds() > 1);
+        rt
+    }
 
     #[test]
     fn days_have_names() {
@@ -473,5 +571,89 @@ mod tests {
         assert_eq!(day_name(today, today), "Hoje");
         assert_eq!(day_name(date(2026, 12, 31), today), "Ontem");
         assert_eq!(day_name(date(2026, 3, 2), today), "2 de março de 2026");
+    }
+
+    #[test]
+    fn typing_does_not_rebuild_messages() {
+        let mut rt = chat_runtime();
+        let (x, y) = rt.find("compose").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+
+        reset_builds();
+        for ch in ["o", "l", "á", " ", "m", "u", "n", "d", "o"] {
+            rt.paste(ch);
+            rt.frame(1.0 / 60.0);
+        }
+        assert_eq!(builds(), 0);
+    }
+
+    #[test]
+    fn editing_one_message_rebuilds_only_that_row() {
+        let mut rt = chat_runtime();
+        reset_builds();
+        rt.update(|s, _| {
+            let Loaded::Ready { page, .. } = &mut s.chat.as_mut().unwrap().page else {
+                panic!("chat scene should be ready");
+            };
+            let last = page.messages.last_mut().unwrap();
+            last.edited = true;
+            last.source.push_str(" (editada)");
+            if let Some(block) = last.blocks.first_mut()
+                && let Some(run) = block.runs.first_mut()
+            {
+                run.text.push_str(" (editada)");
+            }
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(builds(), 1);
+    }
+
+    #[test]
+    fn opening_menu_rebuilds_only_its_message() {
+        let mut rt = chat_runtime();
+        let target = {
+            let Loaded::Ready { page, .. } = &rt.state.chat.as_ref().unwrap().page else {
+                panic!("chat scene should be ready");
+            };
+            page.messages
+                .iter()
+                .rev()
+                .find(|m| rt.find(&format!("more-{}", m.id)).is_some())
+                .map(|m| m.id.clone())
+                .unwrap()
+        };
+        let (x, y) = rt.find(&format!("more-{target}")).unwrap();
+        reset_builds();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(builds(), 1);
+    }
+
+    #[test]
+    fn removing_previous_message_rebuilds_grouped_successor() {
+        let mut rt = chat_runtime();
+        let (removed_idx, successor_id) = {
+            let Loaded::Ready { page, .. } = &rt.state.chat.as_ref().unwrap().page else {
+                panic!("chat scene should be ready");
+            };
+            let idx = page
+                .messages
+                .windows(2)
+                .position(|w| w[0].author.id == w[1].author.id && w[1].reply.is_none())
+                .expect("chat scene should have a grouped continuation message");
+            (idx, page.messages[idx + 1].id.clone())
+        };
+        reset_builds();
+        rt.update(|s, _| {
+            let Loaded::Ready { page, .. } = &mut s.chat.as_mut().unwrap().page else {
+                panic!("chat scene should be ready");
+            };
+            page.messages.remove(removed_idx);
+        });
+        rt.frame(1.0 / 60.0);
+        assert_eq!(builds(), 1, "only grouped successor {successor_id} should rebuild");
     }
 }

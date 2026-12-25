@@ -9,14 +9,14 @@ use crate::{CoreError, Person, ffi, whole};
 pub struct Room(ffi::RoomHandle);
 
 /// What a room has now, oldest message first.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Deserialize)]
 pub struct Page {
     pub messages: Vec<Message>,
     /// The server has older messages.
     pub more: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 pub struct Message {
     pub id: String,
     /// Empty unless the server echoed what the sender put on the request.
@@ -39,7 +39,7 @@ pub struct Message {
 }
 
 /// An emoji people put on a message.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Deserialize)]
 pub struct Reaction {
     /// The emoji itself, or the name of a custom one.
     pub name: String,
@@ -51,7 +51,7 @@ pub struct Reaction {
 }
 
 /// Something attached to a message.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Deserialize)]
 pub struct File {
     pub id: String,
     pub name: String,
@@ -68,7 +68,7 @@ pub struct File {
     pub covered: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 pub struct Reply {
     /// Empty when the message is gone.
     pub id: String,
@@ -77,7 +77,7 @@ pub struct Reply {
 }
 
 /// Part of a message that takes whole lines.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 pub struct Block {
     pub kind: BlockKind,
     /// How big a heading is, from 1 to 3, or how deep an item is, from 0.
@@ -87,7 +87,7 @@ pub struct Block {
     pub runs: Vec<Run>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BlockKind {
     Text,
@@ -99,7 +99,7 @@ pub enum BlockKind {
 }
 
 /// Text that is drawn the same way from end to end.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 pub struct Run {
     /// Empty for a mention of a person, a role or a channel.
     pub text: String,
@@ -123,7 +123,7 @@ impl Run {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RunKind {
     #[serde(rename = "")]

@@ -69,6 +69,13 @@ impl Reactions {
         self.picker.as_deref() == Some(message)
     }
 
+    pub(super) fn refused_for(&self, message: &str) -> Option<Refusal> {
+        self.refused
+            .as_ref()
+            .filter(|(id, _)| id == message)
+            .map(|(_, refusal)| *refusal)
+    }
+
     #[cfg(test)]
     pub fn is_busy(&self, message: &str, name: &str) -> bool {
         self.busy
