@@ -46,7 +46,7 @@ pub enum Close {
 @derive(std.Json, Copy)
 priv struct Hello { priv heartbeat_interval: u64 }
 
-@derive(std.Json)
+@derive(std.Json, Copy)
 priv struct HelloFrame { priv d: Hello }
 
 @derive(std.Json)
