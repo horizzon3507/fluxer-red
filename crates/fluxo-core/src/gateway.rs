@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use serde::Deserialize;
+
 use crate::{CoreError, ffi};
 
 /// Follows one session across connections. It does no I/O.
@@ -25,6 +27,17 @@ pub enum Step {
     /// The old session goes on, with nothing missed.
     Resumed,
     Event,
+    /// The list of communities changed.
+    Communities,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Community {
+    pub id: String,
+    /// Empty when the server never said it, as for one that is down since the start.
+    pub name: String,
+    /// False while the server can't reach it.
+    pub available: bool,
 }
 
 /// What to do after a connection closes.
@@ -53,6 +66,7 @@ impl Gateway {
             5 => Step::Ready,
             6 => Step::Resumed,
             7 => Step::Event,
+            8 => Step::Communities,
             -1 => return Err(CoreError::NotUtf8),
             _ => return Err(CoreError::BadEnvelope),
         })
@@ -61,16 +75,12 @@ impl Gateway {
     /// The first message on a connection: Resume if there is a session, or Identify.
     /// It has the token, so it must never reach a log.
     pub fn hail(&mut self, token: &str, os: &str) -> Result<String, CoreError> {
-        let mut out = vec![0; 512];
-        loop {
-            let len = usize::try_from(self.0.hail(token, os, &mut out)?)
-                .map_err(|_| CoreError::NotUtf8)?;
-            if len <= out.len() {
-                out.truncate(len);
-                return String::from_utf8(out).map_err(|_| CoreError::NotUtf8);
-            }
-            out.resize(len, 0);
-        }
+        whole(512, |out| self.0.hail(token, os, out))
+    }
+
+    pub fn communities(&mut self) -> Result<Vec<Community>, CoreError> {
+        let list = whole(4096, |out| self.0.communities(out))?;
+        serde_json::from_str(&list).map_err(|_| CoreError::BadEnvelope)
     }
 
     /// A heartbeat, or `None` if the last one was never answered and the connection is dead.
@@ -93,12 +103,28 @@ impl Gateway {
     }
 }
 
+/// Calls again with a bigger buffer if the text doesn't fit in the first.
+fn whole(
+    size: usize,
+    mut write: impl FnMut(&mut [u8]) -> Result<i64, CoreError>,
+) -> Result<String, CoreError> {
+    let mut out = vec![0; size];
+    loop {
+        let len = usize::try_from(write(&mut out)?).map_err(|_| CoreError::NotUtf8)?;
+        if len <= out.len() {
+            out.truncate(len);
+            return String::from_utf8(out).map_err(|_| CoreError::NotUtf8);
+        }
+        out.resize(len, 0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const HELLO: &[u8] = br#"{"op":10,"d":{"heartbeat_interval":41250}}"#;
-    const READY: &[u8] = br#"{"op":0,"s":1,"t":"READY","d":{"session_id":"abc"}}"#;
+    const READY: &[u8] = br#"{"op":0,"s":1,"t":"READY","d":{"session_id":"abc","guilds":[]}}"#;
 
     #[test]
     fn a_session_survives_a_drop_and_moves_between_threads() {
@@ -140,6 +166,23 @@ mod tests {
         assert_eq!(gateway.receive(b""), Err(CoreError::BadEnvelope));
         assert_eq!(gateway.receive(b"[]"), Err(CoreError::BadEnvelope));
         assert!(gateway.receive(HELLO).is_ok());
+    }
+
+    #[test]
+    fn a_long_list_of_communities_comes_whole() {
+        let mut gateway = Gateway::new().unwrap();
+        assert_eq!(gateway.communities(), Ok(vec![]));
+        let guilds: Vec<String> = (0..500)
+            .map(|i| format!(r#"{{"id":"{i}","properties":{{"name":"Olá \"{i}\" 🌱"}}}}"#))
+            .collect();
+        let ready = format!(
+            r#"{{"op":0,"s":1,"t":"READY","d":{{"session_id":"abc","guilds":[{}]}}}}"#,
+            guilds.join(",")
+        );
+        assert_eq!(gateway.receive(ready.as_bytes()), Ok(Step::Ready));
+        let communities = gateway.communities().unwrap();
+        assert_eq!(communities.len(), 500);
+        assert_eq!(communities[499].name, "Olá \"499\" 🌱");
     }
 
     #[test]

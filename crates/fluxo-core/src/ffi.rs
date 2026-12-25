@@ -32,6 +32,7 @@ unsafe extern "C" {
         out_len: usize,
     ) -> i64;
     fn fluxo_gateway_beat(handle: u64, asked: bool, out: *mut u8, out_len: usize) -> i64;
+    fn fluxo_gateway_communities(handle: u64, out: *mut u8, out_len: usize) -> i64;
     fn fluxo_gateway_close(handle: u64, code: u64) -> i64;
     fn blood_last_trap_code() -> i32;
     fn blood_last_trap_msg() -> *const c_char;
@@ -109,6 +110,13 @@ impl Handle {
     pub fn beat(&mut self, asked: bool, out: &mut [u8]) -> Result<i64, CoreError> {
         // SAFETY: as in `receive`.
         let result = unsafe { fluxo_gateway_beat(self.0, asked, out.as_mut_ptr(), out.len()) };
+        check_trap()?;
+        Ok(result)
+    }
+
+    pub fn communities(&mut self, out: &mut [u8]) -> Result<i64, CoreError> {
+        // SAFETY: as in `receive`.
+        let result = unsafe { fluxo_gateway_communities(self.0, out.as_mut_ptr(), out.len()) };
         check_trap()?;
         Ok(result)
     }

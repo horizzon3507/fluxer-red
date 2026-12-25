@@ -5,7 +5,7 @@ mod gateway;
 
 use std::fmt;
 
-pub use gateway::{Close, Gateway, Step};
+pub use gateway::{Close, Community, Gateway, Step};
 
 /// The fields shared by all gateway frames.
 #[derive(Debug, Clone, PartialEq, Eq)]

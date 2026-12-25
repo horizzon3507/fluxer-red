@@ -58,6 +58,7 @@ pub fn gateway_receive_abi(handle: u64, frame: [u8], mut interval: [u64]) -> i64
         .Ok(.Ready) => 5
         .Ok(.Resumed) => 6
         .Ok(.Event) => 7
+        .Ok(.Communities) => 8
     }
 }
 
@@ -93,6 +94,15 @@ pub fn gateway_close_abi(handle: u64, code: u64) -> i64 {
         .SignedOut => 1
         .Outdated => 2
     }
+}
+
+/// Writes the communities to `out` as a JSON array. Returns its length as `fluxo_gateway_hail` does.
+@export("fluxo_gateway_communities")
+pub fn gateway_communities_abi(handle: u64, mut out: [u8]) -> i64 {
+    let list = std.hot.with_box_mut<Gateway, str>(handle, |mut g: Gateway| -> str {
+        std.json.encode(g.communities)
+    })
+    write_whole(list, mut out)
 }
 
 priv fn write_whole(message: str, mut out: [u8]) -> i64 {
