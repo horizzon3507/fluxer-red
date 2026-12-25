@@ -239,7 +239,7 @@ fn channels(
             let item = item
                 .build(k)
                 .key(format!("channel-{}", channel.id))
-                .focus_ring(2.0, 0.0, k.c.border_focus);
+                .focus_ring(2.0, -2.0, k.c.border_focus);
             // The arrow keys open what they land on, which must not start the browser.
             if link { item.no_focus_follows() } else { item }
         });
