@@ -88,7 +88,36 @@ fn a_deleted_message_does_not_keep_the_channel_unread() {
 fn nothing_is_told_when_nothing_is_new() {
     let mut rt = reading("99", "99");
     tell(&mut rt, page(&["99"]));
+    rt.update(|s, _| {
+        s.alerts.reopen("200");
+        assert_eq!(s.take_read(), None);
+    });
+}
+
+#[test]
+fn a_message_the_page_does_not_have_yet_is_not_read() {
+    let mut rt = reading("98", "97");
+    rt.update(|s, _| live(s, vec![channel("200", "99", "97")]));
+    tell(&mut rt, page(&["98"]));
+    assert_eq!(marked(&rt), Some("98"));
+    tell(&mut rt, page(&["98", "99"]));
+    assert_eq!(marked(&rt), Some("99"));
+}
+
+#[test]
+fn a_channel_made_unread_elsewhere_is_read_again_when_it_reopens() {
+    let mut rt = reading("99", "98");
+    tell(&mut rt, page(&["98", "99"]));
+    rt.update(|s, tx| {
+        let places = || vec![channel("200", "99", "98"), channel("201", "", "")];
+        live(s, places());
+        assert_eq!(s.take_read(), None);
+        s.go_to_channel("201", tx);
+        s.go_to_channel("200", tx);
+    });
     assert_eq!(marked(&rt), None);
+    tell(&mut rt, page(&["98", "99"]));
+    assert_eq!(marked(&rt), Some("99"));
 }
 
 #[test]
@@ -123,9 +152,10 @@ fn after_a_drop_the_page_has_to_come_again() {
         let attempt = *attempt;
         s.on(Event::Answer(attempt, Answer::Down), tx);
         live(s, vec![channel("200", "99", "98")]);
+        s.note_covered();
         s.mark_read();
     });
-    assert_eq!(marked(&rt), None);
+    assert_eq!(marked(&rt), Some("98"));
     tell(&mut rt, page(&["98", "99"]));
     assert_eq!(marked(&rt), Some("99"));
 }

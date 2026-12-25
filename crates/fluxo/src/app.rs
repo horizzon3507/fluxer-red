@@ -61,6 +61,7 @@ impl State {
     pub fn on(&mut self, event: Event, tx: &mut Tx) {
         if let (Event::Answer(_, Answer::Down), Some(chat)) = (&event, &mut self.chat) {
             chat.fresh = false;
+            chat.covers = None;
         }
         let effects = self.session.step(&mut self.seq, event);
         if !matches!(self.session, Session::SignedIn { .. }) {
@@ -87,6 +88,7 @@ impl State {
             }
         }
         self.follow_home(tx);
+        self.note_covered();
         self.mark_read();
         self.drop_read_notices();
     }
@@ -128,7 +130,10 @@ impl State {
         self.chat = open.map(|channel| Chat::new(self.seq.next(), channel));
         if let Some(chat) = &self.chat {
             self.desk.open(&chat.channel);
+            // Coming back to a channel reads it again, even if another session made it unread.
+            self.alerts.reopen(&chat.channel);
         }
+        self.note_covered();
         match (&mut self.service, &self.chat) {
             (Some(service), Some(chat)) => {
                 service.open_room(chat.attempt, chat.channel.clone(), token);

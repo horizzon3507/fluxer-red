@@ -33,6 +33,11 @@ impl Alerts {
         self.take_down(|_, _| true);
     }
 
+    /// Lets the channel be told as read again.
+    pub fn reopen(&mut self, channel: &str) {
+        self.marked.remove(channel);
+    }
+
     fn take_down(&mut self, done: impl Fn(&str, &str) -> bool) {
         self.shown.retain(|channel, id| {
             let done = done(channel, id);
@@ -71,37 +76,60 @@ impl State {
             })
     }
 
+    /// Remembers what the page being asked for will have. Messages after it are only read when they
+    /// are in the page.
+    pub fn note_covered(&mut self) {
+        if !self.online() {
+            return;
+        }
+        let last = self.chat.as_ref().and_then(|chat| {
+            let (_, channel) = find_channel(self.directory()?, &chat.channel)?;
+            Some(channel.last.clone())
+        });
+        if let Some(chat) = &mut self.chat
+            && chat.covers.is_none()
+        {
+            chat.covers = last;
+        }
+    }
+
     /// Tells the server that the person saw what is on the screen, if there is something new.
     pub fn mark_read(&mut self) {
-        let (Some(chat), Some(directory)) = (&self.chat, self.directory()) else {
-            return;
-        };
-        let Some((_, channel)) = find_channel(directory, &chat.channel) else {
-            return;
-        };
-        if !self.online() || !self.sees(&channel.id) {
-            return;
+        if let Some((channel, id)) = self.take_read()
+            && let Some(service) = &self.service
+        {
+            service.mark_read(channel, id);
         }
-        // The newest message can be deleted, and then only the channel knows of it.
+    }
+
+    /// The channel on the screen and its last message, if the server has to know it was read.
+    fn take_read(&mut self) -> Option<(String, String)> {
+        let chat = self.chat.as_ref()?;
+        let (_, channel) = find_channel(self.directory()?, &chat.channel)?;
+        if !self.online() || !self.sees(&channel.id) {
+            return None;
+        }
         let last = chat.page().and_then(|page| page.messages.last());
         let last = last.map_or("", |message| &message.id);
-        let newest = if compare(last, &channel.last).is_gt() {
+        let covers = chat.covers.as_deref().unwrap_or_default();
+        let newest = if compare(last, covers).is_gt() {
             last
         } else {
-            &channel.last
+            covers
         };
-        if compare(newest, &channel.seen).is_le() && channel.mentions == 0 {
-            return;
-        }
+        let new = compare(newest, &channel.seen).is_gt() || channel.mentions > 0;
         let (channel, newest) = (channel.id.clone(), newest.to_owned());
-        if newest.is_empty() || self.alerts.marked.get(&channel) == Some(&newest) {
-            return;
+        let marked = self.alerts.marked.get(&channel);
+        if newest.is_empty() || marked.is_some_and(|marked| compare(&newest, marked).is_le()) {
+            return None;
         }
-        if let Some(service) = &self.service {
-            service.mark_read(channel.clone(), newest.clone());
+        // Kept even when it was read already, so making it unread elsewhere lasts while it is open.
+        self.alerts.marked.insert(channel.clone(), newest.clone());
+        if !new {
+            return None;
         }
         self.alerts.take_down(|shown, _| shown == channel);
-        self.alerts.marked.insert(channel, newest);
+        Some((channel, newest))
     }
 
     pub fn on_notice(&mut self, attempt: Attempt, notice: Notice) {

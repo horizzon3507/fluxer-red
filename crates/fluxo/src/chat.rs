@@ -24,6 +24,8 @@ pub struct Chat {
     pub at_end: bool,
     /// The page has everything up to now, as far as the app knows.
     pub fresh: bool,
+    /// The newest message a fresh page covers, even if it was deleted. Set when the page is asked for.
+    pub covers: Option<String>,
     /// Messages with their spoilers open.
     pub revealed: Vec<String>,
 }
@@ -66,6 +68,7 @@ impl Chat {
             first_row: 0,
             at_end: true,
             fresh: false,
+            covers: None,
             revealed: Vec::new(),
         }
     }
