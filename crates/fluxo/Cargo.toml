@@ -11,5 +11,10 @@ description = "A cross-platform Fluxer client"
 tooling = ["rune/tooling"]
 
 [dependencies]
+fluxo-net.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
+
+[dev-dependencies]
+fluxo-mock.workspace = true
+serde_json.workspace = true

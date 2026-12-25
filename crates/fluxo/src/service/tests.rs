@@ -1,0 +1,135 @@
+use std::sync::mpsc::{Receiver, channel};
+
+use fluxo_mock::Mock;
+use serde_json::json;
+
+use super::*;
+
+struct Bench {
+    mock: Mock,
+    service: Service,
+    answers: Receiver<(Attempt, Answer)>,
+}
+
+impl Bench {
+    fn new() -> Self {
+        let mock = Mock::start();
+        let (send, answers) = channel();
+        let report: Report = Arc::new(move |attempt, answer| {
+            let _ = send.send((attempt, answer));
+        });
+        let mut service = Service::new(mock.address().into(), Credentials::memory(), report);
+        service.work.poll = Duration::from_millis(5);
+        Self {
+            mock,
+            service,
+            answers,
+        }
+    }
+
+    fn next(&self) -> Answer {
+        self.answers
+            .recv_timeout(Duration::from_secs(10))
+            .expect("an answer")
+            .1
+    }
+
+    fn login_until_code(&mut self) {
+        self.service.sign_in(Attempt(1));
+        assert!(matches!(self.next(), Answer::Code { .. }));
+    }
+
+    fn restore(&self) -> Answer {
+        self.service.restore(Attempt(2));
+        self.next()
+    }
+
+    fn wait_for(&self, what: impl Fn(&Mock) -> bool) {
+        let start = Instant::now();
+        while !what(&self.mock) {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+#[test]
+fn an_approved_login_is_there_on_the_next_launch_until_signing_out() {
+    let mut bench = Bench::new();
+    assert_eq!(bench.restore(), Answer::NothingSaved);
+    bench.login_until_code();
+    bench.mock.settle_login("completed");
+    let Answer::SignedIn(account) = bench.next() else {
+        panic!("the login should work");
+    };
+    assert!(account.saved);
+    assert_eq!(bench.restore(), Answer::SignedIn(account.clone()));
+
+    bench.service.sign_out(account.token);
+    bench.wait_for(|mock| mock.sessions() == 0);
+    assert_eq!(bench.restore(), Answer::NothingSaved);
+}
+
+#[test]
+fn a_revoked_login_is_forgotten() {
+    let mut bench = Bench::new();
+    bench.login_until_code();
+    bench.mock.settle_login("completed");
+    bench.next();
+    bench.mock.revoke_all();
+    assert_eq!(bench.restore(), Answer::Failed(Problem::Revoked));
+    assert_eq!(bench.restore(), Answer::NothingSaved);
+}
+
+#[test]
+fn a_failing_server_does_not_lose_the_saved_login() {
+    let mut bench = Bench::new();
+    bench.login_until_code();
+    bench.mock.settle_login("completed");
+    bench.next();
+    bench.mock.refuse(Some((503, json!({}))));
+    assert_eq!(bench.restore(), Answer::Unconfirmed);
+    bench.mock.refuse(None);
+    assert!(matches!(bench.restore(), Answer::SignedIn(_)));
+}
+
+#[test]
+fn a_login_waits_out_a_failing_server() {
+    let mut bench = Bench::new();
+    bench.login_until_code();
+    bench.mock.refuse(Some((503, json!({}))));
+    thread::sleep(Duration::from_millis(50));
+    bench.mock.refuse(None);
+    bench.mock.settle_login("completed");
+    assert!(matches!(bench.next(), Answer::SignedIn(_)));
+}
+
+#[test]
+fn each_failed_login_says_why() {
+    for (status, problem) in [("denied", Problem::Denied), ("expired", Problem::Expired)] {
+        let mut bench = Bench::new();
+        bench.login_until_code();
+        bench.mock.settle_login(status);
+        assert_eq!(bench.next(), Answer::Failed(problem));
+    }
+    let mut bench = Bench::new();
+    bench.login_until_code();
+    bench
+        .mock
+        .refuse(Some((400, json!({ "code": "INVALID_HANDOFF_CODE" }))));
+    assert_eq!(bench.next(), Answer::Failed(Problem::Blocked));
+}
+
+#[test]
+fn cancelling_withdraws_the_code_and_reports_nothing() {
+    let mut bench = Bench::new();
+    bench.login_until_code();
+    bench.service.cancel();
+    bench.wait_for(|mock| mock.open_logins() == 0);
+    assert!(
+        bench
+            .answers
+            .recv_timeout(Duration::from_millis(50))
+            .is_err()
+    );
+}

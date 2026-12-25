@@ -190,8 +190,11 @@ dependencies = [
 name = "fluxo"
 version = "0.1.0"
 dependencies = [
+ "fluxo-mock",
+ "fluxo-net",
  "rune",
  "rune-kit",
+ "serde_json",
 ]
 
 [[package]]
