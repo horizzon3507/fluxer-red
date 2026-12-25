@@ -10,7 +10,7 @@ use rune_kit::{CopyButtonState, Kit, shell::is_sidebar_toggle};
 
 use crate::{
     alerts::Alerts,
-    chat::{self, Chat, find_channel},
+    chat::{self, Chat, RecentChats, find_channel},
     compose::{self, Desk},
     home::{self, Home},
     login,
@@ -25,6 +25,8 @@ pub struct State {
     pub home: Home,
     /// The open channel, if there is one with messages.
     pub chat: Option<Chat>,
+    /// Recently visited channels kept in memory for instant reopening.
+    pub recent: RecentChats,
     pub desk: Desk,
     pub people: People,
     pub alerts: Alerts,
@@ -42,6 +44,7 @@ impl State {
             session: Session::SignedOut { problem: None },
             home: Home::new(),
             chat: None,
+            recent: RecentChats::default(),
             desk: Desk::default(),
             people: People::new(),
             alerts: Alerts::default(),
@@ -78,6 +81,7 @@ impl State {
         let effects = self.session.step(&mut self.seq, event);
         if !matches!(self.session, Session::SignedIn { .. }) {
             self.home.forget();
+            self.recent.clear();
             self.desk = Desk::default();
             self.people.forget();
             self.alerts.forget();
@@ -141,12 +145,23 @@ impl State {
             return;
         };
         let (token, me) = (account.token.clone(), account.user.id.clone());
-        self.chat = open.map(|channel| Chat::new(self.seq.next(), channel));
+        if let Some(previous) = self.chat.take() {
+            self.recent.save(previous);
+        }
+        self.chat = open.map(|channel| {
+            let attempt = self.seq.next();
+            match self.recent.take(&channel) {
+                Some(cached) => Chat::from_cached(attempt, channel, cached),
+                None => Chat::new(attempt, channel),
+            }
+        });
         if let Some(chat) = &self.chat {
             self.desk.open(&chat.channel);
             // Coming back to a channel reads it again, even if another session made it unread.
             self.alerts.reopen(&chat.channel);
         }
+        self.apply_pending();
+        self.show_pictures();
         self.note_covered();
         match (&mut self.service, &self.chat) {
             (Some(service), Some(chat)) => {
@@ -836,5 +851,63 @@ mod tests {
         assert_eq!(channel(&rt).as_deref(), Some("200"));
         press(&mut rt, "sign-out");
         assert_eq!(channel(&rt), None);
+    }
+
+    #[test]
+    fn a_recent_channel_reopens_without_waiting() {
+        let mut rt = reading(1);
+        let original_len = rt.state.chat.as_ref().unwrap().page().unwrap().messages.len();
+        assert!(rt.presented("60").is_some());
+
+        // Switching to another channel caches the previous one.
+        rt.update(|s, tx| s.go_to_channel("200", tx));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.recent.contains("102"));
+        assert!(rt.state.chat.as_ref().unwrap().page().is_none());
+
+        // Returning shows the cached messages immediately without waiting for RoomNews::Page.
+        rt.update(|s, tx| s.go_to_channel("102", tx));
+        rt.frame(1.0 / 60.0);
+        let chat = rt.state.chat.as_ref().unwrap();
+        assert_eq!(chat.channel, "102");
+        assert_eq!(chat.page().unwrap().messages.len(), original_len);
+        assert!(!chat.fresh);
+        assert!(rt.presented("60").is_some());
+
+        // A later refresh still updates the page and marks it fresh.
+        let mut refreshed = numbered(1);
+        refreshed.messages.push(chat::sample("61", "Chegou agora"));
+        rt.update(move |s, tx| tell(s, tx, RoomNews::Page(refreshed)));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.state.chat.as_ref().unwrap().fresh);
+        assert_eq!(
+            rt.state.chat.as_ref().unwrap().page().unwrap().messages.len(),
+            original_len + 1
+        );
+    }
+
+    #[test]
+    fn recent_channel_cache_is_bounded_and_cleared_on_sign_out() {
+        let mut cache = RecentChats::default();
+        let mut seq = Seq::new();
+        for i in 0..(chat::RECENT_LIMIT + 3) {
+            let mut c = Chat::new(seq.next(), format!("ch-{i}"));
+            c.on(RoomNews::Page(Page {
+                messages: vec![chat::sample(&i.to_string(), "Oi")],
+                more: false,
+            }));
+            cache.save(c);
+        }
+        assert_eq!(cache.len(), chat::RECENT_LIMIT);
+        assert!(!cache.contains("ch-0"));
+        assert!(!cache.contains("ch-2"));
+        assert!(cache.contains("ch-3"));
+        assert!(cache.contains(&format!("ch-{}", chat::RECENT_LIMIT + 2)));
+
+        let mut rt = reading(1);
+        rt.update(|s, tx| s.go_to_channel("200", tx));
+        assert!(rt.state.recent.contains("102"));
+        press(&mut rt, "sign-out");
+        assert_eq!(rt.state.recent.len(), 0);
     }
 }

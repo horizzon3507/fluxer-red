@@ -14,6 +14,59 @@ use crate::{alerts::compare, app::State, compose, login, message};
 
 /// How close to the first message the next page starts to load.
 const NEAR: usize = 8;
+/// How many recently visited channels keep their messages in memory for instant reopen.
+pub const RECENT_LIMIT: usize = 16;
+
+/// What is kept of a recently visited channel so returning to it shows messages immediately.
+pub struct CachedChat {
+    pub page: Page,
+    pub revealed: Vec<String>,
+}
+
+/// Bounded LRU cache of recently visited channels (most recent at the back).
+#[derive(Default)]
+pub struct RecentChats {
+    entries: Vec<(String, CachedChat)>,
+}
+
+impl RecentChats {
+    pub fn save(&mut self, chat: Chat) {
+        let Loaded::Ready { page, .. } = chat.page else {
+            return;
+        };
+        self.entries.retain(|(id, _)| *id != chat.channel);
+        self.entries.push((
+            chat.channel,
+            CachedChat {
+                page,
+                revealed: chat.revealed,
+            },
+        ));
+        if self.entries.len() > RECENT_LIMIT {
+            let extra = self.entries.len() - RECENT_LIMIT;
+            self.entries.drain(..extra);
+        }
+    }
+
+    pub fn take(&mut self, channel: &str) -> Option<CachedChat> {
+        let pos = self.entries.iter().position(|(id, _)| id == channel)?;
+        Some(self.entries.remove(pos).1)
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    #[cfg(test)]
+    pub fn contains(&self, channel: &str) -> bool {
+        self.entries.iter().any(|(id, _)| id == channel)
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
 
 /// What the app has of one channel.
 pub struct Chat {
@@ -74,6 +127,23 @@ impl Chat {
             fresh: false,
             covers: None,
             revealed: Vec::new(),
+        }
+    }
+
+    pub fn from_cached(attempt: Attempt, channel: String, cached: CachedChat) -> Self {
+        Self {
+            attempt,
+            channel,
+            page: Loaded::Ready {
+                page: cached.page,
+                stale: false,
+            },
+            older: Older::Idle,
+            rows: 0..0,
+            at_end: true,
+            fresh: false,
+            covers: None,
+            revealed: cached.revealed,
         }
     }
 
