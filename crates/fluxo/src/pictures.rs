@@ -216,20 +216,16 @@ fn picture(s: &State, file: &File, k: &Kit) -> El {
         Some(Picture::Failed) => {
             // A small image has no room for words.
             let id = file.id.clone();
-            row()
+            let again = Button::new("Tentar de novo")
+                .on_press(move |s: &mut State, _: &mut Tx| s.load_again(&id))
+                .build(k)
+                .key("load-again");
+            col()
                 .key(format!("file-{}", file.id))
                 .w_full()
-                .gap(8.0)
-                .items_center()
+                .gap(4.0)
                 .child(name(&format!("Não deu para carregar {}", file.name), k))
-                .child(
-                    Button::new("Tentar de novo")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(move |s: &mut State, _: &mut Tx| s.load_again(&id))
-                        .build(k)
-                        .key("load-again"),
-                )
-                .child(open(file, k))
+                .child(row().gap(8.0).child(again).child(open(file, k)))
         }
         _ => frame
             .role("img")
