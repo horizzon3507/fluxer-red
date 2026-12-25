@@ -1,7 +1,7 @@
 //! Community icons, user avatars, and role colors, with a bounded in-memory cache.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
 };
 
@@ -133,22 +133,28 @@ impl State {
 
     fn needed_assets(&self) -> Vec<Asset> {
         let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut push = |asset: Asset| {
+            if out.len() < MAX_COUNT && seen.insert(asset.clone()) {
+                out.push(asset);
+            }
+        };
         if let Session::SignedIn { account, .. } = &self.session
             && let Some(asset) = account_asset(&account.user)
         {
-            out.push(asset);
+            push(asset);
         }
         let open_community = self.directory().and_then(|d| self.home.community(d));
         if let Some(directory) = self.directory() {
             for community in &directory.communities {
                 if let Some(asset) = community_asset(community) {
-                    out.push(asset);
+                    push(asset);
                 }
             }
             for channel in &directory.direct {
                 for person in &channel.people {
                     if let Some(asset) = person_asset(person) {
-                        out.push(asset);
+                        push(asset);
                     }
                 }
             }
@@ -158,14 +164,14 @@ impl State {
         {
             for message in &page.messages {
                 if let Some(asset) = person_asset(&message.author) {
-                    out.push(asset);
+                    push(asset);
                 }
             }
         }
         if let Some(community) = open_community {
             for row in self.people.rows() {
                 if let Some(asset) = member_asset(&community.id, row) {
-                    out.push(asset);
+                    push(asset);
                 }
             }
         }
@@ -361,5 +367,41 @@ mod tests {
                 })
                 .is_some()
         );
+    }
+
+    #[test]
+    fn needed_assets_deduplicates_and_caps_at_cache_limit() {
+        let mut s = State::new();
+        let communities = (0..(MAX_COUNT + 50))
+            .map(|i| Community {
+                id: i.to_string(),
+                name: format!("c-{i}"),
+                icon: format!("ico-{i}"),
+                available: true,
+                channels: vec![],
+                colors: Default::default(),
+            })
+            .collect();
+        s.session = Session::SignedIn {
+            attempt: rune::machine::Attempt(0),
+            account: crate::session::Account {
+                user: User {
+                    id: "1".into(),
+                    username: "marina".into(),
+                    global_name: Some("Marina".into()),
+                    avatar: Some("ava-1".into()),
+                },
+                token: fluxer_red_net::Secret::new("t"),
+                saved: true,
+            },
+            link: crate::session::Link::Live(fluxer_red_net::Directory {
+                communities,
+                direct: vec![],
+            }),
+        };
+        let wanted = s.needed_assets();
+        assert_eq!(wanted.len(), MAX_COUNT);
+        let unique: HashSet<_> = wanted.iter().collect();
+        assert_eq!(unique.len(), MAX_COUNT);
     }
 }
