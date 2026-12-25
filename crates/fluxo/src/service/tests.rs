@@ -9,6 +9,7 @@ struct Bench {
     mock: Mock,
     service: Service,
     answers: Receiver<(Attempt, Answer)>,
+    rooms: Receiver<(Attempt, RoomNews)>,
 }
 
 impl Bench {
@@ -18,13 +19,19 @@ impl Bench {
         let report: Report = Arc::new(move |attempt, answer| {
             let _ = send.send((attempt, answer));
         });
-        let mut service = Service::new(mock.address().into(), Credentials::memory(), report);
+        let (send, rooms) = channel();
+        let room_report: RoomReport = Arc::new(move |attempt, news| {
+            let _ = send.send((attempt, news));
+        });
+        let address = mock.address().into();
+        let mut service = Service::new(address, Credentials::memory(), report, room_report);
         service.work.poll = Duration::from_millis(5);
         service.work.lost = Duration::from_millis(5);
         Self {
             mock,
             service,
             answers,
+            rooms,
         }
     }
 
@@ -33,6 +40,12 @@ impl Bench {
             .recv_timeout(Duration::from_secs(10))
             .expect("an answer")
             .1
+    }
+
+    fn room(&self) -> (Attempt, RoomNews) {
+        self.rooms
+            .recv_timeout(Duration::from_secs(10))
+            .expect("news of the channel")
     }
 
     fn login_until_code(&mut self) {
@@ -234,4 +247,47 @@ fn shutting_down_says_goodbye() {
     bench.service.shut_down(move || done.send(()).unwrap());
     wait.recv_timeout(Duration::from_secs(10)).unwrap();
     bench.wait_for(|mock| mock.seen().goodbyes == 1);
+}
+
+#[test]
+fn an_open_channel_follows_the_live_connection() {
+    let mut bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    let count = |news| match news {
+        RoomNews::Page(page) => page.messages.len(),
+        other => panic!("{other:?}"),
+    };
+    bench.service.follow(Attempt(1), token.clone());
+    assert!(matches!(bench.next(), Answer::Live(_)));
+    bench
+        .service
+        .open_room(Attempt(2), "102".into(), token.clone());
+    assert!(matches!(bench.room(), (Attempt(2), RoomNews::Page(_))));
+    // The first closes, so nothing else comes from it.
+    bench.service.open_room(Attempt(3), "200".into(), token);
+    let (attempt, news) = bench.room();
+    assert_eq!((attempt, count(news)), (Attempt(3), 2));
+    bench.mock.say("102", "em outro canal");
+    bench.mock.say("200", "ao vivo");
+    // The live connection may have come up after the first page, which reads it again.
+    loop {
+        let (attempt, news) = bench.room();
+        assert_eq!(attempt, Attempt(3));
+        if count(news) == 3 {
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_channel_opened_offline_comes_when_asked_again() {
+    let mut bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    bench.mock.refuse_discovery(true);
+    bench.service.open_room(Attempt(1), "200".into(), token);
+    assert!(matches!(bench.room().1, RoomNews::Failed(_)));
+    bench.mock.refuse_discovery(false);
+    bench.service.ask_room(Ask::Older);
+    bench.service.ask_room(Ask::Refresh);
+    assert!(matches!(bench.room().1, RoomNews::Page(_)));
 }

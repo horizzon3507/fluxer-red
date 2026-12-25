@@ -1,8 +1,15 @@
-use fluxo_net::{Channel, Community, Directory, Person, Secret, User};
-use rune::{AppSpec, Cx, El, KeyEvent, QuitCleanup, Tx, machine::Seq};
+use fluxo_net::{
+    Ask, Channel, Community, Directory, Message, NetError, Page, Person, RoomNews, Secret, User,
+};
+use jiff::tz::TimeZone;
+use rune::{
+    AppSpec, Cx, El, KeyEvent, QuitCleanup, Tx,
+    machine::{Attempt, Seq},
+};
 use rune_kit::{CopyButtonState, Kit, shell::is_sidebar_toggle};
 
 use crate::{
+    chat::{self, Chat, find_channel},
     home::{self, Home},
     login,
     service::Service,
@@ -12,6 +19,9 @@ use crate::{
 pub struct State {
     pub session: Session,
     pub home: Home,
+    /// The open channel, if there is one with messages.
+    pub chat: Option<Chat>,
+    pub zone: TimeZone,
     pub copied: CopyButtonState,
     seq: Seq,
     /// Not there in tests and headless runs, which never use the network.
@@ -23,6 +33,8 @@ impl State {
         Self {
             session: Session::SignedOut { problem: None },
             home: Home::new(),
+            chat: None,
+            zone: TimeZone::system(),
             copied: CopyButtonState::new(),
             seq: Seq::new(),
             service: None,
@@ -62,6 +74,75 @@ impl State {
                 Effect::SignOut(token) => service.sign_out(token),
                 Effect::Open(_) => {}
             }
+        }
+        self.follow_home();
+    }
+
+    pub fn directory(&self) -> Option<&Directory> {
+        match &self.session {
+            Session::SignedIn {
+                link: Link::Live(directory) | Link::Lost(directory),
+                ..
+            } => Some(directory),
+            _ => None,
+        }
+    }
+
+    /// Opens the messages of the channel on the screen, or closes them if there is none.
+    pub fn follow_home(&mut self) {
+        let open = self
+            .directory()
+            .and_then(|directory| self.home.channel(directory))
+            .filter(|channel| home::can_open(channel))
+            .map(|channel| channel.id.clone());
+        if self.chat.as_ref().map(|chat| &chat.channel) == open.as_ref() {
+            return;
+        }
+        let Session::SignedIn { account, .. } = &self.session else {
+            self.chat = None;
+            if let Some(service) = &mut self.service {
+                service.close_room();
+            }
+            return;
+        };
+        let token = account.token.clone();
+        self.chat = open.map(|channel| Chat::new(self.seq.next(), channel));
+        match (&mut self.service, &self.chat) {
+            (Some(service), Some(chat)) => {
+                service.open_room(chat.attempt, chat.channel.clone(), token);
+            }
+            (Some(service), None) => service.close_room(),
+            _ => {}
+        }
+    }
+
+    pub fn on_room(&mut self, attempt: Attempt, news: RoomNews, tx: &mut Tx) {
+        if let Some(chat) = &mut self.chat
+            && chat.attempt == attempt
+        {
+            if matches!(news, RoomNews::Older(_))
+                && let Some(message) = chat.reading_place()
+            {
+                tx.keep_on_screen(message);
+            }
+            chat.on(news);
+        }
+    }
+
+    pub fn ask(&self, ask: Ask) {
+        if let Some(service) = &self.service {
+            service.ask_room(ask);
+        }
+    }
+
+    pub fn go_to_channel(&mut self, id: &str) {
+        let found = self
+            .directory()
+            .and_then(|directory| find_channel(directory, id));
+        if let Some((community, _)) = found {
+            let community = community.map(str::to_owned);
+            self.home.open(community, id.to_owned());
+            self.follow_home();
         }
     }
 }
@@ -125,6 +206,26 @@ pub fn spec() -> AppSpec<State> {
                 s.home.go_to(Some("10".into()));
                 s.home.open(Some("10".into()), "102".into());
             }),
+            ("chat", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+            }),
+            ("chat-loading", |s| {
+                in_channel(s);
+                s.chat = Some(Chat::new(s.seq.next(), "102".into()));
+            }),
+            ("chat-failed", |s| {
+                in_channel(s);
+                let mut chat = Chat::new(s.seq.next(), "102".into());
+                chat.on(RoomNews::Failed(NetError::Unreachable(String::new())));
+                s.chat = Some(chat);
+            }),
+            ("chat-stale", |s| {
+                in_channel(s);
+                let mut chat = sample_chat(chat::samples());
+                chat.on(RoomNews::Failed(NetError::Unreachable(String::new())));
+                s.chat = Some(chat);
+            }),
             ("connecting", |s| {
                 signed_in(s, "Marina", true, Link::Connecting)
             }),
@@ -143,6 +244,20 @@ pub fn spec() -> AppSpec<State> {
         ],
         ..AppSpec::new("Fluxo", (1080.0, 720.0), State::new, view)
     }
+}
+
+fn in_channel(s: &mut State) {
+    signed_in(s, "Marina", true, Link::Live(directory()));
+    s.home.open(Some("10".into()), "102".into());
+}
+
+fn sample_chat(messages: Vec<Message>) -> Chat {
+    let mut chat = Chat::new(Attempt(0), "102".into());
+    chat.on(RoomNews::Page(Page {
+        messages,
+        more: false,
+    }));
+    chat
 }
 
 fn failed(s: &mut State, problem: Problem) {
@@ -394,5 +509,96 @@ mod tests {
             rt.frame(1.0 / 60.0);
         }
         panic!("no community opened");
+    }
+
+    /// A channel with messages from `first` to 60 on the screen.
+    fn reading(first: usize) -> Runtime<State> {
+        let mut state = State::new();
+        in_channel(&mut state);
+        state.chat = Some(sample_chat(vec![]));
+        let mut rt = Runtime::new(state, view, (1080.0, 720.0), Env::new(true, 2.0));
+        rt.update(move |s, tx| tell(s, tx, RoomNews::Page(numbered(first))));
+        settle(&mut rt);
+        rt
+    }
+
+    fn tell(s: &mut State, tx: &mut Tx, news: RoomNews) {
+        let attempt = s.chat.as_ref().unwrap().attempt;
+        s.on_room(attempt, news, tx);
+    }
+
+    fn numbered(first: usize) -> Page {
+        let messages = (first..=60)
+            .map(|i| chat::sample(&i.to_string(), &format!("Mensagem {i}")))
+            .collect();
+        Page {
+            messages,
+            more: first > 1,
+        }
+    }
+
+    fn settle(rt: &mut Runtime<State>) {
+        for _ in 0..90 {
+            rt.frame(1.0 / 60.0);
+        }
+    }
+
+    fn at(rt: &Runtime<State>, key: &str) -> f32 {
+        rt.find(key).unwrap_or_else(|| panic!("{key} is drawn")).1
+    }
+
+    #[test]
+    fn a_channel_opens_at_its_end_and_follows_it() {
+        let mut rt = reading(1);
+        assert!(at(&rt, "60") < 720.0);
+        assert!(rt.find("1").is_none());
+        rt.update(|s, tx| {
+            let mut page = numbered(1);
+            page.messages.push(chat::sample("61", "Nova"));
+            tell(s, tx, RoomNews::Page(page));
+        });
+        settle(&mut rt);
+        assert!(at(&rt, "61") < 720.0);
+        assert!(rt.find("jump").is_none());
+    }
+
+    #[test]
+    fn older_messages_load_near_the_top_without_moving_the_page() {
+        let mut rt = reading(30);
+        for _ in 0..40 {
+            rt.wheel(700.0, 300.0, 120.0);
+            rt.frame(1.0 / 60.0);
+        }
+        settle(&mut rt);
+        assert!(rt.find("jump").is_some());
+        let before = at(&rt, "36");
+        rt.update(|s, tx| tell(s, tx, RoomNews::Older(numbered(1))));
+        rt.frame(1.0 / 60.0);
+        assert!((at(&rt, "36") - before).abs() < 1.0);
+        settle(&mut rt);
+        assert!((at(&rt, "36") - before).abs() < 1.0);
+        press(&mut rt, "jump");
+        settle(&mut rt);
+        assert!(at(&rt, "60") < 720.0);
+    }
+
+    #[test]
+    fn the_page_follows_the_channel_on_the_screen() {
+        let mut rt = at_home();
+        let channel = |rt: &Runtime<State>| rt.state.chat.as_ref().map(|c| c.channel.clone());
+        press(&mut rt, "channel-200");
+        assert_eq!(channel(&rt).as_deref(), Some("200"));
+        let old = rt.state.chat.as_ref().unwrap().attempt;
+        press(&mut rt, "community-10");
+        assert_eq!(channel(&rt), None);
+        press(&mut rt, "channel-102");
+        rt.update(move |s, tx| s.on_room(old, RoomNews::Page(numbered(1)), tx));
+        assert!(rt.state.chat.as_ref().unwrap().page().is_none());
+        press(&mut rt, "channel-104");
+        assert_eq!(channel(&rt), None);
+        rt.update(|s, _| s.go_to_channel("200"));
+        assert_eq!(channel(&rt).as_deref(), Some("200"));
+        press(&mut rt, "sign-out");
+        assert_eq!(channel(&rt), None);
     }
 }

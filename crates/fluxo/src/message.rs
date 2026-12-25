@@ -1,0 +1,457 @@
+//! One message in the list.
+
+use std::ops::Range;
+
+use fluxo_net::{Block, BlockKind, Message, Person, Reply, Run, RunKind};
+use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
+use rune::{El, Link, Span, Tx, col, el, rich, row, text};
+use rune_kit::Kit;
+
+use crate::{app::State, chat::find_channel, home};
+
+const FACE: f32 = 36.0;
+/// Messages of the same person closer than this share a header.
+const TOGETHER: i64 = 7 * 60;
+const DEFAULT: u64 = 0;
+const REPLY: u64 = 19;
+
+pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> El {
+    let time = local(message, &s.zone);
+    let earlier = before.and_then(|m| local(m, &s.zone));
+    let new_day = match (&time, &earlier) {
+        (Some(time), Some(earlier)) => time.date() != earlier.date(),
+        _ => before.is_none(),
+    };
+    let normal = |m: &Message| matches!(m.kind, DEFAULT | REPLY);
+    let goes_on = !new_day
+        && message.reply.is_none()
+        && normal(message)
+        && before.is_some_and(|m| normal(m) && m.author.id == message.author.id)
+        && matches!((&time, &earlier), (Some(time), Some(earlier))
+            if time.timestamp().as_second() - earlier.timestamp().as_second() < TOGETHER);
+
+    let mut out = col().w_full().role("listitem");
+    if new_day && let Some(time) = &time {
+        let today = Timestamp::now().to_zoned_datetime(s.zone.clone()).date();
+        out = out.child(day(&day_name(time.date(), today), k));
+    }
+    let clock = time.as_ref().map(clock).unwrap_or_default();
+    if !normal(message) {
+        return out.child(
+            row()
+                .w_full()
+                .gap(12.0)
+                .px(16.0)
+                .pt(12.0)
+                .pl(16.0 + FACE + 12.0)
+                .child(
+                    text(format!("{} · {clock}", system(message)))
+                        .key("system")
+                        .font(k.ty.ui)
+                        .color(k.c.text_muted)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
+                ),
+        );
+    }
+
+    let mut words = col().grow(1.0).min_w(0.0).gap(4.0);
+    if let Some(reply) = &message.reply {
+        words = words.child(answered(reply, k));
+    }
+    let author = display_name(&message.author);
+    if !goes_on {
+        words = words.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    text(author.to_owned())
+                        .key("author")
+                        .font(k.ty.body_medium)
+                        .color(k.c.text_base)
+                        .truncate(),
+                )
+                .child(
+                    text(clock)
+                        .key("time")
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .shrink_by(0.0),
+                ),
+        );
+    }
+    let blocks = message.blocks.iter().enumerate();
+    words = words.children(blocks.map(|(i, b)| block(s, message, b, k).key(format!("block-{i}"))));
+    for name in &message.files {
+        words = words.child(faint(&format!("Anexo: {name}"), k));
+    }
+    if message.blocks.is_empty() && message.files.is_empty() {
+        words = words.child(faint(
+            "O Fluxo ainda não mostra o que há nesta mensagem.",
+            k,
+        ));
+    }
+    if message.edited {
+        words = words.child(
+            text("editada")
+                .key("edited")
+                .font(k.ty.small)
+                .color(k.c.text_muted),
+        );
+    }
+    let side = if goes_on {
+        el().w(FACE).shrink_by(0.0)
+    } else {
+        face(author, k)
+    };
+    out.child(
+        row()
+            .w_full()
+            .gap(12.0)
+            .px(16.0)
+            .pt(if goes_on { 4.0 } else { 14.0 })
+            .child(side)
+            .child(words),
+    )
+}
+
+fn face(name: &str, k: &Kit) -> El {
+    col()
+        .w(FACE)
+        .h(FACE)
+        .shrink_by(0.0)
+        .center()
+        .radius(FACE / 2.0)
+        .fill(k.c.bg_deep)
+        .border(1.0, k.c.border_base)
+        .a11y_hidden()
+        .child(
+            text(home::initials(name))
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
+}
+
+fn day(name: &str, k: &Kit) -> El {
+    let line = || el().grow(1.0).h(1.0).fill(k.c.border_muted);
+    row()
+        .key("day")
+        .w_full()
+        .items_center()
+        .gap(12.0)
+        .px(16.0)
+        .pt(18.0)
+        .child(line())
+        .child(text(name.to_owned()).font(k.ty.small).color(k.c.text_muted))
+        .child(line())
+}
+
+fn answered(reply: &Reply, k: &Kit) -> El {
+    let words = if reply.id.is_empty() {
+        "Respondeu a uma mensagem apagada".to_owned()
+    } else if reply.text.is_empty() {
+        format!("Respondeu a {}", display_name(&reply.author))
+    } else {
+        format!(
+            "Respondeu a {}: {}",
+            display_name(&reply.author),
+            reply.text
+        )
+    };
+    text(words)
+        .key("reply")
+        .font(k.ty.ui)
+        .color(k.c.text_muted)
+        .w_full()
+        .truncate()
+}
+
+fn faint(words: &str, k: &Kit) -> El {
+    text(words.to_owned())
+        .font(k.ty.ui)
+        .color(k.c.text_muted)
+        .wrap()
+}
+
+fn block(s: &State, message: &Message, block: &Block, k: &Kit) -> El {
+    let words = runs(s, message, &block.runs, k);
+    let indent = 18.0 * block.level as f32;
+    match block.kind {
+        BlockKind::Text => words.font(k.ty.body),
+        BlockKind::Heading => {
+            let size = [22.0, 18.0, 16.0][(block.level.clamp(1, 3) - 1) as usize];
+            let mut font = k.ty.body_medium;
+            font.size = size;
+            words.font(font.lh(size * 1.35)).role("heading")
+        }
+        BlockKind::Small => words.font(k.ty.small).color(k.c.text_muted),
+        BlockKind::Quote => row()
+            .w_full()
+            .gap(10.0)
+            .child(
+                el().w(3.0)
+                    .radius(1.5)
+                    .fill(k.c.border_strong)
+                    .self_stretch(),
+            )
+            .child(words.font(k.ty.body).grow(1.0).min_w(0.0)),
+        BlockKind::Item => {
+            let marker = if block.marker.is_empty() {
+                "•"
+            } else {
+                &block.marker
+            };
+            row()
+                .w_full()
+                .gap(8.0)
+                .pl(4.0 + indent)
+                .child(
+                    text(marker.to_owned())
+                        .font(k.ty.body)
+                        .color(k.c.text_muted)
+                        .shrink_by(0.0),
+                )
+                .child(words.font(k.ty.body).grow(1.0).min_w(0.0))
+        }
+        BlockKind::Code => {
+            let code = block.runs.iter().map(|run| run.text.as_str());
+            col()
+                .w_full()
+                .padding(10.0)
+                .radius(k.radius.md)
+                .fill(k.c.bg_deep)
+                .border(1.0, k.c.border_muted)
+                .child(
+                    text(code.collect::<String>())
+                        .font(k.ty.mono)
+                        .color(k.c.text_base)
+                        .w_full()
+                        .wrap()
+                        .selectable(true),
+                )
+        }
+    }
+}
+
+/// What a press on part of a message does. It goes through the text as a string.
+enum Press<'a> {
+    Open(&'a str),
+    Reveal(&'a str),
+    GoTo(&'a str),
+}
+
+impl<'a> Press<'a> {
+    fn write(&self) -> String {
+        match self {
+            Self::Open(url) => format!("open {url}"),
+            Self::Reveal(message) => format!("reveal {message}"),
+            Self::GoTo(channel) => format!("go {channel}"),
+        }
+    }
+
+    fn read(id: &'a str) -> Option<Self> {
+        let (kind, target) = id.split_once(' ')?;
+        match kind {
+            "open" => Some(Self::Open(target)),
+            "reveal" => Some(Self::Reveal(target)),
+            "go" => Some(Self::GoTo(target)),
+            _ => None,
+        }
+    }
+}
+
+fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit) -> El {
+    let revealed = s
+        .chat
+        .as_ref()
+        .is_some_and(|chat| chat.revealed.contains(&message.id));
+    let mut words = String::new();
+    let mut spans = Vec::new();
+    let mut links = Vec::new();
+    let mut strikes = Vec::new();
+    let mut hiding = false;
+    for run in runs {
+        let start = words.len();
+        if run.is(Run::SPOILER) && !revealed {
+            // Styles inside a spoiler split it, but it is still one.
+            if !hiding {
+                words.push_str("mostrar spoiler");
+                let range = start..words.len();
+                spans.push(span(&range).color(k.c.text_muted).bg(k.c.bg_deep, 3.0));
+                let press = Press::Reveal(&message.id).write();
+                links.push(Link::new(range, press).role("button"));
+            }
+            hiding = true;
+            continue;
+        }
+        hiding = false;
+        let place = match run.kind {
+            RunKind::Channel => s
+                .directory()
+                .and_then(|directory| find_channel(directory, &run.target)),
+            _ => None,
+        };
+        match run.kind {
+            RunKind::User => words.push_str(&format!("@{}", person(message, &run.target))),
+            RunKind::Role => words.push_str("@cargo"),
+            RunKind::Channel => match place {
+                Some((community, channel)) => {
+                    words.push_str(&home::channel_name(channel, community.is_some()));
+                }
+                None => words.push_str("#canal desconhecido"),
+            },
+            _ => words.push_str(&run.text),
+        }
+        let range = start..words.len();
+        let mut style = span(&range);
+        if run.is(Run::STRONG) {
+            style = style.bold();
+        }
+        if run.is(Run::EMPHASIS) {
+            style = style.italic();
+        }
+        if run.is(Run::UNDERLINE) {
+            style.underline = Some(k.c.text_base);
+        }
+        if run.is(Run::CODE) {
+            style = style.mono().bg(k.c.bg_deep, 3.0);
+        }
+        if run.is(Run::STRIKE) {
+            strikes.push((range.start, range.end, None));
+        }
+        match run.kind {
+            RunKind::Plain | RunKind::Emoji => {}
+            RunKind::Link => {
+                style = style.color(k.c.text_accent);
+                style.underline = Some(k.c.text_accent);
+                let press = Press::Open(&run.target).write();
+                let link = Link::new(range, press).href(run.target.as_str());
+                // A name can say one address and go to another.
+                links.push(if run.text == run.target {
+                    link
+                } else {
+                    link.help(run.target.as_str())
+                });
+            }
+            RunKind::User | RunKind::Role | RunKind::Everyone | RunKind::Channel => {
+                style = style.color(k.c.text_accent).weight(500.0);
+                if place.is_some_and(|(_, channel)| home::can_open(channel)) {
+                    links.push(Link::new(range, Press::GoTo(&run.target).write()));
+                }
+            }
+        }
+        spans.push(style);
+    }
+    let mut out = rich(words, spans)
+        .color(k.c.text_base)
+        .w_full()
+        .selectable(true)
+        .strikes(strikes);
+    for link in links {
+        out = out.link(link);
+    }
+    out.on_link(|s: &mut State, id, tx: &mut Tx| match Press::read(id) {
+        Some(Press::Open(url)) => {
+            let _ = tx.open_url(url);
+        }
+        Some(Press::Reveal(message)) => {
+            if let Some(chat) = &mut s.chat {
+                chat.revealed.push(message.to_owned());
+            }
+        }
+        Some(Press::GoTo(channel)) => s.go_to_channel(channel),
+        None => {}
+    })
+}
+
+fn span(range: &Range<usize>) -> Span {
+    Span::new(range.start, range.end)
+}
+
+fn person<'a>(message: &'a Message, id: &str) -> &'a str {
+    let known = message.people.iter().find(|p| p.id == id);
+    known.map_or("pessoa desconhecida", display_name)
+}
+
+fn display_name(person: &Person) -> &str {
+    if person.name.is_empty() {
+        "pessoa desconhecida"
+    } else {
+        &person.name
+    }
+}
+
+/// What a system message says.
+fn system(message: &Message) -> String {
+    let author = display_name(&message.author);
+    let other = message
+        .people
+        .first()
+        .filter(|person| person.id != message.author.id)
+        .map(display_name);
+    match (message.kind, other) {
+        (1, Some(other)) => format!("{author} adicionou {other}"),
+        (1, None) => format!("{author} entrou na conversa"),
+        (2, Some(other)) => format!("{author} removeu {other}"),
+        (2, None) => format!("{author} saiu da conversa"),
+        (3, _) => format!("{author} começou uma chamada"),
+        (4, _) => format!("{author} mudou o nome da conversa"),
+        (5, _) => format!("{author} mudou o ícone da conversa"),
+        (6, _) => format!("{author} fixou uma mensagem"),
+        (7, _) => format!("{author} entrou na comunidade"),
+        (12, _) => format!("{author} fez o canal seguir um canal de anúncios"),
+        (18, _) => format!("{author} criou um tópico"),
+        _ => "O Fluxo ainda não mostra este tipo de mensagem".into(),
+    }
+}
+
+fn local(message: &Message, zone: &TimeZone) -> Option<ZonedDateTime> {
+    let time: Timestamp = message.time.parse().ok()?;
+    Some(time.to_zoned_datetime(zone.clone()))
+}
+
+fn clock(time: &ZonedDateTime) -> String {
+    format!("{:02}:{:02}", time.hour(), time.minute())
+}
+
+fn day_name(day: Date, today: Date) -> String {
+    const MONTHS: [&str; 12] = [
+        "janeiro",
+        "fevereiro",
+        "março",
+        "abril",
+        "maio",
+        "junho",
+        "julho",
+        "agosto",
+        "setembro",
+        "outubro",
+        "novembro",
+        "dezembro",
+    ];
+    if day == today {
+        return "Hoje".into();
+    }
+    if day.tomorrow().is_ok_and(|next| next == today) {
+        return "Ontem".into();
+    }
+    let month = MONTHS[(day.month() - 1) as usize];
+    format!("{} de {month} de {}", day.day(), day.year())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::civil::date;
+
+    #[test]
+    fn days_have_names() {
+        let today = date(2027, 1, 1);
+        assert_eq!(day_name(today, today), "Hoje");
+        assert_eq!(day_name(date(2026, 12, 31), today), "Ontem");
+        assert_eq!(day_name(date(2026, 3, 2), today), "2 de março de 2026");
+    }
+}
