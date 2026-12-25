@@ -9,12 +9,13 @@ use rune::{
 use rune_kit::{CopyButtonState, Kit, shell::is_sidebar_toggle};
 
 use crate::{
+    alerts::Alerts,
     chat::{self, Chat, find_channel},
     compose::{self, Desk},
     home::{self, Home},
     login,
     service::{Service, Write},
-    session::{Account, Effect, Event, Link, Problem, Session},
+    session::{Account, Answer, Effect, Event, Link, Problem, Session},
 };
 
 pub struct State {
@@ -23,11 +24,12 @@ pub struct State {
     /// The open channel, if there is one with messages.
     pub chat: Option<Chat>,
     pub desk: Desk,
+    pub alerts: Alerts,
     pub zone: TimeZone,
     pub copied: CopyButtonState,
     seq: Seq,
     /// Not there in tests and headless runs, which never use the network.
-    service: Option<Service>,
+    pub service: Option<Service>,
 }
 
 impl State {
@@ -37,6 +39,7 @@ impl State {
             home: Home::new(),
             chat: None,
             desk: Desk::default(),
+            alerts: Alerts::default(),
             zone: TimeZone::system(),
             copied: CopyButtonState::new(),
             seq: Seq::new(),
@@ -56,10 +59,14 @@ impl State {
     }
 
     pub fn on(&mut self, event: Event, tx: &mut Tx) {
+        if let (Event::Answer(_, Answer::Down), Some(chat)) = (&event, &mut self.chat) {
+            chat.fresh = false;
+        }
         let effects = self.session.step(&mut self.seq, event);
         if !matches!(self.session, Session::SignedIn { .. }) {
             self.home.forget();
             self.desk = Desk::default();
+            self.alerts.forget();
         }
         for effect in effects {
             if let Effect::Open(page) = &effect {
@@ -80,6 +87,8 @@ impl State {
             }
         }
         self.follow_home(tx);
+        self.mark_read();
+        self.drop_read_notices();
     }
 
     pub fn directory(&self) -> Option<&Directory> {
@@ -130,9 +139,13 @@ impl State {
     }
 
     pub fn on_room(&mut self, attempt: Attempt, news: RoomNews, tx: &mut Tx) {
+        let online = self.online();
         if let Some(chat) = &mut self.chat
             && chat.attempt == attempt
         {
+            if online && matches!(news, RoomNews::Page(_)) {
+                chat.fresh = true;
+            }
             if chat.page().is_none() {
                 tx.instant();
             } else if matches!(news, RoomNews::Older(_)) {
@@ -143,6 +156,7 @@ impl State {
                 }
             }
             chat.on(news);
+            self.mark_read();
         }
     }
 
@@ -254,6 +268,20 @@ pub fn spec() -> AppSpec<State> {
                 s.chat = Some(sample_chat(chat::samples()));
                 compose::sample_deletion(s);
             }),
+            ("unread", |s| {
+                let mut places = directory();
+                let channels = &mut places.communities[0].channels;
+                channels[0].unread = true;
+                (channels[3].unread, channels[3].mentions) = (true, 3);
+                places.communities[2].channels = vec![Channel {
+                    unread: true,
+                    ..channels[2].clone()
+                }];
+                (places.direct[1].unread, places.direct[1].mentions) = (true, 120);
+                signed_in(s, "Marina", true, Link::Live(places));
+                s.home.open(Some("10".into()), "102".into());
+                s.chat = Some(sample_chat(chat::samples()));
+            }),
             ("chat-loading", |s| {
                 in_channel(s);
                 s.chat = Some(Chat::new(s.seq.next(), "102".into()));
@@ -336,6 +364,10 @@ fn directory() -> Directory {
         parent: parent.into(),
         url: String::new(),
         people: vec![],
+        last: String::new(),
+        seen: String::new(),
+        unread: false,
+        mentions: 0,
     };
     let direct = |id: &str, kind, people: &[&str]| Channel {
         people: people

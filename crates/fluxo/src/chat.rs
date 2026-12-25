@@ -21,7 +21,9 @@ pub struct Chat {
     /// The first row on the screen.
     first_row: usize,
     /// The end of the list is on the screen.
-    at_end: bool,
+    pub at_end: bool,
+    /// The page has everything up to now, as far as the app knows.
+    pub fresh: bool,
     /// Messages with their spoilers open.
     pub revealed: Vec<String>,
 }
@@ -63,6 +65,7 @@ impl Chat {
             older: Older::Idle,
             first_row: 0,
             at_end: true,
+            fresh: false,
             revealed: Vec::new(),
         }
     }
@@ -204,6 +207,7 @@ pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
                 if let Some(chat) = &mut s.chat {
                     chat.at_end = at_end;
                 }
+                s.mark_read();
             })
             .child(list),
     );

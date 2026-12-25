@@ -10,6 +10,7 @@ struct Bench {
     service: Service,
     answers: Receiver<(Attempt, Answer)>,
     rooms: Receiver<(Attempt, RoomNews)>,
+    notices: Receiver<(Attempt, Notice)>,
     writes: Receiver<(String, Write, Result<(), NetError>)>,
 }
 
@@ -28,6 +29,10 @@ impl Bench {
         let write_report: WriteReport = Arc::new(move |channel, write, result| {
             let _ = send.send((channel, write, result));
         });
+        let (send, notices) = channel();
+        let notice_report: NoticeReport = Arc::new(move |attempt, notice| {
+            let _ = send.send((attempt, notice));
+        });
         let address = mock.address().into();
         let mut service = Service::new(
             address,
@@ -35,14 +40,17 @@ impl Bench {
             report,
             room_report,
             write_report,
+            notice_report,
         );
         service.work.poll = Duration::from_millis(5);
         service.work.lost = Duration::from_millis(5);
+        service.work.settle = Duration::from_millis(5);
         Self {
             mock,
             service,
             answers,
             rooms,
+            notices,
             writes,
         }
     }
@@ -323,4 +331,18 @@ fn what_is_written_shows_in_the_open_channel_without_a_live_connection() {
     let (channel, written, result) = bench.writes.recv_timeout(limit).unwrap();
     assert_eq!((channel.as_str(), written), ("103", write));
     assert!(result.is_ok());
+}
+
+#[test]
+fn a_notice_arrives_and_what_was_read_reaches_the_server() {
+    let mut bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    bench.service.follow(Attempt(1), token);
+    assert!(matches!(bench.next(), Answer::Live(_)));
+    bench.mock.say("200", "Oi");
+    let (attempt, notice) = bench.notices.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!((attempt, notice.channel.as_str()), (Attempt(1), "200"));
+    bench.service.mark_read("200".into(), "1".into());
+    bench.service.mark_read("200".into(), notice.id.clone());
+    bench.wait_for(|mock| mock.read_up_to("200").as_ref() == Some(&notice.id));
 }

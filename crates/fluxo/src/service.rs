@@ -1,6 +1,7 @@
 //! The slow work behind the session: the network and the system's keychain, off the UI thread.
 
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex, MutexGuard,
         mpsc::{self, RecvTimeoutError, Sender, TryRecvError},
@@ -10,8 +11,8 @@ use std::{
 };
 
 use fluxo_net::{
-    Ask, Draft, End, Handoff, HandoffStatus, Instance, NetError, News, Pace, RoomNews, Secret,
-    Watch,
+    Ask, Draft, End, Handoff, HandoffStatus, Instance, NetError, News, Notice, Pace, RoomNews,
+    Secret, Watch,
 };
 use rune::{credentials::Credentials, machine::Attempt};
 
@@ -26,8 +27,14 @@ const LOGIN_LIMIT: Duration = Duration::from_secs(6 * 60);
 /// Before looking for the server again, when it can't be found or its answers don't agree.
 const LOST: Duration = Duration::from_secs(15);
 
+/// Reading goes on while messages come in, so what was read is told at most this often.
+const SETTLE: Duration = Duration::from_millis(500);
+/// Before telling again what was read, when the server didn't take it.
+const RETRY: Duration = Duration::from_secs(5);
+
 type Report = Arc<dyn Fn(Attempt, Answer) + Send + Sync>;
 type RoomReport = Arc<dyn Fn(Attempt, RoomNews) + Send + Sync>;
+type NoticeReport = Arc<dyn Fn(Attempt, Notice) + Send + Sync>;
 /// The channel, what was written to it, and what came of it.
 type WriteReport = Arc<dyn Fn(String, Write, Result<(), NetError>) + Send + Sync>;
 
@@ -44,10 +51,13 @@ pub struct Service {
     report: Report,
     rooms: RoomReport,
     writes: WriteReport,
+    notices: NoticeReport,
     /// Dropping it cancels the login in progress.
     login: Option<Sender<()>>,
     /// Dropping it closes the live connection.
     live: Option<Sender<Option<String>>>,
+    /// A channel and the last message read in it. Dropping it ends the thread that tells the server.
+    marks: Option<Sender<(String, String)>>,
     /// Work that has to end before the app does.
     running: Vec<JoinHandle<()>>,
 }
@@ -58,6 +68,7 @@ struct Work {
     vault: Credentials,
     poll: Duration,
     lost: Duration,
+    settle: Duration,
     /// Whoever reads the open channel. Dropping it closes the channel.
     room: Arc<Mutex<Option<Sender<Ask>>>>,
 }
@@ -69,12 +80,14 @@ impl Service {
         report: Report,
         rooms: RoomReport,
         writes: WriteReport,
+        notices: NoticeReport,
     ) -> Self {
         let work = Work {
             address,
             vault,
             poll: POLL,
             lost: LOST,
+            settle: SETTLE,
             room: Arc::default(),
         };
         Self {
@@ -82,8 +95,10 @@ impl Service {
             report,
             rooms,
             writes,
+            notices,
             login: None,
             live: None,
+            marks: None,
             running: Vec::new(),
         }
     }
@@ -110,12 +125,19 @@ impl Service {
     }
 
     pub fn follow(&mut self, attempt: Attempt, token: Secret) {
+        let (work, reader) = (self.work.clone(), token.clone());
+        let (keep, marks) = mpsc::channel();
+        self.marks = Some(keep);
+        self.keep(spawn("read marks", move || work.tell_read(&reader, &marks)));
+
         let (work, report) = (self.work.clone(), self.report.clone());
+        let notices = self.notices.clone();
         let (keep, mut watch) = Watch::new();
         self.live = Some(keep);
         self.keep(spawn("live connection", move || {
             let show = |answer| report(attempt, answer);
-            if let Some(answer) = work.follow(&token, &mut watch, &show) {
+            let notify = |notice| notices(attempt, notice);
+            if let Some(answer) = work.follow(&token, &mut watch, &show, &notify) {
                 show(answer);
             }
         }));
@@ -126,6 +148,13 @@ impl Service {
         if let Some(live) = &self.live {
             // It fails when the connection ended for good.
             let _ = live.send(community);
+        }
+    }
+
+    /// Tells the server that a channel was read up to a message.
+    pub fn mark_read(&self, channel: String, id: String) {
+        if let Some(marks) = &self.marks {
+            let _ = marks.send((channel, id));
         }
     }
 
@@ -158,6 +187,7 @@ impl Service {
 
     pub fn sign_out(&mut self, token: Secret) {
         self.live = None;
+        self.marks = None;
         let work = self.work.clone();
         self.keep(spawn("logout", move || work.sign_out(&token)));
     }
@@ -166,6 +196,7 @@ impl Service {
     pub fn shut_down(&mut self, done: impl FnOnce() + Send + 'static) {
         self.cancel();
         self.live = None;
+        self.marks = None;
         let running = std::mem::take(&mut self.running);
         spawn("quit", move || {
             for work in running {
@@ -328,7 +359,13 @@ impl Work {
     }
 
     /// Returns `None` if it was told to stop.
-    fn follow(&self, token: &Secret, watch: &mut Watch, show: &dyn Fn(Answer)) -> Option<Answer> {
+    fn follow(
+        &self,
+        token: &Secret,
+        watch: &mut Watch,
+        show: &dyn Fn(Answer),
+        notify: &dyn Fn(Notice),
+    ) -> Option<Answer> {
         loop {
             match Instance::discover(&self.address) {
                 Ok(instance) => {
@@ -336,6 +373,7 @@ impl Work {
                         News::Live(directory) => show(Answer::Live(directory)),
                         News::Down => show(Answer::Down),
                         News::Up => self.ask_room(Ask::Refresh),
+                        News::Notice(notice) => notify(notice),
                         News::Event(frame) => self.ask_room(Ask::Frame(frame)),
                     };
                     match instance.follow(token, Pace::default(), watch, &mut tell) {
@@ -358,6 +396,69 @@ impl Work {
                 return None;
             }
         }
+    }
+
+    /// Runs until the other side is gone, then tries once more what is left.
+    fn tell_read(&self, token: &Secret, marks: &mpsc::Receiver<(String, String)>) {
+        let mut left = HashMap::new();
+        let mut instance = None;
+        while let Ok((channel, id)) = marks.recv() {
+            left.insert(channel, id);
+            let mut wait = self.settle;
+            loop {
+                let deadline = Instant::now() + wait;
+                let end = loop {
+                    let rest = deadline.saturating_duration_since(Instant::now());
+                    match marks.recv_timeout(rest) {
+                        Ok((channel, id)) => drop(left.insert(channel, id)),
+                        Err(end) => break end,
+                    }
+                };
+                match self.send_read(token, &mut instance, &mut left) {
+                    Some(retry) if end == RecvTimeoutError::Timeout => wait = retry,
+                    _ => break,
+                }
+            }
+        }
+    }
+
+    /// Returns how long to wait if something is still `left`.
+    fn send_read(
+        &self,
+        token: &Secret,
+        instance: &mut Option<Instance>,
+        left: &mut HashMap<String, String>,
+    ) -> Option<Duration> {
+        if instance.is_none() {
+            *instance = Instance::discover(&self.address).ok();
+        }
+        let Some(server) = instance else {
+            return Some(RETRY);
+        };
+        let marks: Vec<_> = left.iter().map(|(c, id)| (c.clone(), id.clone())).collect();
+        for (channel, id) in marks {
+            if let Err(error) = server.mark_read(token, &channel, &id) {
+                let wait = match &error {
+                    NetError::Unreachable(_) => Some(RETRY),
+                    NetError::Api {
+                        status,
+                        retry_after,
+                        ..
+                    } if *status == 429 || *status >= 500 => {
+                        Some(retry_after.unwrap_or_default().max(RETRY))
+                    }
+                    _ => None,
+                };
+                eprintln!("fluxo: can't mark a channel read: {error}");
+                if wait.is_some() {
+                    // The server can have moved.
+                    *instance = None;
+                    return wait;
+                }
+            }
+            left.remove(&channel);
+        }
+        None
     }
 
     fn save(&self, token: &Secret) -> bool {
