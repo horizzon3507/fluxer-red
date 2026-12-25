@@ -535,25 +535,15 @@ mod tests {
     fn chat_history_does_not_crowd_out_sidebar_icons_or_dm_avatars() {
         let mut s = State::new();
         let messages: Vec<fluxer_red_net::Message> = (0..(MAX_COUNT + 40))
-            .map(|i| fluxer_red_net::Message {
-                id: format!("m-{i}"),
-                author: Person {
-                    id: format!("u-{i}"),
-                    name: format!("Author {i}"),
-                    avatar: format!("ava-{i}"),
-                },
-                kind: 0,
-                sent: String::new(),
-                edited: String::new(),
-                pinned: false,
-                text: "oi".into(),
-                blocks: vec![],
-                files: vec![],
-                reactions: vec![],
-                reply: None,
-                mentions: vec![],
-                nonce: String::new(),
-                everyone: false,
+            .map(|i| {
+                let mut m = crate::chat::sample_of(
+                    &format!("u-{i}"),
+                    &format!("Author {i}"),
+                    &format!("m-{i}"),
+                    "oi",
+                );
+                m.author.avatar = format!("ava-{i}");
+                m
             })
             .collect();
         s.session = Session::SignedIn {
