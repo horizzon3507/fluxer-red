@@ -252,8 +252,8 @@ pub fn take_message(mut reads: Reads, directory: Directory, frame: str) -> Optio
     }
     let rules = reads.rules.lookup(guild)
     let quiet = is_muted(reads, guild, parent, message.channel_id)
-    let named = mentions_me(message, reads.me, guild, roles, rules)
-    if named || (guild == "" && !quiet) {
+    let named = (guild == "" && !quiet) || mentions_me(message, reads.me, guild, roles, rules)
+    if named {
         mark.mentions += 1
         reads.marks.insert(message.channel_id.clone(), mark.clone())
     }

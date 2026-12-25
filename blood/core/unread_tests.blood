@@ -153,3 +153,11 @@ test "lists follow the badges the account chose" {
     let _ = event(mut g, "USER_GUILD_SETTINGS_UPDATE", "{\"guild_id\":\"10\",\"unread_badges\":2}")?
     assert shown(g) == "false 0 false 0"
 }
+
+test "a direct message is for the account even with only mentions" {
+    let g = start(READ)?
+    let _ = event(mut g, "USER_GUILD_SETTINGS_UPDATE", "{\"guild_id\":null,\"channel_overrides\":{\"200\":{\"message_notifications\":1}}}")?
+    let _ = say(mut g, "901", "200", "")?
+    assert shown(g) == "false 0 true 1"
+    assert g.notice is .Some(_)
+}
