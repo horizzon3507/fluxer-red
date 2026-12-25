@@ -58,7 +58,7 @@ pub fn gateway_receive_abi(handle: u64, frame: [u8], mut interval: [u64]) -> i64
         .Ok(.Ready) => 5
         .Ok(.Resumed) => 6
         .Ok(.Event) => 7
-        .Ok(.Communities) => 8
+        .Ok(.Directory) => 8
     }
 }
 
@@ -96,13 +96,13 @@ pub fn gateway_close_abi(handle: u64, code: u64) -> i64 {
     }
 }
 
-/// Writes the communities to `out` as a JSON array. Returns its length as `fluxo_gateway_hail` does.
-@export("fluxo_gateway_communities")
-pub fn gateway_communities_abi(handle: u64, mut out: [u8]) -> i64 {
-    let list = std.hot.with_box_mut<Gateway, str>(handle, |mut g: Gateway| -> str {
-        std.json.encode(g.communities)
+/// Writes the directory to `out` as JSON, in the order to show it. Returns its length as `fluxo_gateway_hail` does.
+@export("fluxo_gateway_directory")
+pub fn gateway_directory_abi(handle: u64, mut out: [u8]) -> i64 {
+    let directory = std.hot.with_box_mut<Gateway, str>(handle, |mut g: Gateway| -> str {
+        std.json.encode(arranged(g.directory))
     })
-    write_whole(list, mut out)
+    write_whole(directory, mut out)
 }
 
 priv fn write_whole(message: str, mut out: [u8]) -> i64 {

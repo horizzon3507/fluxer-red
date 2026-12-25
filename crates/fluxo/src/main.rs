@@ -1,4 +1,5 @@
 mod app;
+mod home;
 mod login;
 mod service;
 mod session;

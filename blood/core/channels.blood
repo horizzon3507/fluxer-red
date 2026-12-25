@@ -1,0 +1,220 @@
+/// The channels of each community and the direct messages, in the order the app shows them.
+/// The server only sends channels the account can view, so there are no permissions to check.
+namespace fluxo_core
+
+/// A channel ready to be shown.
+@derive(std.Json)
+pub struct Channel {
+    pub id: str
+    pub kind: u64
+    /// Empty when the server never named it. A direct message is named by its people.
+    pub name: str
+    /// The category it is in, or empty.
+    pub parent: str
+    pub position: i64
+    /// The newest message, or empty.
+    pub last: str
+    /// Where a link channel goes, or empty.
+    pub url: str
+    /// The other people in a direct message.
+    pub people: Vec<Person>
+}
+
+@derive(std.Json)
+pub struct Person { pub id: str, pub name: str }
+
+@derive(std.Json)
+priv struct WireUser {
+    priv id: str
+    priv username: Option<str>
+    priv global_name: Option<str>
+}
+
+@derive(std.Json)
+priv struct WireChannel {
+    priv id: str
+    @std.Json(rename: "type") priv kind: u64
+    priv guild_id: Option<str>
+    priv name: Option<str>
+    priv parent_id: Option<str>
+    priv position: Option<i64>
+    priv last_message_id: Option<str>
+    priv url: Option<str>
+    priv recipients: Option<Vec<WireUser>>
+}
+
+@derive(std.Json)
+priv struct ChannelFrame { priv d: WireChannel }
+
+/// All a deletion is sure to have. A channel the account can no longer view comes without its type.
+@derive(std.Json)
+priv struct GoneChannel { priv id: str }
+
+@derive(std.Json)
+priv struct GoneFrame { priv d: GoneChannel }
+
+@derive(std.Json)
+priv struct ChannelBulk { priv guild_id: str, priv channels: Vec<WireChannel> }
+
+@derive(std.Json)
+priv struct ChannelBulkFrame { priv d: ChannelBulk }
+
+@derive(std.Json)
+priv struct Recipient { priv channel_id: str, priv user: WireUser }
+
+@derive(std.Json)
+priv struct RecipientFrame { priv d: Recipient }
+
+@derive(std.Json)
+priv struct NewMessage { priv id: str, priv channel_id: str }
+
+@derive(std.Json)
+priv struct NewMessageFrame { priv d: NewMessage }
+
+priv const CATEGORY: u64 = 4
+
+/// Adds a channel or replaces the one with its ID. People the server left out stay.
+pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
+    let at = find_channel(list, wire.id)
+    let people: Vec<Person> = Vec.new()
+    if wire.recipients is Some(recipients) {
+        for i in 0..recipients.len() { people.push(person(recipients[i])) }
+    } else if at is Some(i) {
+        people = list[i].people.clone()
+    }
+    let last = (wire.last_message_id ?? "").clone()
+    // An update can carry an older message than the one already seen.
+    if at is Some(i) {
+        if compare_ids(last, list[i].last) == .Less { last = list[i].last.clone() }
+    }
+    let channel = Channel {
+        id: wire.id.clone()
+        kind: wire.kind
+        name: (wire.name ?? "").trim().clone()
+        parent: (wire.parent_id ?? "").clone()
+        position: wire.position ?? 0
+        last: move last
+        url: (wire.url ?? "").clone()
+        people: move people
+    }
+    if at is Some(i) { list[i] = move channel } else { list.push(move channel) }
+}
+
+/// Applies one event about a channel. Returns false for an event that changes nothing here.
+pub fn update_channels(mut directory: Directory, event: str, frame: str) -> bool fails { std.json.Bad } {
+    if event == "CHANNEL_DELETE" {
+        let gone = std.json.decode<GoneFrame>(frame)?
+        for community in mut directory.communities {
+            community.channels.retain(|c: Channel| -> bool { c.id != gone.d.id })
+        }
+        directory.direct.retain(|c: Channel| -> bool { c.id != gone.d.id })
+        true
+    } else if event == "CHANNEL_CREATE" || event == "CHANNEL_UPDATE" {
+        let changed = std.json.decode<ChannelFrame>(frame)?
+        if changed.d.guild_id is Some(guild) {
+            if find(directory.communities, guild) is Some(at) {
+                put_channel(mut directory.communities[at].channels, changed.d)
+                return true
+            }
+            return false
+        }
+        put_channel(mut directory.direct, changed.d)
+        true
+    } else if event == "CHANNEL_UPDATE_BULK" {
+        let bulk = std.json.decode<ChannelBulkFrame>(frame)?
+        if find(directory.communities, bulk.d.guild_id) is Some(at) {
+            for i in 0..bulk.d.channels.len() {
+                put_channel(mut directory.communities[at].channels, bulk.d.channels[i])
+            }
+            return true
+        }
+        false
+    } else if event == "CHANNEL_RECIPIENT_ADD" || event == "CHANNEL_RECIPIENT_REMOVE" {
+        let changed = std.json.decode<RecipientFrame>(frame)?
+        if find_channel(directory.direct, changed.d.channel_id) is Some(at) {
+            let id = changed.d.user.id.clone()
+            directory.direct[at].people.retain(|p: Person| -> bool { p.id != id })
+            if event == "CHANNEL_RECIPIENT_ADD" { directory.direct[at].people.push(person(changed.d.user)) }
+            return true
+        }
+        false
+    } else if event == "MESSAGE_CREATE" {
+        let message = std.json.decode<NewMessageFrame>(frame)?
+        if find_channel(directory.direct, message.d.channel_id) is Some(at) {
+            if compare_ids(directory.direct[at].last, message.d.id) == .Less {
+                directory.direct[at].last = message.d.id.clone()
+                return true
+            }
+        }
+        false
+    } else {
+        false
+    }
+}
+
+/// The channels as the list shows them: the ones outside any category, then each category with
+/// its own. Text comes before voice in each group. Kinds the app can't open are left out.
+pub fn arrange(list: Vec<Channel>) -> Vec<Channel> {
+    let sorted = list.clone()
+    sorted.sort_by(|a: Channel, b: Channel| -> std.Ordering {
+        if a.position != b.position { a.position.cmp(b.position) } else { compare_ids(a.id, b.id) }
+    })
+    let out: Vec<Channel> = Vec.new()
+    // A channel in a category that isn't in the list goes with the ones outside.
+    for i in 0..sorted.len() {
+        if sorted[i].parent != "" && !has_category(sorted, sorted[i].parent) { sorted[i].parent = "" }
+    }
+    add_group(sorted, "", mut out)
+    for i in 0..sorted.len() {
+        if sorted[i].kind == CATEGORY {
+            out.push(sorted[i].clone())
+            add_group(sorted, sorted[i].id, mut out)
+        }
+    }
+    out
+}
+
+/// Direct messages with the newest conversation first.
+pub fn arrange_direct(list: Vec<Channel>) -> Vec<Channel> {
+    let sorted = list.clone()
+    sorted.sort_by(|a: Channel, b: Channel| -> std.Ordering { compare_ids(newest(b), newest(a)) })
+    sorted
+}
+
+priv fn newest(channel: Channel) -> str {
+    if channel.last != "" { channel.last.clone() } else { channel.id.clone() }
+}
+
+priv fn add_group(sorted: Vec<Channel>, parent: str, mut out: Vec<Channel>) {
+    for i in 0..sorted.len() {
+        if sorted[i].parent == parent && is_text(sorted[i].kind) { out.push(sorted[i].clone()) }
+    }
+    for i in 0..sorted.len() {
+        if sorted[i].parent == parent && sorted[i].kind == 2 { out.push(sorted[i].clone()) }
+    }
+}
+
+/// Text, announcement and link channels.
+priv fn is_text(kind: u64) -> bool { kind == 0 || kind == 5 || kind == 998 }
+
+priv fn has_category(list: Vec<Channel>, id: str) -> bool {
+    if find_channel(list, id) is Some(at) { list[at].kind == CATEGORY } else { false }
+}
+
+/// IDs are decimal numbers, so a longer one is newer.
+priv fn compare_ids(a: str, b: str) -> std.Ordering {
+    if a.len != b.len { a.len.cmp(b.len) } else { a.cmp(b) }
+}
+
+priv fn person(user: WireUser) -> Person {
+    let shown = user.global_name ?? ""
+    let name = if shown != "" { shown.clone() } else { (user.username ?? "").clone() }
+    Person { id: user.id.clone(), name: name }
+}
+
+priv fn find_channel(list: Vec<Channel>, id: str) -> Option<u64> {
+    for i in 0..list.len() {
+        if list[i].id == id { return .Some(i) }
+    }
+    .None
+}

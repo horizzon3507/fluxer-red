@@ -227,7 +227,7 @@ impl Work {
                 Ok(instance) => {
                     let mut tell = |news| {
                         show(match news {
-                            News::Live(communities) => Answer::Live(communities),
+                            News::Live(directory) => Answer::Live(directory),
                             News::Down => Answer::Down,
                         });
                     };

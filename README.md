@@ -1,6 +1,6 @@
 # Fluxo
 
-Um cliente multiplataforma para o [Fluxer](https://fluxer.com), não oficial. Em desenvolvimento: por enquanto ele entra na sua conta e se mantém conectado.
+Um cliente multiplataforma para o [Fluxer](https://fluxer.com), não oficial. Em desenvolvimento: por enquanto ele entra na sua conta e mostra as comunidades, os canais e as mensagens diretas, ainda sem o conteúdo das conversas.
 
 | Pasta | O que tem |
 |---|---|

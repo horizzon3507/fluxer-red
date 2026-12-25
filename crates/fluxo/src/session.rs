@@ -1,6 +1,6 @@
 //! Who is signed in, and how the app gets there.
 
-use fluxo_net::{Community, Secret, User};
+use fluxo_net::{Directory, Secret, User};
 use rune::machine::{Attempt, Effects, Seq};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,9 +36,9 @@ pub enum Session {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Link {
     Connecting,
-    Live(Vec<Community>),
-    /// It dropped and is coming back. These are the communities from before.
-    Lost(Vec<Community>),
+    Live(Directory),
+    /// It dropped and is coming back. These are the places from before.
+    Lost(Directory),
     /// The server needs a newer version of the app.
     Outdated,
 }
@@ -81,7 +81,7 @@ pub enum Answer {
     Code { code: String, page: String },
     SignedIn(Account),
     Failed(Problem),
-    Live(Vec<Community>),
+    Live(Directory),
     Down,
     Outdated,
 }
@@ -141,10 +141,10 @@ impl Session {
         let mut effects = Effects::none();
         if let Self::SignedIn { link, .. } = self {
             match answer {
-                Answer::Live(communities) => *link = Link::Live(communities),
+                Answer::Live(directory) => *link = Link::Live(directory),
                 Answer::Down => {
-                    if let Link::Live(communities) = link {
-                        *link = Link::Lost(std::mem::take(communities));
+                    if let Link::Live(directory) = link {
+                        *link = Link::Lost(std::mem::take(directory));
                     }
                 }
                 Answer::Outdated => *link = Link::Outdated,
@@ -189,6 +189,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fluxo_net::Community;
 
     fn account() -> Account {
         Account {
@@ -256,11 +257,15 @@ mod tests {
         let (mut session, mut seq) = (Session::SignedOut { problem: None }, Seq::new());
         effects(&mut session, &mut seq, Event::Launch);
         let attempt = seq.current();
-        let list = vec![Community {
-            id: "1".into(),
-            name: "Um".into(),
-            available: true,
-        }];
+        let list = Directory {
+            communities: vec![Community {
+                id: "1".into(),
+                name: "Um".into(),
+                available: true,
+                channels: vec![],
+            }],
+            direct: vec![],
+        };
         let link = |session: &Session| match session {
             Session::SignedIn { link, .. } => link.clone(),
             other => panic!("{other:?}"),
@@ -280,7 +285,7 @@ mod tests {
             problem: Some(Problem::Revoked),
         };
         assert_eq!(session, revoked);
-        answer(&mut session, Answer::Live(vec![]));
+        answer(&mut session, Answer::Live(Directory::default()));
         assert_eq!(session, revoked);
     }
 

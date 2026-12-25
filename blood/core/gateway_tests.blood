@@ -13,13 +13,13 @@ test "a session starts, beats and resumes" {
 }
 
 test "a lost session identifies again" {
-    let g = Gateway { session: "abc", seq: .Some(4), waiting: false, communities: Vec.new() }
+    let g = Gateway { session: "abc", seq: .Some(4), waiting: false, directory: new_directory() }
     assert receive(mut g, b"{\"op\":9,\"d\":false}")? == .Lost
     assert hail(g, "t", "Linux").contains("\"op\":2")
 }
 
 test "a close code decides what happens next" {
-    let g = Gateway { session: "abc", seq: .Some(4), waiting: false, communities: Vec.new() }
+    let g = Gateway { session: "abc", seq: .Some(4), waiting: false, directory: new_directory() }
     assert close(mut g, 1006) == .Retry
     assert g.session == "abc"
     assert close(mut g, 4007) == .Retry
@@ -31,23 +31,57 @@ test "a close code decides what happens next" {
 test "events keep the communities current" {
     let g = new_gateway()
     assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"guilds\":[{\"id\":\"1\",\"properties\":{\"name\":\"Um\"}},{\"id\":\"2\",\"unavailable\":true}]}}")? == .Ready
-    assert g.communities.len() == 2
-    assert !g.communities[1].available
-    assert receive(mut g, b"{\"op\":0,\"s\":2,\"t\":\"GUILD_CREATE\",\"d\":{\"id\":\"2\",\"properties\":{\"name\":\"Dois\"}}}")? == .Communities
-    assert g.communities[1].name == "Dois"
-    assert receive(mut g, b"{\"op\":0,\"s\":3,\"t\":\"GUILD_DELETE\",\"d\":{\"id\":\"2\",\"unavailable\":true}}")? == .Communities
-    assert g.communities[1].name == "Dois"
-    assert !g.communities[1].available
-    assert receive(mut g, b"{\"op\":0,\"s\":4,\"t\":\"GUILD_UPDATE\",\"d\":{\"id\":\"1\",\"name\":\"Uno\"}}")? == .Communities
-    assert g.communities[0].name == "Uno"
-    assert receive(mut g, b"{\"op\":0,\"s\":5,\"t\":\"GUILD_DELETE\",\"d\":{\"id\":\"1\"}}")? == .Communities
-    assert g.communities.len() == 1
-    assert receive(mut g, b"{\"op\":0,\"s\":6,\"t\":\"GUILD_DELETE\",\"d\":{\"id\":\"2\",\"unavailable\":true,\"unavailable_hidden\":true}}")? == .Communities
-    assert g.communities.len() == 0
+    assert g.directory.communities.len() == 2
+    assert !g.directory.communities[1].available
+    assert receive(mut g, b"{\"op\":0,\"s\":2,\"t\":\"GUILD_CREATE\",\"d\":{\"id\":\"2\",\"properties\":{\"name\":\"Dois\"}}}")? == .Directory
+    assert g.directory.communities[1].name == "Dois"
+    assert receive(mut g, b"{\"op\":0,\"s\":3,\"t\":\"GUILD_DELETE\",\"d\":{\"id\":\"2\",\"unavailable\":true}}")? == .Directory
+    assert g.directory.communities[1].name == "Dois"
+    assert !g.directory.communities[1].available
+    assert receive(mut g, b"{\"op\":0,\"s\":4,\"t\":\"GUILD_UPDATE\",\"d\":{\"id\":\"1\",\"name\":\"Uno\"}}")? == .Directory
+    assert g.directory.communities[0].name == "Uno"
+    assert receive(mut g, b"{\"op\":0,\"s\":5,\"t\":\"GUILD_DELETE\",\"d\":{\"id\":\"1\"}}")? == .Directory
+    assert g.directory.communities.len() == 1
+    assert receive(mut g, b"{\"op\":0,\"s\":6,\"t\":\"GUILD_DELETE\",\"d\":{\"id\":\"2\",\"unavailable\":true,\"unavailable_hidden\":true}}")? == .Directory
+    assert g.directory.communities.len() == 0
 }
 
 test "an event with a bad body is skipped and not asked for again" {
     let g = new_gateway()
     assert receive(mut g, b"{\"op\":0,\"s\":9,\"t\":\"GUILD_CREATE\",\"d\":{\"id\":3}}")? == .Event
     assert g.seq == .Some(9)
+}
+
+priv fn ids(list: Vec<Channel>) -> str {
+    let out = ""
+    for i in 0..list.len() { out = "${out}${list[i].id} " }
+    out
+}
+
+test "channels come in the order the app shows them" {
+    let g = new_gateway()
+    assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"guilds\":[{\"id\":\"1\",\"channels\":[{\"id\":\"20\",\"type\":4,\"position\":1},{\"id\":\"21\",\"type\":2,\"parent_id\":\"20\",\"position\":0},{\"id\":\"22\",\"type\":0,\"parent_id\":\"20\",\"position\":1},{\"id\":\"9\",\"type\":0,\"position\":5},{\"id\":\"10\",\"type\":5,\"position\":5},{\"id\":\"23\",\"type\":0,\"parent_id\":\"99\",\"position\":6},{\"id\":\"24\",\"type\":13}]}]}}")? == .Ready
+    assert ids(arranged(g.directory).communities[0].channels) == "9 10 23 20 22 21 "
+    assert receive(mut g, b"{\"op\":0,\"s\":2,\"t\":\"CHANNEL_UPDATE_BULK\",\"d\":{\"guild_id\":\"1\",\"channels\":[{\"id\":\"9\",\"type\":0,\"position\":7}]}}")? == .Directory
+    assert receive(mut g, b"{\"op\":0,\"s\":3,\"t\":\"CHANNEL_DELETE\",\"d\":{\"id\":\"20\",\"guild_id\":\"1\"}}")? == .Directory
+    assert ids(arranged(g.directory).communities[0].channels) == "22 10 23 9 21 "
+    assert receive(mut g, b"{\"op\":0,\"s\":4,\"t\":\"CHANNEL_CREATE\",\"d\":{\"id\":\"30\",\"type\":0,\"guild_id\":\"7\"}}")? == .Event
+}
+
+test "a message moves its conversation to the top" {
+    let g = new_gateway()
+    assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"guilds\":[],\"private_channels\":[{\"id\":\"5\",\"type\":1,\"last_message_id\":\"90\",\"recipients\":[{\"id\":\"2\",\"username\":\"bia\",\"global_name\":\"Bia\"}]},{\"id\":\"6\",\"type\":3,\"last_message_id\":\"100\",\"recipients\":[{\"id\":\"3\",\"username\":\"caio\",\"global_name\":null}]}]}}")? == .Ready
+    assert ids(arranged(g.directory).direct) == "6 5 "
+    assert g.directory.direct[0].people[0].name == "Bia"
+    assert g.directory.direct[1].people[0].name == "caio"
+    assert receive(mut g, b"{\"op\":0,\"s\":2,\"t\":\"MESSAGE_CREATE\",\"d\":{\"id\":\"101\",\"channel_id\":\"5\"}}")? == .Directory
+    assert ids(arranged(g.directory).direct) == "5 6 "
+    assert receive(mut g, b"{\"op\":0,\"s\":3,\"t\":\"MESSAGE_CREATE\",\"d\":{\"id\":\"102\",\"channel_id\":\"77\"}}")? == .Event
+    assert receive(mut g, b"{\"op\":0,\"s\":4,\"t\":\"CHANNEL_RECIPIENT_ADD\",\"d\":{\"channel_id\":\"6\",\"user\":{\"id\":\"4\",\"username\":\"davi\"}}}")? == .Directory
+    assert receive(mut g, b"{\"op\":0,\"s\":5,\"t\":\"CHANNEL_UPDATE\",\"d\":{\"id\":\"6\",\"type\":3,\"name\":\"Viagem\"}}")? == .Directory
+    assert g.directory.direct[1].name == "Viagem"
+    assert g.directory.direct[1].people.len() == 2
+    assert receive(mut g, b"{\"op\":0,\"s\":6,\"t\":\"MESSAGE_CREATE\",\"d\":{\"id\":\"103\",\"channel_id\":\"6\"}}")? == .Directory
+    assert receive(mut g, b"{\"op\":0,\"s\":7,\"t\":\"CHANNEL_UPDATE\",\"d\":{\"id\":\"6\",\"type\":3,\"name\":\"Praia\",\"last_message_id\":\"100\"}}")? == .Directory
+    assert ids(arranged(g.directory).direct) == "6 5 "
 }

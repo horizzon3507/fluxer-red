@@ -8,7 +8,7 @@ mod instance;
 mod secret;
 
 pub use account::User;
-pub use fluxo_core::{Community, CoreError};
+pub use fluxo_core::{Channel, Community, CoreError, Directory, Person};
 pub use gateway::{End, News, Pace};
 pub use handoff::{Handoff, HandoffStatus};
 pub use http::NetError;
