@@ -59,6 +59,7 @@ impl State {
 }
 
 fn view(s: &State, cx: &mut Cx<State>) -> El {
+    cx.press_on_return();
     login::view(s, &Kit::neutral(cx.system_dark()))
 }
 
@@ -122,7 +123,7 @@ fn signed_in(s: &mut State, name: &str, saved: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rune::{Env, Runtime};
+    use rune::{Env, Key, KeyEvent, Runtime};
 
     fn runtime(state: State) -> Runtime<State> {
         let mut rt = Runtime::new(state, view, (360.0, 480.0), Env::new(true, 2.0));
@@ -146,6 +147,16 @@ mod tests {
         assert!(matches!(rt.state.session, Session::Starting { .. }));
         press(&mut rt, "cancel");
         assert_eq!(rt.state.session, Session::SignedOut { problem: None });
+    }
+
+    #[test]
+    fn return_presses_the_focused_button() {
+        let mut rt = runtime(State::new());
+        for key in [Key::Tab, Key::Enter] {
+            rt.key(KeyEvent::from(key));
+            rt.frame(1.0 / 60.0);
+        }
+        assert!(matches!(rt.state.session, Session::Starting { .. }));
     }
 
     #[test]
