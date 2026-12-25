@@ -8,10 +8,16 @@ trap 'rm -rf "$work"' EXIT
 rune bundle -p fluxo --icon crates/fluxo/assets/fluxo.svg \
   --category "Network;InstantMessaging" --format tar-gz,deb --out-dir "$work/out"
 
+# Rune dates the files from 1970, and KDE leaves an app with that date out of its menu.
+tar=$(ls "$work"/out/fluxo-linux-*.tar.gz)
+tar -xzmf "$tar" -C "$work"
+tar -czf "$tar" --owner=0 --group=0 -C "$work" "$(basename "$tar" .tar.gz)"
+
 # Rune leaves out what the app needs, and most of it is only looked for once the app is open.
 deb=$(ls "$work"/out/fluxo_*.deb)
 tree=$work/deb
 dpkg-deb -R "$deb" "$tree"
+find "$tree" -exec touch {} +
 glibc=$(objdump -T "$tree/usr/bin/fluxo" | grep -o 'GLIBC_2[0-9.]*' | sort -Vu | tail -1)
 sed -i -e "s/^Section: .*/Section: net/" \
   -e "s/^Maintainer: .*/Maintainer: horizzon3507 <148660626+horizzon3507@users.noreply.github.com>/" \

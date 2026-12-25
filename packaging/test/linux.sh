@@ -3,6 +3,8 @@
 set -eu
 apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb xdotool "$1"/fluxo_*.deb >/dev/null
+# KDE leaves an app dated from 1970 out of its menu.
+[ "$(stat -c %Y /usr/share/applications/io.github.horizzon3507.fluxo.desktop)" -gt 0 ]
 
 Xvfb :9 -screen 0 1280x800x24 &
 sleep 2
