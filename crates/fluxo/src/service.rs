@@ -2,6 +2,9 @@
 
 use std::{
     collections::HashMap,
+    fs::{self, File},
+    io::Read as _,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
         mpsc::{self, RecvTimeoutError, Sender, TryRecvError},
@@ -11,12 +14,19 @@ use std::{
 };
 
 use fluxo_net::{
-    Ask, Draft, End, Handoff, HandoffStatus, Instance, NetError, News, Notice, Pace, RoomNews,
-    Secret, Watch,
+    Ask, Attachment, Draft, End, Handoff, HandoffStatus, Instance, NetError, News, Notice, Pace,
+    RoomNews, Secret, Transfer, Watch,
 };
-use rune::{credentials::Credentials, machine::Attempt};
+use rune::{
+    credentials::Credentials,
+    image::{Image, ImageCache, ImageLimits},
+    machine::Attempt,
+};
 
-use crate::session::{Account, Answer, Problem};
+use crate::{
+    compose::{MAX_BYTES, Trouble},
+    session::{Account, Answer, Problem},
+};
 
 const VAULT: &str = "fluxo";
 /// The server takes 60 status requests a minute.
@@ -38,12 +48,41 @@ type NoticeReport = Arc<dyn Fn(Attempt, Notice) + Send + Sync>;
 /// The channel, what was written to it, and what came of it.
 type WriteReport = Arc<dyn Fn(String, Write, Result<(), NetError>) + Send + Sync>;
 
+type FileReport = Arc<dyn Fn(FileNews) + Send + Sync>;
+
+/// What came of a file someone asked for, by its ID.
+pub enum FileNews {
+    /// A message with files got further, which its transfer says.
+    Moved,
+    Picture {
+        id: String,
+        image: Option<Image>,
+    },
+    /// Files of this machine, for a message to this channel, and why some aren't there.
+    Read {
+        channel: String,
+        files: Vec<Attachment>,
+        refused: Option<Trouble>,
+    },
+    /// Where a browser can open it.
+    Address {
+        id: String,
+        address: Option<String>,
+    },
+}
+
 /// Something to do to the messages of a channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Write {
-    Send(Draft),
-    Edit { id: String, text: String },
-    Delete { id: String },
+    /// With how far it got.
+    Send(Draft, Transfer),
+    Edit {
+        id: String,
+        text: String,
+    },
+    Delete {
+        id: String,
+    },
 }
 
 pub struct Service {
@@ -52,6 +91,7 @@ pub struct Service {
     rooms: RoomReport,
     writes: WriteReport,
     notices: NoticeReport,
+    files: FileReport,
     /// Dropping it cancels the login in progress.
     login: Option<Sender<()>>,
     /// Dropping it closes the live connection.
@@ -71,6 +111,8 @@ struct Work {
     settle: Duration,
     /// Whoever reads the open channel. Dropping it closes the channel.
     room: Arc<Mutex<Option<Sender<Ask>>>>,
+    /// Where files are asked for, so each one doesn't have to look for the server.
+    server: Arc<Mutex<Option<Instance>>>,
 }
 
 impl Service {
@@ -81,6 +123,7 @@ impl Service {
         rooms: RoomReport,
         writes: WriteReport,
         notices: NoticeReport,
+        files: FileReport,
     ) -> Self {
         let work = Work {
             address,
@@ -89,6 +132,7 @@ impl Service {
             lost: LOST,
             settle: SETTLE,
             room: Arc::default(),
+            server: Arc::default(),
         };
         Self {
             work,
@@ -96,6 +140,7 @@ impl Service {
             rooms,
             writes,
             notices,
+            files,
             login: None,
             live: None,
             marks: None,
@@ -176,11 +221,52 @@ impl Service {
         self.work.ask_room(ask);
     }
 
+    /// Reads an image and has it ready to be drawn, at most `width` pixels wide.
+    pub fn picture(&self, token: Secret, id: String, url: String, width: u32) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("picture", move || {
+            let image = work
+                .file(|server| server.image(&token, &url, width))
+                .and_then(decode);
+            files(FileNews::Picture { id, image });
+        });
+    }
+
+    /// Finds the address that opens a file in a browser.
+    pub fn address(&self, token: Secret, id: String, url: String) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("file address", move || {
+            let address = work.file(|server| server.link(&token, &url));
+            files(FileNews::Address { id, address });
+        });
+    }
+
+    /// Reads files of this machine.
+    pub fn read_files(&self, channel: String, paths: Vec<PathBuf>) {
+        let report = self.files.clone();
+        spawn("read files", move || {
+            let (mut files, mut refused) = (vec![], None);
+            for path in paths {
+                match read_file(&path) {
+                    Ok(file) => files.push(file),
+                    Err(trouble) => refused = Some(trouble),
+                }
+            }
+            report(FileNews::Read {
+                channel,
+                files,
+                refused,
+            });
+        });
+    }
+
     /// Reports after the open channel knows about the change.
     pub fn write(&mut self, token: Secret, channel: String, write: Write) {
         let (work, writes) = (self.work.clone(), self.writes.clone());
+        let files = self.files.clone();
         self.keep(spawn("write", move || {
-            let result = work.write(&token, &channel, &write);
+            let moved = move || files(FileNews::Moved);
+            let result = work.write(&token, &channel, &write, moved);
             writes(channel, write, result);
         }));
     }
@@ -217,6 +303,23 @@ impl Work {
         self.room.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn file<T>(&self, ask: impl FnOnce(&Instance) -> Result<T, NetError>) -> Option<T> {
+        let server = || self.server.lock().unwrap_or_else(|e| e.into_inner());
+        let known = server().clone();
+        let result = known
+            .map_or_else(|| Instance::discover(&self.address), Ok)
+            .and_then(|instance| {
+                *server() = Some(instance.clone());
+                ask(&instance)
+            });
+        if let Err(error) = &result {
+            eprintln!("fluxo: can't read a file: {error}");
+            // The server can have moved.
+            *server() = None;
+        }
+        result.ok()
+    }
+
     fn ask_room(&self, ask: Ask) {
         if let Some(room) = &*self.room() {
             // It ends by itself only on a bug in the core, which it reports.
@@ -224,10 +327,16 @@ impl Work {
         }
     }
 
-    fn write(&self, token: &Secret, channel: &str, write: &Write) -> Result<(), NetError> {
+    fn write(
+        &self,
+        token: &Secret,
+        channel: &str,
+        write: &Write,
+        moved: impl Fn() + 'static,
+    ) -> Result<(), NetError> {
         let instance = Instance::discover(&self.address)?;
         let frame = match write {
-            Write::Send(draft) => instance.send(token, channel, draft),
+            Write::Send(draft, transfer) => instance.send(token, channel, draft, transfer, moved),
             Write::Edit { id, text } => instance.edit(token, channel, id, text),
             Write::Delete { id } => instance.delete(token, channel, id),
         }?;
@@ -492,6 +601,48 @@ impl Work {
             eprintln!("fluxo: can't remove the login from the keychain: {error}");
         }
     }
+}
+
+fn read_file(path: &Path) -> Result<Attachment, Trouble> {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let name = name.to_string_lossy().into_owned();
+    let read = || -> std::io::Result<Option<Vec<u8>>> {
+        // Opening a pipe would wait for someone to write to it.
+        if !fs::metadata(path)?.is_file() {
+            return Err(std::io::Error::other("not a file"));
+        }
+        let mut bytes = vec![];
+        let file = File::open(path)?;
+        if file.metadata()?.len() > MAX_BYTES {
+            return Ok(None);
+        }
+        // It can grow while it is read.
+        file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        Ok((bytes.len() as u64 <= MAX_BYTES).then_some(bytes))
+    };
+    match read() {
+        Ok(Some(bytes)) => Ok(Attachment {
+            name,
+            bytes: bytes.into(),
+        }),
+        Ok(None) => Err(Trouble::TooBig(name)),
+        Err(error) => {
+            eprintln!("fluxo: can't read a file to send: {error}");
+            Err(Trouble::Unreadable(name))
+        }
+    }
+}
+
+fn decode(bytes: Vec<u8>) -> Option<Image> {
+    let limits = ImageLimits::new()
+        .with_first_frame_only(true)
+        .with_max_pixels(4096 * 4096);
+    let image = ImageCache::new(Arc::new(|| {})).load_with_limits(bytes, limits);
+    if let Err(error) = image.wait() {
+        eprintln!("fluxo: can't show an image: {error}");
+        return None;
+    }
+    Some(image)
 }
 
 fn problem(error: &NetError) -> Problem {

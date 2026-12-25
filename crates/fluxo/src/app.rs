@@ -14,6 +14,7 @@ use crate::{
     compose::{self, Desk},
     home::{self, Home},
     login,
+    pictures::{self, Pictures},
     service::{Service, Write},
     session::{Account, Answer, Effect, Event, Link, Problem, Session},
 };
@@ -25,6 +26,7 @@ pub struct State {
     pub chat: Option<Chat>,
     pub desk: Desk,
     pub alerts: Alerts,
+    pub pictures: Pictures,
     pub zone: TimeZone,
     pub copied: CopyButtonState,
     seq: Seq,
@@ -40,6 +42,7 @@ impl State {
             chat: None,
             desk: Desk::default(),
             alerts: Alerts::default(),
+            pictures: Pictures::default(),
             zone: TimeZone::system(),
             copied: CopyButtonState::new(),
             seq: Seq::new(),
@@ -119,6 +122,7 @@ impl State {
         }
         // The messages of one channel must not fade out under the name of another.
         tx.instant();
+        self.pictures.forget();
         let Session::SignedIn { account, .. } = &self.session else {
             self.chat = None;
             if let Some(service) = &mut self.service {
@@ -161,6 +165,7 @@ impl State {
                 }
             }
             chat.on(news);
+            self.show_pictures();
             self.mark_read();
         }
     }
@@ -257,6 +262,11 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
             }),
+            ("chat-files", |s| {
+                in_channel(s);
+                let message = pictures::sample(s);
+                s.chat = Some(sample_chat(vec![message]));
+            }),
             ("chat-mine", |s| {
                 in_channel(s);
                 let mut messages = chat::samples();
@@ -267,6 +277,16 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
                 compose::sample(s);
+            }),
+            ("chat-attaching", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::sample_files(s);
+            }),
+            ("chat-sending", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::sample_sending(s);
             }),
             ("chat-deleting", |s| {
                 in_channel(s);
@@ -329,7 +349,7 @@ fn in_channel(s: &mut State) {
     s.desk.open("102");
 }
 
-fn sample_chat(messages: Vec<Message>) -> Chat {
+pub fn sample_chat(messages: Vec<Message>) -> Chat {
     let mut chat = Chat::new(Attempt(0), "102".into());
     chat.on(RoomNews::Page(Page {
         messages,

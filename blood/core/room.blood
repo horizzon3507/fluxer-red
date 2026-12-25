@@ -25,10 +25,27 @@ pub struct Message {
     pub source: str
     /// The message it answers, if it answers one.
     pub reply: Option<Reply>
-    /// The names of its files.
-    pub files: Vec<str>
+    pub files: Vec<File>
     /// The people it names. System messages are about the first.
     pub people: Vec<Person>
+}
+
+/// Something attached to a message.
+@derive(std.Json)
+pub struct File {
+    pub id: str
+    pub name: str
+    /// The media type, as `image/png`, or empty.
+    pub kind: str
+    /// In bytes.
+    pub size: u64
+    /// Where it is, or empty when it expired. It is signed, so it has to be used as it is.
+    pub url: str
+    /// In pixels, or 0 for what isn't an image or a video.
+    pub width: u64
+    pub height: u64
+    /// Hidden until the person asks for it.
+    pub covered: bool
 }
 
 @derive(std.Json)
@@ -40,7 +57,16 @@ pub struct Reply {
 }
 
 @derive(std.Json)
-priv struct WireFile { priv filename: str }
+priv struct WireFile {
+    priv id: str
+    priv filename: str
+    priv content_type: Option<str>
+    priv size: Option<u64>
+    priv url: Option<str>
+    priv width: Option<u64>
+    priv height: Option<u64>
+    priv flags: Option<u64>
+}
 
 @derive(std.Json)
 priv struct WireReply {
@@ -85,6 +111,8 @@ priv struct GoneMessagesFrame { priv d: GoneMessages }
 pub struct Page { pub messages: Vec<Message>, pub more: bool }
 
 priv const REPLY: u64 = 19
+/// The attachment flag of a spoiler.
+priv const COVERED: u64 = 8
 
 pub fn new_room(channel: str) -> Room {
     Room { channel: channel.clone(), messages: Vec.new(), loaded: false, more: false }
@@ -199,9 +227,9 @@ priv fn read_page(wires: Vec<WireMessage>) -> Vec<Message> {
 }
 
 priv fn read_message(wire: WireMessage) -> Message {
-    let files: Vec<str> = Vec.new()
+    let files: Vec<File> = Vec.new()
     if wire.attachments is Some(list) {
-        for i in 0..list.len() { files.push(list[i].filename.clone()) }
+        for i in 0..list.len() { files.push(read_file(list[i])) }
     }
     let people = read_people(wire.mentions)
     let others = read_people(wire.users)
@@ -222,6 +250,19 @@ priv fn read_message(wire: WireMessage) -> Message {
         reply: move reply
         files: move files
         people: move people
+    }
+}
+
+priv fn read_file(wire: WireFile) -> File {
+    File {
+        id: wire.id.clone()
+        name: wire.filename.clone()
+        kind: (wire.content_type ?? "").clone()
+        size: wire.size ?? 0
+        url: (wire.url ?? "").clone()
+        width: wire.width ?? 0
+        height: wire.height ?? 0
+        covered: (wire.flags ?? 0) & COVERED != 0
     }
 }
 

@@ -1,18 +1,21 @@
 //! Talks to a Fluxer instance over HTTP and its gateway. Every call blocks, so call it off the UI thread.
 
 mod account;
+mod files;
 mod gateway;
 mod handoff;
 mod http;
 mod instance;
 mod room;
 mod secret;
+mod transfer;
 mod write;
 
 pub use account::User;
+pub use files::Attachment;
 pub use fluxo_core::{
-    Block, BlockKind, Channel, Community, CoreError, Directory, Message, Notice, Page, Person,
-    Reply, Run, RunKind,
+    Block, BlockKind, Channel, Community, CoreError, Directory, File, Message, Notice, Page,
+    Person, Reply, Run, RunKind,
 };
 pub use gateway::{End, News, Pace, Watch};
 pub use handoff::{Handoff, HandoffStatus};
@@ -20,4 +23,5 @@ pub use http::NetError;
 pub use instance::Instance;
 pub use room::{Ask, RoomNews};
 pub use secret::Secret;
+pub use transfer::Transfer;
 pub use write::Draft;

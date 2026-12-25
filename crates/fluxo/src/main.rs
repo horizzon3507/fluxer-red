@@ -5,6 +5,7 @@ mod compose;
 mod home;
 mod login;
 mod message;
+mod pictures;
 mod service;
 mod session;
 
@@ -17,8 +18,9 @@ use crate::{service::Service, session::Event};
 
 const APP_ID: &str = "io.github.horizzon3507.fluxo";
 const INSTANCE: &str = "https://fluxer.com";
-/// How long a logout can hold the app after its windows close.
-const QUIT_LIMIT: Duration = Duration::from_secs(5);
+/// How long a logout or a message can hold the app after its windows close. Sending files is what
+/// takes the longest, and has its own limit.
+const QUIT_LIMIT: Duration = Duration::from_secs(150);
 
 fn main() {
     rune::prewarm_gpu();
@@ -44,7 +46,8 @@ fn main() {
             }
             clicks.update(move |s: &mut app::State, tx| s.open_notice(&click.id, tx));
         });
-        let (answers, rooms, notices, app) = (
+        let (answers, rooms, notices, files, app) = (
+            handle.clone(),
             handle.clone(),
             handle.clone(),
             handle.clone(),
@@ -67,6 +70,9 @@ fn main() {
             let notice_report = Arc::new(move |attempt, notice| {
                 notices.update(move |s: &mut app::State, _| s.on_notice(attempt, notice));
             });
+            let file_report = Arc::new(move |news| {
+                files.update(move |s: &mut app::State, tx| s.on_file(news, tx));
+            });
             let service = Service::new(
                 address,
                 Credentials::system(),
@@ -74,6 +80,7 @@ fn main() {
                 room_report,
                 write_report,
                 notice_report,
+                file_report,
             );
             s.connect(service, tx);
         });

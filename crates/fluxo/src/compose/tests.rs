@@ -1,4 +1,4 @@
-use rune::{Env, KeyEvent, Mods, Runtime};
+use rune::{ClipboardContent, Env, KeyEvent, Mods, Runtime};
 
 use super::*;
 use crate::app;
@@ -58,7 +58,8 @@ fn sent(rt: &Runtime<State>) -> Vec<&str> {
 
 fn finish(rt: &mut Runtime<State>, result: Result<(), NetError>) {
     let draft = compose(rt).queue[0].draft.clone();
-    rt.update(move |s, _| s.on_written("102", &Write::Send(draft), result));
+    let transfer = compose(rt).sending.clone().unwrap();
+    rt.update(move |s, _| s.on_written("102", &Write::Send(draft, transfer), result));
     settle(rt);
 }
 
@@ -276,4 +277,141 @@ fn a_message_that_failed_does_not_join_the_answer_to_another() {
     press(&mut rt, "take-back");
     assert_eq!(field(&rt), "Valeu\nAliás");
     assert_eq!(compose(&rt).answer.as_ref().unwrap().id, "3");
+}
+
+fn file(name: &str) -> Attachment {
+    Attachment {
+        name: name.into(),
+        bytes: vec![1].into(),
+    }
+}
+
+/// What the service says after reading these files.
+fn read(rt: &mut Runtime<State>, files: &[&str], refused: Option<Trouble>) {
+    let files = files.iter().map(|name| file(name)).collect();
+    rt.update(move |s, _| {
+        s.compose().unwrap().reading += 1;
+        s.on_files_read("102", files, refused);
+    });
+    settle(rt);
+}
+
+fn names(files: &[Attachment]) -> Vec<&str> {
+    files.iter().map(|file| file.name.as_str()).collect()
+}
+
+#[test]
+fn a_file_goes_without_words_and_comes_back_when_it_fails() {
+    let mut rt = start("chat");
+    read(&mut rt, &["a.png", "b.txt"], None);
+    press(&mut rt, "send");
+    assert_eq!(
+        names(&compose(&rt).queue[0].draft.files),
+        ["a.png", "b.txt"]
+    );
+    assert!(compose(&rt).files.is_empty());
+
+    finish(&mut rt, Err(offline()));
+    read(&mut rt, &["c.txt"], None);
+    write(&mut rt, "Oi");
+    press(&mut rt, "take-back");
+    assert_eq!(names(&compose(&rt).files), ["a.png", "b.txt", "c.txt"]);
+    assert_eq!(field(&rt), "Oi");
+}
+
+#[test]
+fn a_message_waits_for_its_files() {
+    let mut rt = start("chat");
+    rt.update(|s, _| s.compose().unwrap().reading = 1);
+    write(&mut rt, "Olha");
+    key(&mut rt, Key::Enter, false);
+    assert!(sent(&rt).is_empty());
+    rt.update(|s, _| s.on_files_read("102", vec![file("a.png")], None));
+    key(&mut rt, Key::Enter, false);
+    assert_eq!(sent(&rt), ["Olha"]);
+    assert_eq!(names(&compose(&rt).queue[0].draft.files), ["a.png"]);
+
+    // Files nobody waits for, as after signing out, go nowhere.
+    rt.update(|s, _| s.on_files_read("102", vec![file("b.png")], None));
+    assert!(compose(&rt).files.is_empty());
+}
+
+#[test]
+fn a_message_has_at_most_ten_files() {
+    let mut rt = start("chat");
+    read(&mut rt, &["x"; 8], None);
+    read(&mut rt, &["a", "b", "c"], None);
+    assert_eq!(compose(&rt).files.len(), 10);
+    assert_eq!(compose(&rt).trouble, Some(Trouble::TooMany));
+
+    press(&mut rt, "send");
+    finish(&mut rt, Err(offline()));
+    read(&mut rt, &["d"], None);
+    press(&mut rt, "take-back");
+    assert_eq!(names(&compose(&rt).files), ["d"]);
+}
+
+#[test]
+fn an_image_is_pasted_and_an_edit_takes_no_files() {
+    let image = rune::ClipboardImage::from_rgba(1, 1, &[255, 0, 0, 255]).unwrap();
+    let paste = |words: &str| ClipboardContent::new(words).with_image(image.clone());
+    let mut rt = start("chat-mine");
+    let (alone, with_words) = (paste(""), paste("tabela"));
+    rt.update(move |s, _| {
+        assert!(s.paste(&alone));
+        assert!(!s.paste(&with_words));
+    });
+    assert_eq!(names(&compose(&rt).files), ["imagem.png"]);
+
+    write(&mut rt, "");
+    key(&mut rt, Key::Up, false);
+    assert!(compose(&rt).edit.is_some());
+    let alone = paste("");
+    rt.update(move |s, _| assert!(s.paste(&alone)));
+    assert_eq!(compose(&rt).trouble, Some(Trouble::Editing));
+    key(&mut rt, Key::Escape, false);
+    assert_eq!(compose(&rt).trouble, None);
+    assert_eq!(names(&compose(&rt).files), ["imagem.png"]);
+}
+
+#[test]
+fn a_cancelled_message_goes_back_to_the_field_and_the_next_one_goes() {
+    let mut rt = start("chat");
+    write(&mut rt, "Sem anexo");
+    key(&mut rt, Key::Enter, false);
+    assert!(rt.find("cancel-sending").is_none());
+    finish(&mut rt, Ok(()));
+
+    read(&mut rt, &["a.png"], None);
+    write(&mut rt, "Olha");
+    key(&mut rt, Key::Enter, false);
+    write(&mut rt, "Viu?");
+    key(&mut rt, Key::Enter, false);
+    let draft = compose(&rt).queue[0].draft.clone();
+    let transfer = compose(&rt).sending.clone().unwrap();
+    press(&mut rt, "cancel-sending");
+    assert_eq!(field(&rt), "Olha");
+    assert_eq!(names(&compose(&rt).files), ["a.png"]);
+    assert_eq!(sent(&rt), ["Viu?"]);
+
+    // What is left of it doesn't touch the next one.
+    let late = Write::Send(draft, transfer);
+    rt.update(move |s, _| s.on_written("102", &late, Err(offline())));
+    assert_eq!(compose(&rt).first, Phase::Busy);
+}
+
+#[test]
+fn a_message_cancelled_during_an_edit_waits_for_it() {
+    let mut rt = start("chat-mine");
+    read(&mut rt, &["a.png"], None);
+    press(&mut rt, "send");
+    press(&mut rt, FIELD);
+    key(&mut rt, Key::Up, false);
+    let edited = field(&rt).to_owned();
+    press(&mut rt, "cancel-sending");
+    assert_eq!(compose(&rt).first, Phase::Failed(Refusal::Cancelled));
+    assert_eq!(field(&rt), edited);
+    key(&mut rt, Key::Escape, false);
+    press(&mut rt, "take-back");
+    assert_eq!(names(&compose(&rt).files), ["a.png"]);
 }

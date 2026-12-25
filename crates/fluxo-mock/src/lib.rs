@@ -1,6 +1,7 @@
 //! A Fluxer instance on this computer, with one account. It speaks enough of the API to test the
 //! app and has a page to approve or deny a login.
 
+mod files;
 mod gateway;
 mod messages;
 
@@ -49,7 +50,10 @@ impl Mock {
     pub fn on_port(port: u16) -> Self {
         let server = Arc::new(Server::http(("127.0.0.1", port)).expect("open the port"));
         let address = format!("http://{}", server.server_addr());
-        let state = Arc::new(Mutex::new(State::default()));
+        let state = Arc::new(Mutex::new(State {
+            messages: messages::State::new(&address),
+            ..State::default()
+        }));
         let gateway = gateway::Listener::start(state.clone());
         let thread = thread::spawn({
             let (server, state, address) = (server.clone(), state.clone(), address.clone());
@@ -151,9 +155,17 @@ impl State {
 }
 
 fn answer(mut request: Request, state: &mut State, address: &str) {
-    let mut body = String::new();
-    let _ = request.as_reader().read_to_string(&mut body);
-    let body: Value = serde_json::from_str(&body).unwrap_or_default();
+    let mut body = Vec::new();
+    // Whoever was asking gave up halfway.
+    if request.as_reader().read_to_end(&mut body).is_err() {
+        return;
+    }
+    let (body, sent) = serde_json::from_slice(&body)
+        .ok()
+        .map(|body: Value| (body, Vec::new()))
+        .or_else(|| files::read_form(&body))
+        .unwrap_or_default();
+    state.messages.files.sent = sent;
     let url = request.url().to_owned();
     let (path, query) = url.split_once('?').unwrap_or((&url, ""));
 
@@ -179,6 +191,21 @@ fn answer(mut request: Request, state: &mut State, address: &str) {
         .iter()
         .find(|h| h.field.equiv("Authorization"))
         .map(|h| h.value.to_string());
+    if let Some(file) = path.strip_prefix("/files/") {
+        // Files are on another server in the real one. It must not see a token.
+        let found = state.messages.files.find(file);
+        let good = query.split('&').any(|p| p == files::SIGNED) && token.is_none();
+        return files::send(request, found.filter(|_| good));
+    }
+    if let Some((_, file)) = path
+        .strip_prefix("/api/v1/channels/")
+        .or_else(|| path.strip_prefix("/api/channels/"))
+        .and_then(|rest| rest.split_once("/attachments/"))
+    {
+        let found = state.messages.files.find(file);
+        let good = token.is_some_and(|t| state.sessions.contains(&t));
+        return files::send(request, found.filter(|_| good));
+    }
     let (status, body) = match &state.refusal {
         Some(refusal) if path.starts_with("/api/") => refusal.clone(),
         _ => api(
@@ -264,6 +291,16 @@ fn api(
                 (Method::Post, ["auth", "logout"]) => {
                     state.sessions.remove(&token);
                     (204, Value::Null)
+                }
+                (Method::Post, ["attachments", "refresh-urls"]) => {
+                    let url = body["attachment_urls"][0].as_str().unwrap_or_default();
+                    let path = url.split('?').next().unwrap_or_default();
+                    let new = format!("{path}?{}", files::SIGNED);
+                    let refreshed = json!([{ "original": url, "refreshed": new }]);
+                    (200, json!({ "refreshed_urls": refreshed }))
+                }
+                (Method::Post, ["users", "@me", "attachment-token"]) => {
+                    (200, json!({ "token": "pass" }))
                 }
                 (_, ["channels", channel, "messages", rest @ ..]) => {
                     messages::api(method, channel, rest, query, body, state)

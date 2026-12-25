@@ -12,6 +12,7 @@ struct Bench {
     rooms: Receiver<(Attempt, RoomNews)>,
     notices: Receiver<(Attempt, Notice)>,
     writes: Receiver<(String, Write, Result<(), NetError>)>,
+    files: Receiver<FileNews>,
 }
 
 impl Bench {
@@ -33,6 +34,10 @@ impl Bench {
         let notice_report: NoticeReport = Arc::new(move |attempt, notice| {
             let _ = send.send((attempt, notice));
         });
+        let (send, files) = channel();
+        let file_report: FileReport = Arc::new(move |news| {
+            let _ = send.send(news);
+        });
         let address = mock.address().into();
         let mut service = Service::new(
             address,
@@ -41,6 +46,7 @@ impl Bench {
             room_report,
             write_report,
             notice_report,
+            file_report,
         );
         service.work.poll = Duration::from_millis(5);
         service.work.lost = Duration::from_millis(5);
@@ -52,6 +58,7 @@ impl Bench {
             rooms,
             notices,
             writes,
+            files,
         }
     }
 
@@ -320,11 +327,13 @@ fn what_is_written_shows_in_the_open_channel_without_a_live_connection() {
         .service
         .open_room(Attempt(1), "103".into(), token.clone());
     assert!(matches!(bench.room().1, RoomNews::Page(page) if page.messages.is_empty()));
-    let write = Write::Send(Draft {
+    let draft = Draft {
         nonce: "a".into(),
         text: "Oi".into(),
         reply: None,
-    });
+        files: vec![],
+    };
+    let write = Write::Send(draft, Transfer::default());
     bench.service.write(token, "103".into(), write.clone());
     assert!(matches!(bench.room().1, RoomNews::Page(page) if page.messages[0].source == "Oi"));
     let limit = Duration::from_secs(10);
@@ -345,4 +354,50 @@ fn a_notice_arrives_and_what_was_read_reaches_the_server() {
     bench.service.mark_read("200".into(), "1".into());
     bench.service.mark_read("200".into(), notice.id.clone());
     bench.wait_for(|mock| mock.read_up_to("200").as_ref() == Some(&notice.id));
+}
+
+#[test]
+fn an_image_comes_ready_to_be_drawn_and_a_file_that_is_not_one_does_not() {
+    let bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    let picture = |file: &str| {
+        let url = format!("{}/files/{file}?ex=ffffffff", bench.mock.address());
+        bench.service.picture(token.clone(), "7".into(), url, 800);
+        match bench.files.recv_timeout(Duration::from_secs(10)) {
+            Ok(FileNews::Picture { id, image }) if id == "7" => image,
+            _ => panic!("an answer about the image"),
+        }
+    };
+    assert_eq!(picture("1/tela.png").unwrap().size(), Some([960, 600]));
+    assert!(picture("3/notas.txt").is_none());
+    assert!(picture("99/nada.png").is_none());
+}
+
+#[test]
+fn files_are_read_and_the_ones_that_cannot_be_are_named() {
+    let bench = Bench::new();
+    let dir = std::env::temp_dir().join(format!("fluxo-files-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("a.txt"), "oi").unwrap();
+    let big = File::create(dir.join("filme.mp4")).unwrap();
+    big.set_len(MAX_BYTES + 1).unwrap();
+    let read = |names: &[&str]| {
+        let paths = names.iter().map(|name| dir.join(name)).collect();
+        bench.service.read_files("5".into(), paths);
+        match bench.files.recv_timeout(Duration::from_secs(10)) {
+            Ok(FileNews::Read { files, refused, .. }) => (files, refused),
+            _ => panic!("an answer about the files"),
+        }
+    };
+    let (files, refused) = read(&["filme.mp4", "a.txt"]);
+    assert_eq!(files.len(), 1);
+    assert_eq!(
+        (files[0].name.as_str(), &files[0].bytes[..]),
+        ("a.txt", &b"oi"[..])
+    );
+    assert_eq!(refused, Some(Trouble::TooBig("filme.mp4".into())));
+    // A folder isn't a file.
+    let (files, refused) = read(&["."]);
+    assert!(files.is_empty() && matches!(refused, Some(Trouble::Unreadable(_))));
+    fs::remove_dir_all(dir).unwrap();
 }

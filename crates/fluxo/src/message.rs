@@ -7,7 +7,7 @@ use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use rune::{El, Link, Span, Tx, col, el, rich, row, text};
 use rune_kit::Kit;
 
-use crate::{app::State, chat::find_channel, compose, home};
+use crate::{app::State, chat::find_channel, compose, home, pictures};
 
 pub const FACE: f32 = 36.0;
 /// Messages of the same person closer than this share a header.
@@ -84,8 +84,8 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> 
     }
     let blocks = message.blocks.iter().enumerate();
     words = words.children(blocks.map(|(i, b)| block(s, message, b, k).key(format!("block-{i}"))));
-    for name in &message.files {
-        words = words.child(faint(&format!("Anexo: {name}"), k));
+    for file in &message.files {
+        words = words.child(pictures::view(s, message, file, k));
     }
     if message.blocks.is_empty() && message.files.is_empty() {
         words = words.child(faint(
@@ -244,8 +244,18 @@ fn block(s: &State, message: &Message, block: &Block, k: &Kit) -> El {
     }
 }
 
+impl State {
+    /// Opens the spoilers of a message, in its text and its images.
+    pub fn reveal(&mut self, message: &str) {
+        if let Some(chat) = &mut self.chat {
+            chat.revealed.push(message.to_owned());
+        }
+        self.show_pictures();
+    }
+}
+
 /// Whether the spoilers of the message are open.
-fn is_revealed(s: &State, message: &Message) -> bool {
+pub fn is_revealed(s: &State, message: &Message) -> bool {
     let chat = s.chat.as_ref();
     chat.is_some_and(|chat| chat.revealed.contains(&message.id))
 }
@@ -369,9 +379,7 @@ fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit) -> El {
             let _ = tx.open_url(url);
         }
         Some(Press::Reveal(message)) => {
-            if let Some(chat) = &mut s.chat {
-                chat.revealed.push(message.to_owned());
-            }
+            s.reveal(message);
         }
         Some(Press::GoTo(channel)) => s.go_to_channel(channel, tx),
         None => {}
