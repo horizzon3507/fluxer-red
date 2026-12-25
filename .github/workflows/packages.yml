@@ -1,0 +1,69 @@
+# Builds the package of each system, then installs, opens and removes it. It publishes nothing: the
+# packages stay in the run for some days.
+name: Packages
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/actions/**
+      - .github/workflows/packages.yml
+      - packaging/**
+      - Cargo.toml
+      - Cargo.lock
+      - crates/*/build.rs
+      - crates/*/Cargo.toml
+      - crates/fluxo/assets/**
+      - crates/fluxo/src/main.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux
+            runner: ubuntu-24.04
+            build: ./packaging/linux.sh
+            test: docker run --rm -v "$PWD:/fluxo:ro" ubuntu:24.04 /fluxo/packaging/test/linux.sh /fluxo/target/bundle
+          - system: windows
+            runner: windows-2025
+            build: ./packaging/windows.ps1
+            test: ./packaging/test/windows.ps1 target/bundle
+          - system: macos
+            runner: macos-15
+            build: ./packaging/macos.sh
+            test: ./packaging/test/macos.sh target/bundle
+    name: package (${{ matrix.system }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          cache: packages
+      - name: Install the Rune CLI
+        shell: bash
+        run: |
+          rev=$(sed -n 's/^rune = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
+          cargo install --locked --git https://github.com/anomalyco/rune --rev "$rev" rune-cli
+      - run: ${{ matrix.build }}
+      - run: ${{ matrix.test }}
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: fluxo-${{ matrix.system }}
+          path: |
+            target/bundle/*.deb
+            target/bundle/*.tar.gz
+            target/bundle/*.dmg
+            target/bundle/*.zip
+            target/bundle/*.exe
+          retention-days: 14

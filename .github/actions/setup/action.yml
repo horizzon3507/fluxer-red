@@ -1,0 +1,52 @@
+name: Set up
+description: Installs what the app needs to compile
+inputs:
+  cache:
+    description: The start of the name of the cache
+    default: cargo
+runs:
+  using: composite
+  steps:
+    - name: Install system packages
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y clang-18 lld-18 libxkbcommon-dev libwayland-dev
+        echo "BLOOD_CC=clang-18" >> "$GITHUB_ENV"
+    - name: Find the Microsoft and LLVM tools
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+        $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
+        Enter-VsDevShell -VsInstallPath $vs -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+        foreach ($name in "INCLUDE", "LIB", "LIBPATH", "WindowsSdkDir", "WindowsSDKVersion", "VCToolsInstallDir") {
+          "$name=$([Environment]::GetEnvironmentVariable($name))" >> $env:GITHUB_ENV
+        }
+        "$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_PATH
+    - name: Install Blood
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $version = (Get-Content .blood-version).Trim()
+        Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install.ps1"
+        & "$env:RUNNER_TEMP\install.ps1" -Version $version -InstallRoot "$env:RUNNER_TEMP\blood" -NoPathUpdate
+        "$env:RUNNER_TEMP\blood\bin" >> $env:GITHUB_PATH
+    - name: Install Blood
+      if: runner.os != 'Windows'
+      shell: bash
+      run: |
+        version=$(cat .blood-version)
+        curl -fsSLo install.sh "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
+        sh install.sh --version "$version"
+        rm install.sh
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ inputs.cache }}-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.blood-version') }}
