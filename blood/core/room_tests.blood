@@ -89,3 +89,14 @@ test "a reply follows what it answers until that is deleted" {
     let id = if room.messages[0].reply is Some(of) { of.id.clone() } else { "?" }
     assert id == ""
 }
+
+test "a message says what its files are" {
+    let room = new_room("7")
+    let files = "[{\"id\":\"5\",\"filename\":\"tela.png\",\"content_type\":\"image/png\",\"size\":9,\"url\":\"https://a.example/tela.png?ex=1\",\"width\":40,\"height\":30,\"flags\":40},{\"id\":\"6\",\"filename\":\"velho.txt\",\"url\":null}]"
+    put_newest(mut room, "[${std.text.replace(wire("11", "Oi"), "\"attachments\":[]", "\"attachments\":$files")}]", 2)?
+    let read = room.messages[0].files.clone()
+    assert read[0].url == "https://a.example/tela.png?ex=1"
+    assert read[0].kind == "image/png" && read[0].width == 40 && read[0].height == 30
+    assert read[0].covered
+    assert read[1].name == "velho.txt" && read[1].url == "" && !read[1].covered
+}

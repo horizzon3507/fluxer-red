@@ -11,8 +11,8 @@ mod write;
 
 pub use account::User;
 pub use fluxo_core::{
-    Block, BlockKind, Channel, Community, CoreError, Directory, Message, Notice, Page, Person,
-    Reply, Run, RunKind,
+    Block, BlockKind, Channel, Community, CoreError, Directory, File, Message, Notice, Page,
+    Person, Reply, Run, RunKind,
 };
 pub use gateway::{End, News, Pace, Watch};
 pub use handoff::{Handoff, HandoffStatus};

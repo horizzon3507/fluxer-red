@@ -419,7 +419,10 @@ pub fn samples() -> Vec<Message> {
     let mut third = sample("3", "Ficou ótimo");
     third.author = person("3", "Caio");
     third.time = "2026-12-21T15:30:00.000Z".into();
-    third.files = vec!["tela.png".into()];
+    third.files = vec![fluxo_net::File {
+        name: "tela.png".into(),
+        ..Default::default()
+    }];
     third.reply = Some(Reply {
         id: "2".into(),
         author: person("2", "Bia"),

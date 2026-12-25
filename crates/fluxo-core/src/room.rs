@@ -29,10 +29,27 @@ pub struct Message {
     pub source: String,
     /// The message it answers, if it answers one.
     pub reply: Option<Reply>,
-    /// The names of its files.
-    pub files: Vec<String>,
+    pub files: Vec<File>,
     /// The people it names. System messages are about the first.
     pub people: Vec<Person>,
+}
+
+/// Something attached to a message.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct File {
+    pub id: String,
+    pub name: String,
+    /// The media type, as `image/png`, or empty.
+    pub kind: String,
+    /// In bytes.
+    pub size: u64,
+    /// Where it is, or empty when it expired. It is signed, so it has to be used as it is.
+    pub url: String,
+    /// In pixels, or 0 for what isn't an image or a video.
+    pub width: u64,
+    pub height: u64,
+    /// Hidden until the person asks for it.
+    pub covered: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

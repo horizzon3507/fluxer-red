@@ -84,8 +84,8 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> 
     }
     let blocks = message.blocks.iter().enumerate();
     words = words.children(blocks.map(|(i, b)| block(s, message, b, k).key(format!("block-{i}"))));
-    for name in &message.files {
-        words = words.child(faint(&format!("Anexo: {name}"), k));
+    for file in &message.files {
+        words = words.child(faint(&format!("Anexo: {}", file.name), k));
     }
     if message.blocks.is_empty() && message.files.is_empty() {
         words = words.child(faint(
