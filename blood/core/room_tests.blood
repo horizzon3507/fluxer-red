@@ -127,3 +127,20 @@ test "reactions are counted once for each person" {
     assert room.messages[0].reactions.len() == 0
     assert !change(mut room, "REMOVE_ALL", "", heart)?
 }
+
+test "someone else writing here is told once" {
+    let room = new_room("7", "1")
+    put_newest(mut room, page(["11"]), 2)?
+    assert !update_room(mut room, std.bytes.of_str(typing_in("7", "2")))?
+    assert (room.typist ?? person_of("")).name == "Bia"
+    assert !update_room(mut room, std.bytes.of_str(typing_in("7", "1")))?
+    assert room.typist is None
+    assert !update_room(mut room, std.bytes.of_str(typing_in("8", "2")))?
+    assert room.typist is None
+}
+
+priv fn person_of(name: str) -> Person { Person { id: "", name: name.clone() } }
+
+priv fn typing_in(channel: str, user: str) -> str {
+    "{\"op\":0,\"s\":1,\"t\":\"TYPING_START\",\"d\":{\"channel_id\":\"$channel\",\"user_id\":\"$user\",\"timestamp\":1,\"member\":{\"user\":{\"id\":\"$user\",\"username\":\"bia\",\"global_name\":\"Bia\"}}}}"
+}

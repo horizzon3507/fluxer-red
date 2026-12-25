@@ -11,6 +11,8 @@ pub struct Room {
     pub loaded: bool
     /// The server has older messages.
     pub more: bool
+    /// Who the last frame says is writing. The name is empty if the frame doesn't have it.
+    pub typist: Option<Person>
 }
 
 /// A message ready to be shown.
@@ -127,6 +129,15 @@ priv struct Reacted {
 priv struct ReactedFrame { priv d: Reacted }
 
 @derive(std.Json)
+priv struct WireTypist { priv user: Option<WireUser> }
+
+@derive(std.Json)
+priv struct Typing { priv channel_id: str, priv user_id: str, priv member: Option<WireTypist> }
+
+@derive(std.Json)
+priv struct TypingFrame { priv d: Typing }
+
+@derive(std.Json)
 priv struct MessageFrame { priv d: WireMessage }
 
 @derive(std.Json)
@@ -150,7 +161,7 @@ priv const REPLY: u64 = 19
 priv const COVERED: u64 = 8
 
 pub fn new_room(channel: str, me: str) -> Room {
-    Room { channel: channel.clone(), me: me.clone(), messages: Vec.new(), loaded: false, more: false }
+    Room { channel: channel.clone(), me: me.clone(), messages: Vec.new(), loaded: false, more: false, typist: .None }
 }
 
 /// Puts in the newest page the server has. The page knows best about the time it covers. What came
@@ -190,6 +201,7 @@ pub fn put_older(mut room: Room, page: str, size: u64) fails { std.json.Bad } {
 
 /// Applies one event. Returns false if it changes nothing here.
 pub fn update_room(mut room: Room, frame: [u8]) -> bool fails { std.Malformed, std.json.Bad } {
+    room.typist = .None
     if !room.loaded { return false }
     let envelope = read_envelope(frame)?
     let event = envelope.t ?? ""
@@ -219,6 +231,16 @@ pub fn update_room(mut room: Room, frame: [u8]) -> bool fails { std.Malformed, s
     } else if event == "MESSAGE_DELETE_BULK" {
         let gone = std.json.decode<GoneMessagesFrame>(text)?
         gone.d.channel_id == room.channel && drop_messages(mut room, gone.d.ids)
+    } else if event == "TYPING_START" {
+        let typing = std.json.decode<TypingFrame>(text)?
+        if typing.d.channel_id == room.channel && typing.d.user_id != room.me {
+            let typist = Person { id: typing.d.user_id.clone(), name: "" }
+            if typing.d.member is Some(member) {
+                if member.user is Some(user) { typist = person(user) }
+            }
+            room.typist = .Some(typist)
+        }
+        false
     } else if event.starts_with("MESSAGE_REACTION_") {
         let reacted = std.json.decode<ReactedFrame>(text)?
         reacted.d.channel_id == room.channel && react(mut room, event, reacted.d)

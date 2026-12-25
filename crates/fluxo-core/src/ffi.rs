@@ -54,6 +54,7 @@ unsafe extern "C" {
         older: bool,
     ) -> i64;
     fn fluxo_room_receive(handle: u64, frame: *const u8, frame_len: usize) -> i64;
+    fn fluxo_room_typist(handle: u64, out: *mut u8, out_len: usize) -> i64;
     fn fluxo_room_read(handle: u64, out: *mut u8, out_len: usize) -> i64;
     fn blood_last_trap_code() -> i32;
     fn blood_last_trap_msg() -> *const c_char;
@@ -203,6 +204,13 @@ impl RoomHandle {
     pub fn read(&mut self, out: &mut [u8]) -> Result<i64, CoreError> {
         // SAFETY: as in `Handle::receive`.
         let result = unsafe { fluxo_room_read(self.0, out.as_mut_ptr(), out.len()) };
+        check_trap()?;
+        Ok(result)
+    }
+
+    pub fn typist(&mut self, out: &mut [u8]) -> Result<i64, CoreError> {
+        // SAFETY: as in `Handle::receive`.
+        let result = unsafe { fluxo_room_typist(self.0, out.as_mut_ptr(), out.len()) };
         check_trap()?;
         Ok(result)
     }

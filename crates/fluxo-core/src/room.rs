@@ -156,6 +156,15 @@ impl Room {
         Ok(result == 1)
     }
 
+    /// Who the last frame says is writing. The name is empty if the frame doesn't have it.
+    pub fn typist(&mut self) -> Result<Option<Person>, CoreError> {
+        let typist = whole(256, |out| self.0.typist(out))?;
+        if typist.is_empty() {
+            return Ok(None);
+        }
+        serde_json::from_str(&typist).map_err(|_| CoreError::BadEnvelope)
+    }
+
     pub fn read(&mut self) -> Result<Page, CoreError> {
         let page = whole(64 * 1024, |out| self.0.read(out))?;
         serde_json::from_str(&page).map_err(|_| CoreError::BadEnvelope)

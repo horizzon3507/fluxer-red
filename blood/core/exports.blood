@@ -172,6 +172,16 @@ pub fn room_receive_abi(handle: u64, frame: [u8]) -> i64 {
     })
 }
 
+/// Writes who the last frame says is writing to `out` as JSON. Returns its length as
+/// `fluxo_gateway_hail` does, or 0 for nobody.
+@export("fluxo_room_typist")
+pub fn room_typist_abi(handle: u64, mut out: [u8]) -> i64 {
+    let typist = std.hot.with_box_mut<Room, str>(handle, |mut room: Room| -> str {
+        if room.typist is Some(one) { std.json.encode(one) } else { "" }
+    })
+    write_whole(typist, mut out)
+}
+
 /// Writes the room to `out` as JSON. Returns its length as `fluxo_gateway_hail` does.
 @export("fluxo_room_read")
 pub fn room_read_abi(handle: u64, mut out: [u8]) -> i64 {
