@@ -1,4 +1,4 @@
-//! The screens before the person is in, and for now the one that says who is.
+//! The screens before the person is in, and while the first connection opens.
 
 use rune::{El, TextStyle, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, Kit, Spinner};
@@ -107,17 +107,13 @@ pub fn view(s: &State, k: &Kit) -> El {
                     &format!("Você entrou como @{}.", account.user.username),
                     k,
                 ))
-                .child(connection(link, k));
+                .child(if *link == Link::Outdated {
+                    outdated(k)
+                } else {
+                    busy("Conectando ao Fluxer…", k)
+                });
             if !account.saved {
-                card = card.child(
-                    Callout::warning()
-                        .title("A entrada não foi salva")
-                        .description(
-                            "O chaveiro do sistema não respondeu. Você vai precisar entrar de novo na próxima vez.",
-                        )
-                        .build(k)
-                        .key("unsaved"),
-                );
+                card = card.child(unsaved(k));
             }
             card.child(quiet("Sair", Event::SignOut, k).key("sign-out"))
         }
@@ -131,30 +127,23 @@ pub fn view(s: &State, k: &Kit) -> El {
         .child(card)
 }
 
-fn connection(link: &Link, k: &Kit) -> El {
-    let label = match link {
-        Link::Connecting => return busy("Conectando ao Fluxer…", k),
-        Link::Lost(_) => return busy("Sem conexão. Tentando de novo…", k),
-        Link::Live(communities) => match communities.len() {
-            0 => "Conectado. Você ainda não está em nenhuma comunidade.".to_owned(),
-            1 => "Conectado, com 1 comunidade.".to_owned(),
-            n => format!("Conectado, com {n} comunidades."),
-        },
-        Link::Outdated => {
-            return Callout::warning()
-                .title("Esta versão do Fluxo é antiga")
-                .description(
-                    "O Fluxer não aceita mais esta versão. Atualize o Fluxo para continuar.",
-                )
-                .build(k)
-                .key("outdated");
-        }
-    };
-    text(label)
-        .key("connection")
-        .font(k.ty.body)
-        .color(k.c.text_base)
-        .wrap()
+fn outdated(k: &Kit) -> El {
+    Callout::warning()
+        .title("Esta versão do Fluxo é antiga")
+        .description("O Fluxer não aceita mais esta versão. Atualize o Fluxo para continuar.")
+        .build(k)
+        .key("outdated")
+}
+
+/// The keychain didn't take the login.
+pub fn unsaved(k: &Kit) -> El {
+    Callout::warning()
+        .title("A entrada não foi salva")
+        .description(
+            "O chaveiro do sistema não respondeu. Você vai precisar entrar de novo na próxima vez.",
+        )
+        .build(k)
+        .key("unsaved")
 }
 
 fn explain(problem: Problem) -> (&'static str, &'static str) {
@@ -211,7 +200,7 @@ fn heading(title: &str, detail: &str, k: &Kit) -> El {
         )
 }
 
-fn busy(label: &str, k: &Kit) -> El {
+pub fn busy(label: &str, k: &Kit) -> El {
     row()
         .key("busy")
         .w_full()
