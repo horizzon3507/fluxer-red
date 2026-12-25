@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use fluxo_net::{Handoff, HandoffStatus, Instance, NetError, Secret};
+use fluxo_net::{End, Handoff, HandoffStatus, Instance, NetError, News, Pace, Secret};
 use rune::{credentials::Credentials, machine::Attempt};
 
 use crate::session::{Account, Answer, Problem};
@@ -20,6 +20,9 @@ const POLL: Duration = Duration::from_secs(2);
 /// The server ends a code after 5 minutes. This is for when it can't be reached to say so.
 const LOGIN_LIMIT: Duration = Duration::from_secs(6 * 60);
 
+/// Before looking for the server again, when it can't be found or its answers don't agree.
+const LOST: Duration = Duration::from_secs(15);
+
 type Report = Arc<dyn Fn(Attempt, Answer) + Send + Sync>;
 
 pub struct Service {
@@ -27,7 +30,9 @@ pub struct Service {
     report: Report,
     /// Dropping it cancels the login in progress.
     login: Option<Sender<()>>,
-    /// Logins and logouts, which have to end before the app does.
+    /// Dropping it closes the live connection.
+    live: Option<Sender<()>>,
+    /// Work that has to end before the app does.
     running: Vec<JoinHandle<()>>,
 }
 
@@ -36,6 +41,7 @@ struct Work {
     address: String,
     vault: Credentials,
     poll: Duration,
+    lost: Duration,
 }
 
 impl Service {
@@ -44,11 +50,13 @@ impl Service {
             address,
             vault,
             poll: POLL,
+            lost: LOST,
         };
         Self {
             work,
             report,
             login: None,
+            live: None,
             running: Vec::new(),
         }
     }
@@ -74,14 +82,28 @@ impl Service {
         self.login = None;
     }
 
+    pub fn follow(&mut self, attempt: Attempt, token: Secret) {
+        let (work, report) = (self.work.clone(), self.report.clone());
+        let (keep, stop) = mpsc::channel();
+        self.live = Some(keep);
+        self.keep(spawn("live connection", move || {
+            let show = |answer| report(attempt, answer);
+            if let Some(answer) = work.follow(&token, &stop, &show) {
+                show(answer);
+            }
+        }));
+    }
+
     pub fn sign_out(&mut self, token: Secret) {
+        self.live = None;
         let work = self.work.clone();
         self.keep(spawn("logout", move || work.sign_out(&token)));
     }
 
-    /// Cancels the login in progress and calls `done` when nothing is left halfway.
+    /// Cancels the login in progress, closes the live connection and calls `done` when nothing is left halfway.
     pub fn shut_down(&mut self, done: impl FnOnce() + Send + 'static) {
         self.cancel();
+        self.live = None;
         let running = std::mem::take(&mut self.running);
         spawn("quit", move || {
             for work in running {
@@ -189,6 +211,44 @@ impl Work {
             }
             if Instant::now() > deadline {
                 return Some(Answer::Failed(Problem::Offline));
+            }
+        }
+    }
+
+    /// Returns `None` if it was told to stop.
+    fn follow(
+        &self,
+        token: &Secret,
+        stop: &mpsc::Receiver<()>,
+        show: &dyn Fn(Answer),
+    ) -> Option<Answer> {
+        loop {
+            match Instance::discover(&self.address) {
+                Ok(instance) => {
+                    let mut tell = |news| {
+                        show(match news {
+                            News::Live(communities) => Answer::Live(communities),
+                            News::Down => Answer::Down,
+                        });
+                    };
+                    match instance.follow(token, Pace::default(), stop, &mut tell) {
+                        Ok(End::Stopped) => return None,
+                        Ok(End::Outdated) => return Some(Answer::Outdated),
+                        // The login is only forgotten if the API agrees that it ended.
+                        Ok(End::SignedOut) => {
+                            if instance.me(token).is_err_and(|e| e.is_signed_out()) {
+                                self.forget(token);
+                                return Some(Answer::Failed(Problem::Revoked));
+                            }
+                        }
+                        Err(error) => eprintln!("fluxo: the live connection failed: {error}"),
+                    }
+                }
+                Err(error) => eprintln!("fluxo: can't find the live connection: {error}"),
+            }
+            show(Answer::Down);
+            if stop.recv_timeout(self.lost) == Err(RecvTimeoutError::Disconnected) {
+                return None;
             }
         }
     }
