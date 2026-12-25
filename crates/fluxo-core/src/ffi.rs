@@ -13,6 +13,26 @@ unsafe extern "C" {
         name: *mut u8,
         name_len: usize,
     ) -> i64;
+    fn fluxo_gateway_new() -> u64;
+    fn fluxo_gateway_drop(handle: u64);
+    fn fluxo_gateway_receive(
+        handle: u64,
+        frame: *const u8,
+        frame_len: usize,
+        interval: *mut u64,
+        interval_len: usize,
+    ) -> i64;
+    fn fluxo_gateway_hail(
+        handle: u64,
+        token: *const u8,
+        token_len: usize,
+        os: *const u8,
+        os_len: usize,
+        out: *mut u8,
+        out_len: usize,
+    ) -> i64;
+    fn fluxo_gateway_beat(handle: u64, asked: bool, out: *mut u8, out_len: usize) -> i64;
+    fn fluxo_gateway_close(handle: u64, code: u64) -> i64;
     fn blood_last_trap_code() -> i32;
     fn blood_last_trap_msg() -> *const c_char;
 }
@@ -36,6 +56,76 @@ pub(crate) fn read_envelope(
     };
     check_trap()?;
     Ok(result)
+}
+
+/// A `Gateway` that lives in Blood. The key it was made with lets any thread use it, and `&mut`
+/// keeps that to one at a time.
+#[derive(Debug)]
+pub(crate) struct Handle(u64);
+
+impl Handle {
+    pub fn new() -> Result<Self, CoreError> {
+        // SAFETY: the call takes nothing and returns a number.
+        let handle = unsafe { fluxo_gateway_new() };
+        check_trap()?;
+        if handle == 0 {
+            return Err(CoreError::Full);
+        }
+        Ok(Self(handle))
+    }
+
+    pub fn receive(&mut self, frame: &[u8], interval: &mut [u64]) -> Result<i64, CoreError> {
+        // SAFETY: as in `read_envelope`. Blood checks the handle.
+        let result = unsafe {
+            fluxo_gateway_receive(
+                self.0,
+                frame.as_ptr(),
+                frame.len(),
+                interval.as_mut_ptr(),
+                interval.len(),
+            )
+        };
+        check_trap()?;
+        Ok(result)
+    }
+
+    pub fn hail(&mut self, token: &str, os: &str, out: &mut [u8]) -> Result<i64, CoreError> {
+        // SAFETY: as in `receive`.
+        let result = unsafe {
+            fluxo_gateway_hail(
+                self.0,
+                token.as_ptr(),
+                token.len(),
+                os.as_ptr(),
+                os.len(),
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        check_trap()?;
+        Ok(result)
+    }
+
+    pub fn beat(&mut self, asked: bool, out: &mut [u8]) -> Result<i64, CoreError> {
+        // SAFETY: as in `receive`.
+        let result = unsafe { fluxo_gateway_beat(self.0, asked, out.as_mut_ptr(), out.len()) };
+        check_trap()?;
+        Ok(result)
+    }
+
+    pub fn close(&mut self, code: u64) -> Result<i64, CoreError> {
+        // SAFETY: the call takes two numbers, and Blood checks the handle.
+        let result = unsafe { fluxo_gateway_close(self.0, code) };
+        check_trap()?;
+        Ok(result)
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        // SAFETY: nothing uses the handle after this, and Blood ignores one it doesn't know.
+        unsafe { fluxo_gateway_drop(self.0) };
+    }
 }
 
 /// A trap makes the call return zero, so this has to run right after each call, on its thread.
