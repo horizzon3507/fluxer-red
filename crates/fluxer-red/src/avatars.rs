@@ -318,21 +318,33 @@ pub fn tile_icon(s: &State, community: &Community, k: &Kit) -> Option<El> {
     )
 }
 
-/// Converts a Fluxer role color (`0xRRGGBB`) to a theme-readable `Color`.
+/// Converts a Fluxer role color (`0xRRGGBB`) to a theme-readable `Color` (>= 4.5:1 contrast).
 pub fn role_color(rgb: u64, k: &Kit) -> Color {
     if rgb == 0 || rgb > 0xFF_FFFF {
         return k.c.text_base;
     }
     let color = Color::srgb(rgb as u32);
-    let bg_l = k.c.bg_base.to_oklab()[0];
-    let fg_l = color.to_oklab()[0];
-    if bg_l < 0.5 && fg_l < 0.45 {
-        color.mix(k.c.text_base, 0.45)
-    } else if bg_l >= 0.5 && fg_l > 0.72 {
-        color.mix(k.c.text_base, 0.40)
-    } else {
-        color
+    let min_contrast = |c: Color| contrast(c, k.c.bg_base).min(contrast(c, k.c.bg_deep));
+    if min_contrast(color) >= 4.5 {
+        return color;
     }
+    let mut lo = 0.0f32;
+    let mut hi = 1.0f32;
+    for _ in 0..8 {
+        let mid = 0.5 * (lo + hi);
+        if min_contrast(color.mix(k.c.text_base, mid)) >= 4.5 {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    color.mix(k.c.text_base, hi)
+}
+
+fn contrast(a: Color, b: Color) -> f32 {
+    let (la, lb) = (a.luminance(), b.luminance());
+    let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
 }
 
 /// Creates a crisp procedural badge image for headless scenes and tests.
@@ -374,17 +386,16 @@ mod tests {
         assert_eq!(role_color(0, &dark), dark.c.text_base);
         assert_eq!(role_color(0, &light), light.c.text_base);
 
-        // A very dark role color is lifted on a dark background.
-        let near_black = role_color(0x101010, &dark);
-        assert!(near_black.to_oklab()[0] > Color::srgb(0x101010).to_oklab()[0]);
-
-        // A very bright role color is darkened on a light background.
-        let near_white = role_color(0xF5F5DC, &light);
-        assert!(near_white.to_oklab()[0] < Color::srgb(0xF5F5DC).to_oklab()[0]);
-
-        // A mid-tone role color keeps its exact RGB in both themes.
+        // Every role color meets >= 4.5:1 WCAG contrast on both chat and sidebar surfaces.
+        for rgb in [0x101010, 0xF5F5DC, 0xE06C75, 0x61AFEF] {
+            for k in [&dark, &light] {
+                let c = role_color(rgb, k);
+                assert!(contrast(c, k.c.bg_base) >= 4.5);
+                assert!(contrast(c, k.c.bg_deep) >= 4.5);
+            }
+        }
+        // Colors that already meet contrast keep their exact RGB.
         assert_eq!(role_color(0xE06C75, &dark), Color::srgb(0xE06C75));
-        assert_eq!(role_color(0xE06C75, &light), Color::srgb(0xE06C75));
     }
 
     #[test]
