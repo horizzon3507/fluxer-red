@@ -11,7 +11,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=BLOOD");
     println!("cargo:rerun-if-env-changed=BLOOD_CC");
     println!("cargo:rerun-if-changed={}", version_file.display());
-    watch_sources(&package);
+    println!("cargo:rerun-if-changed={}", package.display());
 
     let blood = blood_path();
     let wanted = fs::read_to_string(&version_file).expect("read .blood-version");
@@ -68,14 +68,4 @@ fn blood_path() -> PathBuf {
     installed
         .filter(|path| path.exists())
         .unwrap_or_else(|| "blood".into())
-}
-
-/// Watches files one by one, because the Blood tools keep a cache in the package folder.
-fn watch_sources(package: &Path) {
-    for entry in fs::read_dir(package).expect("read blood/core") {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|ext| ext == "blood") && path.is_file() {
-            println!("cargo:rerun-if-changed={}", path.display());
-        }
-    }
 }
