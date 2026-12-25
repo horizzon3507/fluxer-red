@@ -437,6 +437,8 @@ priv fn address_end(source: str, at: u64, to: u64) -> u64 {
     let open: u64 = 0
     let closed: u64 = 0
     while end < to && !is_space(source.byte(end)) && source.byte(end) != '<' && source.byte(end) != '>' {
+        // A spoiler can start or end right after it.
+        if has_at(source, "||", end, to) { break }
         if source.byte(end) == '(' { open += 1 }
         if source.byte(end) == ')' { closed += 1 }
         end += 1
