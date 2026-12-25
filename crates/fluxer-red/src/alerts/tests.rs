@@ -207,3 +207,27 @@ fn a_notice_says_who_and_where() {
 fn numbers_of_mentions_stay_short() {
     assert_eq!((count(99), count(100)), ("99".into(), "99+".into()));
 }
+
+#[test]
+fn the_preferences_hide_the_text_or_the_whole_notice() {
+    let mut s = State::new();
+    let set = spec().scenes.iter().find(|(name, _)| *name == "community");
+    set.unwrap().1(&mut s);
+    let words = |s: &State| {
+        s.notice_words(&Notice {
+            id: "1".into(),
+            channel: "102".into(),
+            author: "Bia".into(),
+            text: "segredo".into(),
+        })
+    };
+    assert_eq!(words(&s).unwrap().1, "segredo");
+    s.prefs.change(|p| p.preview = false);
+    let (title, text) = words(&s).unwrap();
+    assert!(
+        title.contains("Bia") && text == "Nova mensagem",
+        "{title}: {text}"
+    );
+    s.prefs.change(|p| p.notify = false);
+    assert_eq!(words(&s), None);
+}

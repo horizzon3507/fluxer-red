@@ -30,12 +30,17 @@ impl Alerts {
     /// Forgets what is about one account.
     pub fn forget(&mut self) {
         self.marked.clear();
-        self.take_down(|_, _| true);
+        self.clear_notices();
     }
 
     /// Lets the channel be told as read again.
     pub fn reopen(&mut self, channel: &str) {
         self.marked.remove(channel);
+    }
+
+    /// Takes down every notification.
+    pub fn clear_notices(&mut self) {
+        self.take_down(|_, _| true);
     }
 
     fn take_down(&mut self, done: impl Fn(&str, &str) -> bool) {
@@ -150,6 +155,9 @@ impl State {
     }
 
     fn notice_words(&self, notice: &Notice) -> Option<(String, String)> {
+        if !self.prefs.now.notify {
+            return None;
+        }
         let directory = self.directory()?;
         let (community, channel) = find_channel(directory, &notice.channel)?;
         let author = match notice.author.as_str() {
@@ -163,7 +171,11 @@ impl State {
             None if place == author => place,
             _ => format!("{author} em {place}"),
         };
-        let text = notice.text.trim();
+        let text = if self.prefs.now.preview {
+            notice.text.trim()
+        } else {
+            ""
+        };
         let mut short: String = text.chars().take(TEXT_LIMIT).collect();
         if short.len() < text.len() {
             short.push('…');
