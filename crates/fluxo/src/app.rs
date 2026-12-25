@@ -123,7 +123,7 @@ pub fn spec() -> AppSpec<State> {
             ("community", |s| {
                 signed_in(s, "Marina", true, Link::Live(directory()));
                 s.home.go_to(Some("10".into()));
-                s.home.open("102".into());
+                s.home.open(Some("10".into()), "102".into());
             }),
             ("connecting", |s| {
                 signed_in(s, "Marina", true, Link::Connecting)
@@ -205,6 +205,10 @@ fn directory() -> Directory {
                     channel("102", 0, "geral", "101"),
                     channel("103", 0, "ajuda-com-nome-bem-comprido-para-caber", "101"),
                     channel("104", 2, "Sala de voz", "101"),
+                    Channel {
+                        url: "https://fluxer.com".into(),
+                        ..channel("105", 998, "Site do Fluxer", "101")
+                    },
                 ],
             ),
             community("11", "Clube do Livro", false, vec![]),
@@ -319,6 +323,22 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(rt.find("channel-200").is_some());
         assert_eq!(open(&rt), None);
+        press(&mut rt, "channel-200");
+        assert_eq!(open(&rt).as_deref(), Some("200"));
+    }
+
+    #[test]
+    fn the_arrow_keys_pass_over_a_link_without_opening_it() {
+        let mut rt = at_home();
+        press(&mut rt, "community-10");
+        press(&mut rt, "channel-104");
+        rt.key(KeyEvent::from(Key::Down));
+        rt.frame(1.0 / 60.0);
+        assert!(rt.take_url_requests().is_empty());
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.frame(1.0 / 60.0);
+        assert_eq!(rt.take_url_requests(), ["https://fluxer.com"]);
+        assert_eq!(open(&rt).as_deref(), Some("104"));
     }
 
     #[test]

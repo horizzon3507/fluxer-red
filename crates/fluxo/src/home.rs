@@ -54,8 +54,10 @@ impl Home {
         self.community = community;
     }
 
-    pub fn open(&mut self, channel: String) {
-        self.channels.insert(self.community.clone(), channel);
+    /// Opens a channel of the community on the screen, which isn't the chosen one if that is gone.
+    pub fn open(&mut self, community: Option<String>, channel: String) {
+        self.channels.insert(community.clone(), channel);
+        self.community = community;
         // In a narrow window the list floats over the page.
         self.pane.end_peek();
     }
@@ -191,6 +193,7 @@ fn tile(
         .label(label.clone())
         .help(label)
         .focusable(true)
+        .focus_ring(2.0, 2.0, k.c.border_focus)
         .on_press(move |s: &mut State, _: &mut Tx| s.home.go_to(place.clone()))
         .child(text(letters.to_owned()).font(k.ty.ui_medium).color(ink))
 }
@@ -217,12 +220,13 @@ fn channels(
                 .key(format!("category-{}", channel.id))
         } else {
             let (id, url) = (channel.id.clone(), channel.url.clone());
+            let place = community.map(|c| c.id.clone());
             let link = channel.kind == LINK;
             let mut item = SidebarRow::new(name)
                 .selected(open.is_some_and(|open| open.id == channel.id))
                 .on_select(move |s: &mut State, tx: &mut Tx| {
                     if !link {
-                        s.home.open(id.clone());
+                        s.home.open(place.clone(), id.clone());
                     } else if url.starts_with("https://") || url.starts_with("http://") {
                         let _ = tx.open_url(&url);
                     }
@@ -232,7 +236,12 @@ fn channels(
             } else if link {
                 item = item.detail("link");
             }
-            item.build(k).key(format!("channel-{}", channel.id))
+            let item = item
+                .build(k)
+                .key(format!("channel-{}", channel.id))
+                .focus_ring(2.0, 0.0, k.c.border_focus);
+            // The arrow keys open what they land on, which must not start the browser.
+            if link { item.no_focus_follows() } else { item }
         });
     }
     if !online {
