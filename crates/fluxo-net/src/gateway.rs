@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use fluxo_core::{Close, CoreError, Directory, Gateway, Notice, Step};
+use fluxo_core::{Close, CoreError, Directory, Focus, Gateway, Members, Notice, Step};
 use tungstenite::{
     Error, HandshakeError, Message, WebSocket,
     client::IntoClientRequest,
@@ -40,6 +40,8 @@ pub enum News {
     Event(String),
     /// A new message the account wants to hear about.
     Notice(Notice),
+    /// The member list that is open, or one that was open just before.
+    Members(Members),
     /// The connection dropped, and another one is on the way.
     Down,
 }
@@ -64,32 +66,50 @@ impl Default for Pace {
     }
 }
 
-/// The community that is open in the app, or `None`. The other end changes it, and dropping that
-/// end stops the connection.
+/// What is open in the app. The other end changes it, and dropping that end stops the connection.
 #[derive(Debug)]
 pub struct Watch {
-    changes: Receiver<Option<String>>,
-    open: Option<String>,
+    changes: Receiver<Focus>,
+    open: Focus,
     /// The one the session knows of. A Resume keeps it.
-    told: Option<String>,
+    told: Focus,
+    /// The list changed since the session was told. It can be back to the same one.
+    moved: bool,
 }
 
 impl Watch {
-    pub fn new() -> (Sender<Option<String>>, Self) {
+    pub fn new() -> (Sender<Focus>, Self) {
         let (send, changes) = mpsc::channel();
         let watch = Self {
             changes,
-            open: None,
-            told: None,
+            open: Focus::default(),
+            told: Focus::default(),
+            moved: false,
         };
         (send, watch)
+    }
+
+    fn take(&mut self, open: Focus) {
+        self.moved |= open.list != self.open.list;
+        self.open = open;
+    }
+
+    /// What to tell the session now. The server doesn't send again a list that it thinks is open,
+    /// so one that was closed in between has to be closed there first.
+    fn next(&mut self) -> Focus {
+        let mut next = self.open.clone();
+        if std::mem::take(&mut self.moved) && next.list == self.told.list {
+            next.list.clear();
+            next.pages = 0;
+        }
+        next
     }
 
     /// Takes in what changed. False means stop.
     fn catch_up(&mut self) -> bool {
         loop {
             match self.changes.try_recv() {
-                Ok(open) => self.open = open,
+                Ok(open) => self.take(open),
                 Err(TryRecvError::Empty) => return true,
                 Err(TryRecvError::Disconnected) => return false,
             }
@@ -102,7 +122,7 @@ impl Watch {
         loop {
             let left = end.saturating_duration_since(Instant::now());
             match self.changes.recv_timeout(left) {
-                Ok(open) => self.open = open,
+                Ok(open) => self.take(open),
                 Err(RecvTimeoutError::Timeout) => return true,
                 Err(RecvTimeoutError::Disconnected) => return false,
             }
@@ -190,9 +210,11 @@ fn connection(
             goodbye(&mut socket);
             return Ok(Outcome::Stopped);
         }
-        if up && (tell_again || watch.told != watch.open) {
-            let message = Gateway::subscribe(watch.told.as_deref(), watch.open.as_deref())?;
-            watch.told.clone_from(&watch.open);
+        while up && (tell_again || watch.moved || watch.told != watch.open) {
+            let sync = tell_again || watch.told.community != watch.open.community;
+            let next = watch.next();
+            let message = Gateway::subscribe(&watch.told, &next, sync)?;
+            watch.told = next;
             tell_again = false;
             if let Some(message) = message
                 && let Err(error) = socket.send(Message::text(message))
@@ -263,7 +285,7 @@ fn connection(
                 }
                 Ok(step @ (Step::Ready | Step::Resumed | Step::Synced)) => {
                     if step == Step::Ready {
-                        watch.told = None;
+                        watch.told = Focus::default();
                     }
                     if step != Step::Synced {
                         (up, tell_again) = (true, true);
@@ -279,6 +301,7 @@ fn connection(
                         tell(News::Notice(notice));
                     }
                 }
+                Ok(Step::Members) => tell(News::Members(gateway.members()?)),
                 Ok(Step::Reconnect) => {
                     return Ok(Outcome::Dropped {
                         code: None,

@@ -14,8 +14,8 @@ mod write;
 pub use account::User;
 pub use files::Attachment;
 pub use fluxo_core::{
-    Block, BlockKind, Channel, Community, CoreError, Directory, File, Message, Notice, Page,
-    Person, Reply, Run, RunKind,
+    Block, BlockKind, Channel, Community, CoreError, Directory, File, Focus, MemberRow, Members,
+    Message, Notice, Page, Person, Reaction, Reply, Run, RunKind,
 };
 pub use gateway::{End, News, Pace, Watch};
 pub use handoff::{Handoff, HandoffStatus};
@@ -24,4 +24,4 @@ pub use instance::Instance;
 pub use room::{Ask, RoomNews};
 pub use secret::Secret;
 pub use transfer::Transfer;
-pub use write::Draft;
+pub use write::{Draft, Emoji};

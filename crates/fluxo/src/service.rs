@@ -14,8 +14,8 @@ use std::{
 };
 
 use fluxo_net::{
-    Ask, Attachment, Draft, End, Handoff, HandoffStatus, Instance, NetError, News, Notice, Pace,
-    RoomNews, Secret, Transfer, Watch,
+    Ask, Attachment, Draft, Emoji, End, Focus, Handoff, HandoffStatus, Instance, NetError, News,
+    Notice, Pace, RoomNews, Secret, Transfer, Watch,
 };
 use rune::{
     credentials::Credentials,
@@ -83,6 +83,14 @@ pub enum Write {
     Delete {
         id: String,
     },
+    /// Adds a reaction, or takes it away.
+    React {
+        /// The ID of the account.
+        me: String,
+        id: String,
+        emoji: Emoji,
+        on: bool,
+    },
 }
 
 pub struct Service {
@@ -95,7 +103,7 @@ pub struct Service {
     /// Dropping it cancels the login in progress.
     login: Option<Sender<()>>,
     /// Dropping it closes the live connection.
-    live: Option<Sender<Option<String>>>,
+    live: Option<Sender<Focus>>,
     /// A channel and the last message read in it. Dropping it ends the thread that tells the server.
     marks: Option<Sender<(String, String)>>,
     /// Work that has to end before the app does.
@@ -188,11 +196,11 @@ impl Service {
         }));
     }
 
-    /// Says which community is open, so the server sends everything that happens in it.
-    pub fn watch(&self, community: Option<String>) {
+    /// Says what is open, so the server sends everything that happens in it.
+    pub fn watch(&self, focus: Focus) {
         if let Some(live) = &self.live {
             // It fails when the connection ended for good.
-            let _ = live.send(community);
+            let _ = live.send(focus);
         }
     }
 
@@ -204,12 +212,14 @@ impl Service {
     }
 
     /// Reads a channel until another one opens or it closes.
-    pub fn open_room(&mut self, attempt: Attempt, channel: String, token: Secret) {
+    pub fn open_room(&mut self, attempt: Attempt, channel: String, token: Secret, me: String) {
         let (work, rooms) = (self.work.clone(), self.rooms.clone());
         let (keep, asks) = mpsc::channel();
         *self.work.room() = Some(keep);
         spawn("channel", move || {
-            work.read_channel(&token, &channel, &asks, &mut |news| rooms(attempt, news));
+            work.read_channel(&token, &me, &channel, &asks, &mut |news| {
+                rooms(attempt, news)
+            });
         });
     }
 
@@ -269,6 +279,18 @@ impl Service {
             let result = work.write(&token, &channel, &write, moved);
             writes(channel, write, result);
         }));
+    }
+
+    /// Says that the account is writing. Nothing is lost if it doesn't get there.
+    pub fn tell_typing(&self, token: Secret, channel: String) {
+        let work = self.work.clone();
+        spawn("typing", move || {
+            let told = Instance::discover(&work.address)
+                .and_then(|instance| instance.typing(&token, &channel));
+            if let Err(error) = told {
+                eprintln!("fluxo: can't say that the account is writing: {error}");
+            }
+        });
     }
 
     pub fn sign_out(&mut self, token: Secret) {
@@ -339,6 +361,9 @@ impl Work {
             Write::Send(draft, transfer) => instance.send(token, channel, draft, transfer, moved),
             Write::Edit { id, text } => instance.edit(token, channel, id, text),
             Write::Delete { id } => instance.delete(token, channel, id),
+            Write::React { me, id, emoji, on } => {
+                instance.react(token, me, channel, id, emoji, *on)
+            }
         }?;
         self.ask_room(Ask::Frame(frame));
         Ok(())
@@ -347,6 +372,7 @@ impl Work {
     fn read_channel(
         &self,
         token: &Secret,
+        me: &str,
         channel: &str,
         asks: &mpsc::Receiver<Ask>,
         tell: &mut dyn FnMut(RoomNews),
@@ -354,7 +380,7 @@ impl Work {
         loop {
             match Instance::discover(&self.address) {
                 Ok(instance) => {
-                    if let Err(bug) = instance.read_channel(token, channel, asks, tell) {
+                    if let Err(bug) = instance.read_channel(token, me, channel, asks, tell) {
                         tell(RoomNews::Failed(NetError::BadAnswer(bug.to_string())));
                     }
                     return;
@@ -480,6 +506,7 @@ impl Work {
                 Ok(instance) => {
                     let mut tell = |news| match news {
                         News::Live(directory) => show(Answer::Live(directory)),
+                        News::Members(list) => show(Answer::Members(list)),
                         News::Down => show(Answer::Down),
                         News::Up => self.ask_room(Ask::Refresh),
                         News::Notice(notice) => notify(notice),

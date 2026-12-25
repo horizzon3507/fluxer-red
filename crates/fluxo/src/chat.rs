@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use fluxo_net::{
-    Ask, Block, BlockKind, Channel, Directory, Message, NetError, Page, Person, Reply, RoomNews,
-    Run, RunKind,
+    Ask, Block, BlockKind, Channel, Directory, Message, NetError, Page, Person, Reaction, Reply,
+    RoomNews, Run, RunKind,
 };
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, machine::Attempt, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
@@ -91,6 +91,8 @@ impl Chat {
                 let stale = matches!(self.page, Loaded::Ready { stale: true, .. });
                 self.page = Loaded::Ready { page, stale };
             }
+            // It isn't about the messages.
+            RoomNews::Typing(_) => {}
             RoomNews::Failed(error) => {
                 eprintln!("fluxo: can't read the channel: {error}");
                 match &mut self.page {
@@ -361,6 +363,7 @@ pub fn sample(id: &str, words: &str) -> Message {
         reply: None,
         files: vec![],
         people: vec![],
+        reactions: vec![],
     }
 }
 
@@ -435,6 +438,17 @@ pub fn samples() -> Vec<Message> {
         name: "tela.png".into(),
         ..Default::default()
     }];
+    let reaction = |name: &str, id: &str, count, mine| Reaction {
+        name: name.into(),
+        id: id.into(),
+        count,
+        mine,
+    };
+    third.reactions = vec![
+        reaction("🎉", "", 12, true),
+        reaction("❤️", "", 1, false),
+        reaction("fluxer", "9", 3, false),
+    ];
     third.reply = Some(Reply {
         id: "2".into(),
         author: person("2", "Bia"),

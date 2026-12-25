@@ -26,7 +26,7 @@ impl Bench {
         let thread = thread::spawn(move || {
             let mut tell = |news| drop(send.send(news));
             instance
-                .read_channel(&token, id, &asked, &mut tell)
+                .read_channel(&token, "1", id, &asked, &mut tell)
                 .unwrap();
         });
         Self {
@@ -132,4 +132,23 @@ fn older_messages_come_after_every_loaded_one_is_deleted() {
     assert_eq!((page.messages.len(), page.more), (0, true));
     bench.asks.send(Ask::Older).unwrap();
     assert_eq!(bench.page().messages.len(), 50);
+}
+
+#[test]
+fn someone_writing_is_told() {
+    let bench = Bench::open(Mock::start(), "103");
+    bench.page();
+    let frame = |user: &str| {
+        let user = json!({ "id": user, "username": "bia" });
+        let data =
+            json!({ "channel_id": "103", "user_id": user["id"], "member": { "user": user } });
+        Ask::Frame(json!({ "op": 0, "t": "TYPING_START", "d": data }).to_string())
+    };
+    // The account's own doesn't count.
+    bench.asks.send(frame("1")).unwrap();
+    bench.asks.send(frame("2")).unwrap();
+    let RoomNews::Typing(typist) = bench.next() else {
+        panic!("someone is writing");
+    };
+    assert_eq!((typist.id.as_str(), typist.name.as_str()), ("2", "bia"));
 }

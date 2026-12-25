@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use fluxo_core::{CoreError, Page, Room};
+use fluxo_core::{CoreError, Page, Person, Room};
 
 use crate::{Instance, NetError, Secret};
 
@@ -33,6 +33,8 @@ pub enum RoomNews {
     Page(Page),
     /// The same, with the answer to an `Older` in them.
     Older(Page),
+    /// Someone else is writing. The name can be empty.
+    Typing(Person),
     /// The newest messages didn't come. What is on the screen can be old.
     Failed(NetError),
     /// The answer to an `Older` that didn't work.
@@ -40,11 +42,12 @@ pub enum RoomNews {
 }
 
 impl Instance {
-    /// Keeps the messages of a channel and reports to `tell`, until the other end of `asks` is
+    /// Keeps the messages of a channel, for the account with the ID `me`, and reports to `tell`, until the other end of `asks` is
     /// dropped. It blocks, so give it a thread.
     pub fn read_channel(
         &self,
         token: &Secret,
+        me: &str,
         channel: &str,
         asks: &Receiver<Ask>,
         tell: &mut dyn FnMut(RoomNews),
@@ -56,7 +59,7 @@ impl Instance {
             asks,
             waiting: Vec::new(),
         };
-        let mut room = Room::new(channel)?;
+        let mut room = Room::new(channel, me)?;
         let mut next = Some(Ask::Refresh);
         while let Some(ask) = next {
             match ask {
@@ -94,7 +97,11 @@ impl Instance {
                 }
                 Ask::Frame(frame) => match room.receive(&frame) {
                     Ok(true) => tell(RoomNews::Page(room.read()?)),
-                    Ok(false) => {}
+                    Ok(false) => {
+                        if let Some(typist) = room.typist()? {
+                            tell(RoomNews::Typing(typist));
+                        }
+                    }
                     Err(error) => eprintln!("fluxo: skipped a message event: {}", bad(error)?),
                 },
             }

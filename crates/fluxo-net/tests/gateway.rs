@@ -5,7 +5,7 @@ use std::{
 };
 
 use fluxo_mock::Mock;
-use fluxo_net::{Directory, End, Instance, News, Pace, Secret, Watch};
+use fluxo_net::{Directory, End, Focus, Instance, News, Pace, Secret, Watch};
 use serde_json::json;
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -13,7 +13,7 @@ const LIMIT: Duration = Duration::from_secs(10);
 struct Bench {
     mock: Mock,
     news: Receiver<News>,
-    stop: Option<Sender<Option<String>>>,
+    stop: Option<Sender<Focus>>,
     thread: Option<JoinHandle<End>>,
 }
 
@@ -186,7 +186,11 @@ fn a_large_community_only_sends_everything_while_it_is_open() {
     let bench = Bench::live();
     let open = |id: Option<&str>| {
         let stop = bench.stop.as_ref().unwrap();
-        stop.send(id.map(String::from)).unwrap();
+        stop.send(Focus {
+            community: id.unwrap_or_default().into(),
+            ..Focus::default()
+        })
+        .unwrap();
     };
     // Every message until this one, which always comes because it isn't in a large community.
     let until = |last: &str| {
@@ -279,4 +283,53 @@ fn what_is_unread_follows_messages_and_reading() {
     let (unread, mentions, last) = changed();
     assert_eq!((unread, mentions), (false, 0));
     assert_eq!(bench.mock.read_up_to("102"), Some(last));
+}
+
+#[test]
+fn the_member_list_comes_while_it_is_open() {
+    let bench = Bench::live();
+    let look = |list: &str, pages| {
+        let focus = Focus {
+            community: "10".into(),
+            list: list.into(),
+            pages,
+        };
+        bench.stop.as_ref().unwrap().send(focus).unwrap();
+    };
+    let members = || loop {
+        match bench.next() {
+            News::Members(members) => return members,
+            News::Live(_) => {}
+            news => panic!("{news:?}"),
+        }
+    };
+    for i in 0..150 {
+        let id = format!("5{i:03}");
+        bench
+            .mock
+            .set_member(&id, &format!("Pessoa {i:03}"), "offline");
+    }
+    look("102", 1);
+    let first = members();
+    assert_eq!((first.channel.as_str(), first.rows.len()), ("102", 100));
+    assert_eq!((first.total, first.online, first.size), (154, 2, 157));
+    assert_eq!(first.rows[0].name, "Equipe");
+    assert_eq!(first.rows[1].status, "online");
+    look("102", 2);
+    assert_eq!(members().rows.len(), 157);
+    // Faster than the connection can tell, it closes and opens again.
+    for _ in 0..5 {
+        look("103", 1);
+        look("102", 1);
+        while members().channel != "102" {}
+    }
+    look("102", 2);
+    assert_eq!(members().rows.len(), 157);
+
+    bench.mock.set_member("3", "caio", "dnd");
+    assert_eq!(members().online, 3);
+    look("", 0);
+    while bench.mock.has_list("102") {
+        thread::sleep(Duration::from_millis(5));
+    }
 }

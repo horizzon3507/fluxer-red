@@ -93,6 +93,7 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> 
             k,
         ));
     }
+    words = words.children(compose::reactions(s, message, k));
     if message.edited {
         words = words.child(
             text("editada")

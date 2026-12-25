@@ -15,17 +15,20 @@ use rune_kit::{
 use crate::{
     alerts::count,
     app::State,
-    chat, login,
+    chat, login, people,
     session::{Account, Event},
 };
 
 /// A list that opened under a resting pointer would close with the press meant to open it.
 const NO_HOVER: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// With less than this, only one of the lists fits beside the page.
+const PAGE_MIN: f32 = 260.0;
+
 const CATEGORY: u64 = 4;
 const VOICE: u64 = 2;
 const LINK: u64 = 998;
-const GROUP: u64 = 3;
+pub const GROUP: u64 = 3;
 const NOTES: u64 = 999;
 const RAIL: f32 = 60.0;
 const TILE: f32 = 40.0;
@@ -64,6 +67,12 @@ impl Home {
         self.community = community;
         // In a narrow window the list floats over the page.
         self.pane.end_peek();
+    }
+
+    /// How wide the page is between the list and a pane of `other` on its other side.
+    fn page_width(&self, window: f32, other: f32) -> f32 {
+        // A closed pane still leaves the frame of the page.
+        window - self.pane.shown_width().max(8.0) - other
     }
 
     pub fn toggle_list(&mut self) {
@@ -113,17 +122,38 @@ pub fn view(
                     s, account, directory, community, channel, online, k,
                 )),
         );
-    let page = main(s, account, community, channel, k);
-    SplitView::new(page)
+    let narrow = s.home.page_width(cx.window_width(), s.people.pane.width()) < PAGE_MIN;
+    let listed = channel.is_some_and(|c| people::has_list(c, community.is_some()));
+    let mut toolbar = Toolbar::new().title(title);
+    if listed {
+        toolbar = toolbar.trailing(people::button(s, narrow, k));
+    }
+    let page = if s.people_cover() {
+        people::view(s, k)
+    } else {
+        main(s, account, community, channel, k)
+    };
+    let mut split = SplitView::new(page);
+    if listed && !s.people_cover() {
+        split = split.inspector(
+            &s.people.pane,
+            |s: &mut State| &mut s.people.pane,
+            people::view(s, k),
+        );
+    }
+    split
         .sidebar(&s.home.pane, |s: &mut State| &mut s.home.pane, side)
-        .toolbar(Toolbar::new().title(title))
+        .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
-        .main_min_width(260.0)
+        .main_min_width(PAGE_MIN)
         .sidebar_toggle(SidebarToggle::new().labels("Mostrar a lista", "Esconder a lista"))
         .sidebar_peek(SidebarPeek::new().toggle_delay(NO_HOVER))
         .reduced_motion(cx.is_reduced_motion())
-        .region_labels("Comunidades e canais", "Detalhes")
-        .grip_labels("Mudar a largura da lista", "Mudar a largura dos detalhes")
+        .region_labels("Comunidades e canais", "Quem está aqui")
+        .grip_labels(
+            "Mudar a largura da lista",
+            "Mudar a largura da lista de pessoas",
+        )
         .build(k)
 }
 

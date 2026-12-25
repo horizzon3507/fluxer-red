@@ -54,6 +54,10 @@ impl State {
                 .files
                 .add("notas da reunião.txt", b"Levar o bolo.\n", 0),
         ]);
+        reply["reactions"] = json!([
+            { "emoji": { "name": "🎉" }, "count": 2, "me": true },
+            { "emoji": { "name": "fluxer", "id": "9" }, "count": 1 },
+        ]);
         state.put("102", reply);
         state.add("200", &bia, "Oi, <@1>! Tudo bem?");
         state.add("200", &crate::user(), "Tudo! E você?");
@@ -157,6 +161,19 @@ impl Mock {
         }
     }
 
+    /// Someone else reacts to a message, or takes it back.
+    pub fn react(&self, channel: &str, id: &str, emoji: &str, on: bool) {
+        let emoji = json!({ "name": emoji });
+        react(&mut self.state(), (channel, id), "2", &emoji, on);
+    }
+
+    pub fn reactions(&self, channel: &str, id: &str) -> Value {
+        let state = self.state();
+        let mut list = state.messages.channels[channel].iter();
+        let message = list.find(|m| m["id"] == id);
+        message.map_or(Value::Null, |m| m["reactions"].clone())
+    }
+
     pub fn delete(&self, channel: &str, id: &str) {
         delete(&mut self.state(), channel, id);
     }
@@ -165,6 +182,70 @@ impl Mock {
     pub fn reads(&self) -> usize {
         self.state().messages.reads
     }
+}
+
+/// Adds or takes away one person's reaction. Returns false if there is no such message.
+fn react(
+    state: &mut crate::State,
+    (channel, id): (&str, &str),
+    user: &str,
+    emoji: &Value,
+    on: bool,
+) -> bool {
+    let list = state.messages.channels.entry(channel.into()).or_default();
+    let Some(message) = list.iter_mut().find(|m| m["id"] == id) else {
+        return false;
+    };
+    let mine = user == "1";
+    let mut reactions = message["reactions"].as_array().cloned().unwrap_or_default();
+    let found = reactions.iter().position(|r| r["emoji"] == *emoji);
+    match found {
+        Some(i) if mine && (reactions[i]["me"] == true) == on => return true,
+        None if !on => return true,
+        Some(i) => {
+            let count = reactions[i]["count"].as_u64().unwrap();
+            let count = if on { count + 1 } else { count - 1 };
+            reactions[i]["count"] = json!(count);
+            if mine {
+                reactions[i]["me"] = json!(on);
+            }
+            if count == 0 {
+                reactions.remove(i);
+            }
+        }
+        None if mine => reactions.push(json!({ "emoji": emoji, "count": 1, "me": true })),
+        None => reactions.push(json!({ "emoji": emoji, "count": 1 })),
+    }
+    message["reactions"] = json!(reactions);
+    let event = if on {
+        "MESSAGE_REACTION_ADD"
+    } else {
+        "MESSAGE_REACTION_REMOVE"
+    };
+    let data = json!({ "user_id": user, "channel_id": channel, "message_id": id, "emoji": emoji });
+    state.gateway.dispatch(event, &data);
+    true
+}
+
+/// The emoji in a path: escaped, and as `name:id` for a custom one.
+fn read_emoji(part: &str) -> Option<Value> {
+    let mut bytes = Vec::new();
+    let mut rest = part.as_bytes();
+    while let [first, tail @ ..] = rest {
+        rest = tail;
+        if *first == b'%' {
+            let hex = std::str::from_utf8(tail.get(..2)?).ok()?;
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            rest = &tail[2..];
+        } else {
+            bytes.push(*first);
+        }
+    }
+    let text = String::from_utf8(bytes).ok()?;
+    Some(match text.split_once(':') {
+        Some((name, id)) => json!({ "name": name, "id": id }),
+        None => json!({ "name": text }),
+    })
 }
 
 fn delete(state: &mut crate::State, channel: &str, id: &str) {
@@ -248,6 +329,18 @@ pub(crate) fn api(
         (Method::Post, [id, "ack"]) => {
             state.gateway.mark_read(channel, id);
             (204, Value::Null)
+        }
+        // `user` isn't in the real API. It lets a test speak for someone else.
+        (Method::Put | Method::Delete, [id, "reactions", emoji, "@me"]) => {
+            let Some(emoji) = read_emoji(emoji) else {
+                return (400, json!({ "code": "INVALID_FORM_BODY" }));
+            };
+            let user = body["user"].as_str().unwrap_or("1");
+            if react(state, (channel, id), user, &emoji, *method == Method::Put) {
+                (204, Value::Null)
+            } else {
+                (404, json!({ "code": "UNKNOWN_MESSAGE" }))
+            }
         }
         (Method::Patch, [id]) => {
             let list = state.messages.channels.entry(channel.into()).or_default();

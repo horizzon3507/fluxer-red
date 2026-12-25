@@ -1,5 +1,5 @@
 use fluxo_mock::Mock;
-use fluxo_net::{Attachment, Draft, Instance, NetError, Secret, Transfer};
+use fluxo_net::{Attachment, Draft, Emoji, Instance, NetError, Secret, Transfer};
 use serde_json::{Value, json};
 
 fn open() -> (Mock, Instance, Secret) {
@@ -150,4 +150,39 @@ fn a_message_cancelled_halfway_is_never_posted() {
     // The same message can still go.
     assert!(send(&instance, &token, &draft).is_ok());
     assert_eq!(mock.count("103"), 1);
+}
+
+#[test]
+fn a_reaction_comes_back_as_an_event() {
+    let (mock, instance, token) = open();
+    let id = mock.say("103", "Vem?");
+    let mut emoji = Emoji {
+        name: "❤️".into(),
+        id: String::new(),
+    };
+    let react = |emoji: &Emoji, id: &str, on| instance.react(&token, "1", "103", id, emoji, on);
+    let added = read(&react(&emoji, &id, true).unwrap());
+    assert_eq!(added["t"], "MESSAGE_REACTION_ADD");
+    assert_eq!(added["d"]["emoji"], json!({ "name": "❤️" }));
+    assert_eq!(
+        mock.reactions("103", &id),
+        json!([{ "emoji": { "name": "❤️" }, "count": 1, "me": true }])
+    );
+    let gone = read(&react(&emoji, &id, false).unwrap());
+    assert_eq!(gone["t"], "MESSAGE_REACTION_REMOVE");
+
+    emoji = Emoji {
+        name: "bolo".into(),
+        id: "9".into(),
+    };
+    let added = read(&react(&emoji, &id, true).unwrap());
+    assert_eq!(added["d"]["emoji"], json!({ "name": "bolo", "id": "9" }));
+    assert!(react(&emoji, "1", true).is_err());
+}
+
+#[test]
+fn writing_is_told_to_the_channel() {
+    let (mock, instance, token) = open();
+    instance.typing(&token, "103").unwrap();
+    assert_eq!(mock.typed(), 1);
 }

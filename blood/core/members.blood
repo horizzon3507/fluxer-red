@@ -1,0 +1,111 @@
+/// The list of who is in a channel, as far as the app asked for it.
+namespace fluxo_core
+
+/// A heading or a person.
+@derive(std.Json)
+pub struct MemberRow {
+    /// The person's ID, or for a heading a role's ID, `online` or `offline`.
+    pub id: str
+    /// Empty if the server never said it.
+    pub name: str
+    /// `online`, `idle`, `dnd` or `offline`. Empty for a heading.
+    pub status: str
+    /// How many people a heading has under it.
+    pub count: u64
+}
+
+@derive(std.Json)
+pub struct Members {
+    pub channel: str
+    /// Everyone in the channel, even who the list leaves out.
+    pub total: u64
+    pub online: u64
+    /// How many rows the whole list has.
+    pub size: u64
+    /// The first rows of the list.
+    pub rows: Vec<MemberRow>
+}
+
+@derive(std.Json)
+priv struct Status { priv status: str }
+
+@derive(std.Json)
+priv struct Listed { priv user: WireUser, priv nick: Option<str>, priv presence: Option<Status> }
+
+@derive(std.Json)
+priv struct Heading { priv id: str, priv count: u64 }
+
+@derive(std.Json)
+priv struct Item { priv group: Option<Heading>, priv member: Option<Listed> }
+
+@derive(std.Json)
+priv struct Part { priv range: Vec<u64>, priv items: Vec<Item> }
+
+@derive(std.Json)
+priv struct ListUpdate {
+    priv guild_id: str
+    priv channel_id: str
+    priv member_count: u64
+    priv online_count: u64
+    priv groups: Vec<Heading>
+    priv ops: Vec<Part>
+}
+
+@derive(std.Json)
+priv struct ListUpdateFrame { priv d: ListUpdate }
+
+pub fn new_members() -> Members { Members { channel: "", total: 0, online: 0, size: 0, rows: Vec.new() } }
+
+/// Puts in the ranges that came. One that starts past the end of the list is left out.
+pub fn update_members(mut list: Members, communities: Vec<Community>, frame: str) fails { std.json.Bad } {
+    let update = std.json.decode<ListUpdateFrame>(frame)?.d
+    if list.channel != update.channel_id {
+        list = new_members()
+        list.channel = update.channel_id.clone()
+    }
+    list.total = update.member_count
+    list.online = update.online_count
+    list.size = 0
+    for group in update.groups { list.size += group.count + 1 }
+    for part in update.ops {
+        if part.range.len() != 2 { continue }
+        let start = part.range[0]
+        if start > list.rows.len() { continue }
+        let rows: Vec<MemberRow> = Vec.new()
+        for i in 0..start { rows.push(list.rows[i].clone()) }
+        for item in part.items { rows.push(read_item(item, communities, update.guild_id)) }
+        // A range that came short is where the list ends.
+        if part.items.len() > part.range[1] - start {
+            for i in rows.len()..list.rows.len() { rows.push(list.rows[i].clone()) }
+        }
+        list.rows = move rows
+    }
+}
+
+priv fn read_item(item: Item, communities: Vec<Community>, community: str) -> MemberRow {
+    if item.member is Some(member) {
+        let who = person(member.user)
+        let nick = member.nick ?? ""
+        let status = "offline"
+        if member.presence is Some(presence) { status = presence.status.clone() }
+        return MemberRow {
+            id: who.id.clone()
+            name: if nick != "" { nick.clone() } else { who.name.clone() }
+            status: status
+            count: 0
+        }
+    }
+    let id = ""
+    let count: u64 = 0
+    if item.group is Some(group) {
+        id = group.id.clone()
+        count = group.count
+    }
+    let name = ""
+    if find(communities, community) is Some(at) {
+        for title in communities[at].titles {
+            if title.id == id { name = title.name.clone() }
+        }
+    }
+    MemberRow { id: id, name: name, status: "", count: count }
+}

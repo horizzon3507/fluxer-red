@@ -25,7 +25,7 @@ priv fn listed(room: Room) -> str {
 }
 
 test "pages join and stop at the start of the channel" {
-    let room = new_room("7")
+    let room = new_room("7", "1")
     assert !hear(mut room, "MESSAGE_CREATE", wire("99", "cedo"))?
     put_newest(mut room, page(["12", "11"]), 2)?
     assert room.more
@@ -36,7 +36,7 @@ test "pages join and stop at the start of the channel" {
 }
 
 test "events add, change and remove messages" {
-    let room = new_room("7")
+    let room = new_room("7", "1")
     put_newest(mut room, page(["12", "10"]), 2)?
     assert hear(mut room, "MESSAGE_CREATE", wire("13", "oi"))?
     assert hear(mut room, "MESSAGE_CREATE", wire("13", "oi"))?
@@ -54,7 +54,7 @@ test "events add, change and remove messages" {
 }
 
 test "an emptied room still takes new messages and older ones" {
-    let room = new_room("7")
+    let room = new_room("7", "1")
     put_newest(mut room, page(["12", "11"]), 2)?
     assert hear(mut room, "MESSAGE_DELETE_BULK", "{\"ids\":[\"11\",\"12\"],\"channel_id\":\"7\"}")?
     assert room.more
@@ -64,7 +64,7 @@ test "an emptied room still takes new messages and older ones" {
 }
 
 test "a new session fills what was missed or starts over" {
-    let room = new_room("7")
+    let room = new_room("7", "1")
     put_newest(mut room, page(["13", "11"]), 2)?
     put_older(mut room, page(["10"]), 2)?
     // 13 was deleted meanwhile, which only shows for the time the page covers.
@@ -77,7 +77,7 @@ test "a new session fills what was missed or starts over" {
 }
 
 test "a reply follows what it answers until that is deleted" {
-    let room = new_room("7")
+    let room = new_room("7", "1")
     let answer = wire("12", "sim").replace("\"type\":0", "\"type\":19,\"referenced_message\":${wire("11", "**vem** <@5>")}")
     put_newest(mut room, "[$answer]", 50)?
     let text = if room.messages[0].reply is Some(of) { of.text.clone() } else { "" }
@@ -91,7 +91,7 @@ test "a reply follows what it answers until that is deleted" {
 }
 
 test "a message says what its files are" {
-    let room = new_room("7")
+    let room = new_room("7", "1")
     let files = "[{\"id\":\"5\",\"filename\":\"tela.png\",\"content_type\":\"image/png\",\"size\":9,\"url\":\"https://a.example/tela.png?ex=1\",\"width\":40,\"height\":30,\"flags\":40},{\"id\":\"6\",\"filename\":\"velho.txt\",\"url\":null}]"
     put_newest(mut room, "[${std.text.replace(wire("11", "Oi"), "\"attachments\":[]", "\"attachments\":$files")}]", 2)?
     let read = room.messages[0].files.clone()
@@ -99,4 +99,48 @@ test "a message says what its files are" {
     assert read[0].kind == "image/png" && read[0].width == 40 && read[0].height == 30
     assert read[0].covered
     assert read[1].name == "velho.txt" && read[1].url == "" && !read[1].covered
+}
+
+priv fn reacted(event: str, user: str, emoji: str) -> str {
+    "{\"op\":0,\"s\":1,\"t\":\"MESSAGE_REACTION_$event\",\"d\":{\"channel_id\":\"7\",\"message_id\":\"11\",\"user_id\":\"$user\",\"emoji\":$emoji}}"
+}
+
+priv fn change(mut room: Room, event: str, user: str, emoji: str) -> bool fails { std.Malformed, std.json.Bad } {
+    update_room(mut room, std.bytes.of_str(reacted(event, user, emoji)))?
+}
+
+test "reactions are counted once for each person" {
+    let room = new_room("7", "1")
+    put_newest(mut room, page(["11"]), 2)?
+    let heart = "{\"name\":\"❤️\"}"
+    assert change(mut room, "ADD", "2", heart)?
+    assert change(mut room, "ADD", "1", heart)?
+    assert !change(mut room, "ADD", "1", heart)?
+    assert room.messages[0].reactions[0].count == 2 && room.messages[0].reactions[0].mine
+    assert change(mut room, "ADD", "2", "{\"name\":\"oi\",\"id\":\"5\"}")?
+    assert change(mut room, "REMOVE", "2", "{\"name\":\"ola\",\"id\":\"5\"}")?
+    assert room.messages[0].reactions.len() == 1
+    assert change(mut room, "REMOVE", "1", heart)?
+    assert !change(mut room, "REMOVE", "1", heart)?
+    assert room.messages[0].reactions[0].count == 1 && !room.messages[0].reactions[0].mine
+    assert change(mut room, "REMOVE_EMOJI", "", heart)?
+    assert room.messages[0].reactions.len() == 0
+    assert !change(mut room, "REMOVE_ALL", "", heart)?
+}
+
+test "someone else writing here is told once" {
+    let room = new_room("7", "1")
+    put_newest(mut room, page(["11"]), 2)?
+    assert !update_room(mut room, std.bytes.of_str(typing_in("7", "2")))?
+    assert (room.typist ?? person_of("")).name == "Bia"
+    assert !update_room(mut room, std.bytes.of_str(typing_in("7", "1")))?
+    assert room.typist is None
+    assert !update_room(mut room, std.bytes.of_str(typing_in("8", "2")))?
+    assert room.typist is None
+}
+
+priv fn person_of(name: str) -> Person { Person { id: "", name: name.clone() } }
+
+priv fn typing_in(channel: str, user: str) -> str {
+    "{\"op\":0,\"s\":1,\"t\":\"TYPING_START\",\"d\":{\"channel_id\":\"$channel\",\"user_id\":\"$user\",\"timestamp\":1,\"member\":{\"user\":{\"id\":\"$user\",\"username\":\"bia\",\"global_name\":\"Bia\"}}}}"
 }

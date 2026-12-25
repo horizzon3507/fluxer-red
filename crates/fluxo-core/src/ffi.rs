@@ -2,7 +2,7 @@
 
 use std::ffi::{CStr, c_char};
 
-use crate::CoreError;
+use crate::{CoreError, Focus};
 
 unsafe extern "C" {
     fn fluxo_read_envelope(
@@ -36,15 +36,22 @@ unsafe extern "C" {
     fn fluxo_gateway_subscribe(
         last: *const u8,
         last_len: usize,
+        last_list: *const u8,
+        last_list_len: usize,
         open: *const u8,
         open_len: usize,
+        open_list: *const u8,
+        open_list_len: usize,
+        pages: u64,
+        sync: bool,
         out: *mut u8,
         out_len: usize,
     ) -> i64;
     fn fluxo_gateway_directory(handle: u64, now: u64, out: *mut u8, out_len: usize) -> i64;
     fn fluxo_gateway_notice(handle: u64, out: *mut u8, out_len: usize) -> i64;
+    fn fluxo_gateway_members(handle: u64, out: *mut u8, out_len: usize) -> i64;
     fn fluxo_gateway_close(handle: u64, code: u64) -> i64;
-    fn fluxo_room_new(channel: *const u8, channel_len: usize) -> u64;
+    fn fluxo_room_new(channel: *const u8, channel_len: usize, me: *const u8, me_len: usize) -> u64;
     fn fluxo_room_drop(handle: u64);
     fn fluxo_room_page(
         handle: u64,
@@ -54,6 +61,7 @@ unsafe extern "C" {
         older: bool,
     ) -> i64;
     fn fluxo_room_receive(handle: u64, frame: *const u8, frame_len: usize) -> i64;
+    fn fluxo_room_typist(handle: u64, out: *mut u8, out_len: usize) -> i64;
     fn fluxo_room_read(handle: u64, out: *mut u8, out_len: usize) -> i64;
     fn blood_last_trap_code() -> i32;
     fn blood_last_trap_msg() -> *const c_char;
@@ -155,6 +163,13 @@ impl Handle {
         Ok(result)
     }
 
+    pub fn members(&mut self, out: &mut [u8]) -> Result<i64, CoreError> {
+        // SAFETY: as in `receive`.
+        let result = unsafe { fluxo_gateway_members(self.0, out.as_mut_ptr(), out.len()) };
+        check_trap()?;
+        Ok(result)
+    }
+
     pub fn close(&mut self, code: u64) -> Result<i64, CoreError> {
         // SAFETY: the call takes two numbers, and Blood checks the handle.
         let result = unsafe { fluxo_gateway_close(self.0, code) };
@@ -175,9 +190,10 @@ impl Drop for Handle {
 pub(crate) struct RoomHandle(u64);
 
 impl RoomHandle {
-    pub fn new(channel: &str) -> Result<Self, CoreError> {
+    pub fn new(channel: &str, me: &str) -> Result<Self, CoreError> {
         // SAFETY: as in `read_envelope`.
-        let handle = unsafe { fluxo_room_new(channel.as_ptr(), channel.len()) };
+        let handle =
+            unsafe { fluxo_room_new(channel.as_ptr(), channel.len(), me.as_ptr(), me.len()) };
         check_trap()?;
         if handle == 0 {
             return Err(CoreError::Full);
@@ -202,6 +218,13 @@ impl RoomHandle {
     pub fn read(&mut self, out: &mut [u8]) -> Result<i64, CoreError> {
         // SAFETY: as in `Handle::receive`.
         let result = unsafe { fluxo_room_read(self.0, out.as_mut_ptr(), out.len()) };
+        check_trap()?;
+        Ok(result)
+    }
+
+    pub fn typist(&mut self, out: &mut [u8]) -> Result<i64, CoreError> {
+        // SAFETY: as in `Handle::receive`.
+        let result = unsafe { fluxo_room_typist(self.0, out.as_mut_ptr(), out.len()) };
         check_trap()?;
         Ok(result)
     }
@@ -233,15 +256,21 @@ fn check_trap() -> Result<(), CoreError> {
     Err(CoreError::Trap { code, message })
 }
 
-pub fn subscribe(last: &str, open: &str, out: &mut [u8]) -> Result<i64, CoreError> {
+pub fn subscribe(last: &Focus, open: &Focus, sync: bool, out: &mut [u8]) -> Result<i64, CoreError> {
     // SAFETY: each pointer goes with the length of the slice it comes from, and Blood only keeps
     // them for the call.
     let result = unsafe {
         fluxo_gateway_subscribe(
-            last.as_ptr(),
-            last.len(),
-            open.as_ptr(),
-            open.len(),
+            last.community.as_ptr(),
+            last.community.len(),
+            last.list.as_ptr(),
+            last.list.len(),
+            open.community.as_ptr(),
+            open.community.len(),
+            open.list.as_ptr(),
+            open.list.len(),
+            open.pages,
+            sync,
             out.as_mut_ptr(),
             out.len(),
         )

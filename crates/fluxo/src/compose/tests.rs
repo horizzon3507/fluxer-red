@@ -415,3 +415,115 @@ fn a_message_cancelled_during_an_edit_waits_for_it() {
     press(&mut rt, "take-back");
     assert_eq!(names(&compose(&rt).files), ["a.png"]);
 }
+
+fn reacted(rt: &mut Runtime<State>, name: &str, result: Result<(), NetError>) {
+    let write = Write::React {
+        me: "1".into(),
+        id: "3".into(),
+        emoji: fluxo_net::Emoji {
+            name: name.into(),
+            id: String::new(),
+        },
+        on: true,
+    };
+    rt.update(move |s, _| s.on_written("102", &write, result));
+    settle(rt);
+}
+
+fn focused(rt: &Runtime<State>) -> Option<String> {
+    let elements = rt.elements();
+    let found = elements.iter().find(|e| e.focused)?;
+    found.key.as_ref().map(ToString::to_string)
+}
+
+#[test]
+fn a_reaction_is_chosen_with_the_keyboard() {
+    let mut rt = start("chat");
+    press(&mut rt, "more-3");
+    press(&mut rt, "react");
+    assert!(rt.state.desk.reactions.choosing("3"));
+    assert_eq!(focused(&rt).as_deref(), Some("react-0"));
+    key(&mut rt, Key::Right, false);
+    assert_eq!(focused(&rt).as_deref(), Some("react-1"));
+    key(&mut rt, Key::Escape, false);
+    assert!(!rt.state.desk.reactions.choosing("3"));
+
+    press(&mut rt, "more-3");
+    press(&mut rt, "react");
+    key(&mut rt, Key::Enter, false);
+    assert!(!rt.state.desk.reactions.choosing("3"));
+    assert!(rt.state.desk.reactions.is_busy("3", "👍"));
+}
+
+#[test]
+fn a_refused_reaction_says_why_until_the_next_one() {
+    let mut rt = start("chat");
+    press(&mut rt, "reaction-3-❤️");
+    assert!(rt.state.desk.reactions.is_busy("3", "❤️"));
+    let refused = NetError::Api {
+        status: 400,
+        code: "MAX_REACTIONS".into(),
+        retry_after: None,
+    };
+    reacted(&mut rt, "❤️", Err(refused));
+    assert!(!rt.state.desk.reactions.is_busy("3", "❤️"));
+    assert!(rt.find("problem").is_some());
+    press(&mut rt, "reaction-3-🎉");
+    assert!(rt.find("problem").is_none());
+}
+
+#[test]
+fn others_are_told_only_while_something_new_is_written() {
+    let mut rt = start("chat");
+    let told = |rt: &mut Runtime<State>, clock| rt.state.started_writing(clock).is_some();
+    assert!(!told(&mut rt, 0.0));
+    rt.state.compose().unwrap().text = TextEdit::new("O");
+    assert!(told(&mut rt, 100.0));
+    rt.state.compose().unwrap().text = TextEdit::new("Oi");
+    assert!(!told(&mut rt, 101.0));
+    // Standing still for longer isn't writing.
+    assert!(!told(&mut rt, 120.0));
+    rt.state.compose().unwrap().text = TextEdit::new("Oi!");
+    assert!(told(&mut rt, 121.0));
+    rt.state.compose().unwrap().text.clear();
+    assert!(!told(&mut rt, 140.0));
+}
+
+#[test]
+fn someone_writing_shows_until_their_message_or_ten_seconds() {
+    let mut rt = start("chat");
+    let bia = fluxo_net::Person {
+        id: "2".into(),
+        name: String::new(),
+    };
+    let one = bia.clone();
+    rt.update(|s, tx| s.on_typing(one, tx));
+    settle(&mut rt);
+    let shown = rt.elements();
+    assert!(
+        shown
+            .iter()
+            .any(|e| format!("{e:?}").contains("Bia está digitando…"))
+    );
+    assert!(!rt.state.poll_typing(5.0));
+    assert!(rt.state.poll_typing(60.0));
+
+    rt.update(|s, tx| s.on_typing(bia, tx));
+    rt.state.desk.typing.sent("2");
+    assert!(!rt.state.poll_typing(120.0));
+}
+
+#[test]
+fn a_draft_that_comes_back_after_an_edit_is_not_new() {
+    let mut rt = start("chat-mine");
+    write(&mut rt, "Rascunho");
+    rt.state.started_writing(0.0);
+    press(&mut rt, "more-5");
+    press(&mut rt, "edit");
+    assert_eq!(rt.state.started_writing(20.0), None);
+    key(&mut rt, Key::Escape, false);
+    assert_eq!(field(&rt), "Rascunho");
+    assert_eq!(rt.state.started_writing(40.0), None);
+    rt.state.compose().unwrap().text = TextEdit::new("Rascunho!");
+    assert!(rt.state.started_writing(60.0).is_some());
+}

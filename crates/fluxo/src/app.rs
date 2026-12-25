@@ -14,6 +14,7 @@ use crate::{
     compose::{self, Desk},
     home::{self, Home},
     login,
+    people::{self, People},
     pictures::{self, Pictures},
     service::{Service, Write},
     session::{Account, Answer, Effect, Event, Link, Problem, Session},
@@ -25,6 +26,7 @@ pub struct State {
     /// The open channel, if there is one with messages.
     pub chat: Option<Chat>,
     pub desk: Desk,
+    pub people: People,
     pub alerts: Alerts,
     pub pictures: Pictures,
     pub zone: TimeZone,
@@ -41,6 +43,7 @@ impl State {
             home: Home::new(),
             chat: None,
             desk: Desk::default(),
+            people: People::new(),
             alerts: Alerts::default(),
             pictures: Pictures::default(),
             zone: TimeZone::system(),
@@ -62,6 +65,12 @@ impl State {
     }
 
     pub fn on(&mut self, event: Event, tx: &mut Tx) {
+        if let Event::Answer(attempt, Answer::Members(list)) = event {
+            if matches!(&self.session, Session::SignedIn { attempt: a, .. } if *a == attempt) {
+                self.people.on(list);
+            }
+            return;
+        }
         if let (Event::Answer(_, Answer::Down), Some(chat)) = (&event, &mut self.chat) {
             chat.fresh = false;
             chat.covers = None;
@@ -70,6 +79,7 @@ impl State {
         if !matches!(self.session, Session::SignedIn { .. }) {
             self.home.forget();
             self.desk = Desk::default();
+            self.people.forget();
             self.alerts.forget();
         }
         for effect in effects {
@@ -108,9 +118,9 @@ impl State {
 
     /// Opens the messages of the channel on the screen, or closes them if there is none.
     pub fn follow_home(&mut self, tx: &mut Tx) {
-        if let (Some(service), Some(directory)) = (&self.service, self.directory()) {
-            let community = self.home.community(directory);
-            service.watch(community.map(|c| c.id.clone()));
+        self.follow_people(tx);
+        if let (Some(service), Some(_)) = (&self.service, self.directory()) {
+            service.watch(self.focus());
         }
         let open = self
             .directory()
@@ -130,7 +140,7 @@ impl State {
             }
             return;
         };
-        let token = account.token.clone();
+        let (token, me) = (account.token.clone(), account.user.id.clone());
         self.chat = open.map(|channel| Chat::new(self.seq.next(), channel));
         if let Some(chat) = &self.chat {
             self.desk.open(&chat.channel);
@@ -140,7 +150,7 @@ impl State {
         self.note_covered();
         match (&mut self.service, &self.chat) {
             (Some(service), Some(chat)) => {
-                service.open_room(chat.attempt, chat.channel.clone(), token);
+                service.open_room(chat.attempt, chat.channel.clone(), token, me);
             }
             (Some(service), None) => service.close_room(),
             _ => {}
@@ -152,6 +162,16 @@ impl State {
         if let Some(chat) = &mut self.chat
             && chat.attempt == attempt
         {
+            if let RoomNews::Typing(person) = news {
+                self.on_typing(person, tx);
+                return;
+            }
+            if let (RoomNews::Page(new), Some(old)) = (&news, chat.page())
+                && let Some(last) = new.messages.last()
+                && old.messages.last().is_none_or(|m| m.id != last.id)
+            {
+                self.desk.typing.sent(&last.author.id);
+            }
             if online && matches!(news, RoomNews::Page(_)) {
                 chat.fresh = true;
             }
@@ -181,6 +201,12 @@ impl State {
             (&mut self.service, &self.session)
         {
             service.write(account.token.clone(), channel, write);
+        }
+    }
+
+    pub fn tell_typing(&self, channel: String) {
+        if let (Some(service), Session::SignedIn { account, .. }) = (&self.service, &self.session) {
+            service.tell_typing(account.token.clone(), channel);
         }
     }
 
@@ -223,7 +249,11 @@ pub fn spec() -> AppSpec<State> {
     AppSpec::<State> {
         min_size: Some((360.0, 480.0)),
         on_key: Some(on_key),
-        poll: Some(|s, clock, _| s.copied.poll(clock)),
+        poll: Some(|s, clock, _| {
+            let typing = s.poll_typing(clock);
+            let people = s.people.poll(clock);
+            s.copied.poll(clock) || typing || people
+        }),
         scenes: &[
             ("signed-out", |_| {}),
             ("restoring", |s| {
@@ -287,6 +317,26 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
                 compose::sample_sending(s);
+            }),
+            ("chat-reacting", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::sample_reactions(s);
+            }),
+            ("chat-typing", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::sample_typing(s);
+            }),
+            ("chat-people", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                people::sample(s, false);
+            }),
+            ("people-narrow", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                people::sample(s, true);
             }),
             ("chat-deleting", |s| {
                 in_channel(s);
@@ -484,7 +534,8 @@ mod tests {
             set(&mut state);
             let rt = runtime(state);
             let Some(([x, y, w, h], _)) = rt.presented("card") else {
-                assert!(rt.presented("page").is_some(), "{name}: nothing is drawn");
+                let page = rt.presented("page").or_else(|| rt.presented("people"));
+                assert!(page.is_some(), "{name}: nothing is drawn");
                 continue;
             };
             assert!(

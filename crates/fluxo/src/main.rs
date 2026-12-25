@@ -5,6 +5,7 @@ mod compose;
 mod home;
 mod login;
 mod message;
+mod people;
 mod pictures;
 mod service;
 mod session;

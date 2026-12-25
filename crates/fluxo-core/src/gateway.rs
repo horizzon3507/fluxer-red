@@ -31,6 +31,8 @@ pub enum Step {
     Directory,
     /// A community came whole again. Its messages may have been missed until now.
     Synced,
+    /// The member list changed.
+    Members,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -89,6 +91,42 @@ pub struct Directory {
     pub direct: Vec<Channel>,
 }
 
+/// What the app has on the screen. Any of it can be empty, for none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Focus {
+    pub community: String,
+    /// The channel with its member list open.
+    pub list: String,
+    /// How many hundreds of rows of the list to get. The server gives 10 at most.
+    pub pages: u64,
+}
+
+/// A heading or a person.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MemberRow {
+    /// The person's ID, or for a heading a role's ID, `online` or `offline`.
+    pub id: String,
+    /// Empty if the server never said it.
+    pub name: String,
+    /// `online`, `idle`, `dnd` or `offline`. Empty for a heading.
+    pub status: String,
+    /// How many people a heading has under it.
+    pub count: u64,
+}
+
+/// Who is in a channel.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Members {
+    pub channel: String,
+    /// Everyone in the channel, even who the list leaves out.
+    pub total: u64,
+    pub online: u64,
+    /// How many rows the whole list has.
+    pub size: u64,
+    /// The first rows of the list.
+    pub rows: Vec<MemberRow>,
+}
+
 /// What to do after a connection closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Close {
@@ -117,6 +155,7 @@ impl Gateway {
             7 => Step::Event,
             8 => Step::Directory,
             9 => Step::Synced,
+            10 => Step::Members,
             -1 => return Err(CoreError::NotUtf8),
             _ => return Err(CoreError::BadEnvelope),
         })
@@ -128,11 +167,17 @@ impl Gateway {
         whole(512, |out| self.0.hail(token, os, out))
     }
 
-    /// The message for when the open community goes from `last` to `open`, if there is one to send.
-    pub fn subscribe(last: Option<&str>, open: Option<&str>) -> Result<Option<String>, CoreError> {
-        let (last, open) = (last.unwrap_or_default(), open.unwrap_or_default());
-        let message = whole(256, |out| ffi::subscribe(last, open, out))?;
+    /// The message for when the app goes from `last` to `open`, if there is one to send. `sync` asks
+    /// for the community as it is now.
+    pub fn subscribe(last: &Focus, open: &Focus, sync: bool) -> Result<Option<String>, CoreError> {
+        let message = whole(256, |out| ffi::subscribe(last, open, sync, out))?;
         Ok((!message.is_empty()).then_some(message))
+    }
+
+    /// The last member list the server sent.
+    pub fn members(&mut self) -> Result<Members, CoreError> {
+        let members = whole(16 * 1024, |out| self.0.members(out))?;
+        serde_json::from_str(&members).map_err(|_| CoreError::BadEnvelope)
     }
 
     pub fn directory(&mut self) -> Result<Directory, CoreError> {
@@ -228,11 +273,16 @@ mod tests {
 
     #[test]
     fn a_change_of_community_is_told_once() {
-        assert_eq!(Gateway::subscribe(None, None), Ok(None));
-        let first = Gateway::subscribe(None, Some("1")).unwrap().unwrap();
-        assert!(first.contains(r#""1":{"active":true"#));
+        let on = |id: &str| Focus {
+            community: id.into(),
+            ..Focus::default()
+        };
+        assert_eq!(Gateway::subscribe(&on(""), &on(""), true), Ok(None));
+        let first = Gateway::subscribe(&on(""), &on("1"), true);
+        assert!(first.unwrap().unwrap().contains(r#""1":{"active":true"#));
         let long = "9".repeat(300);
-        let moved = Gateway::subscribe(Some("1"), Some(&long)).unwrap().unwrap();
+        let moved = Gateway::subscribe(&on("1"), &on(&long), true);
+        let moved = moved.unwrap().unwrap();
         assert!(moved.contains(&long) && moved.contains(r#""1":{"active":false"#));
     }
 

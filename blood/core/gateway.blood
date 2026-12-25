@@ -15,6 +15,8 @@ pub struct Gateway {
     pub reads: Reads
     /// What the last frame wants the account to be told, if anything.
     pub notice: Option<Notice>
+    /// The last member list the server sent.
+    pub members: Members
 }
 
 /// What a frame asks of the caller.
@@ -40,6 +42,8 @@ pub enum Step {
     Directory
     /// A community came whole again. Its messages may have been missed until now.
     Synced
+    /// The member list changed.
+    Members
 }
 
 /// What to do after a connection closes.
@@ -83,8 +87,26 @@ priv struct ResumeFrame { priv op: u64, priv d: Resume }
 priv struct BeatFrame { priv op: u64, priv d: Option<u64> }
 
 /// What the session gets from one community.
-@derive(std.Json, Copy)
-priv struct Subscription { priv active: bool, priv sync: bool }
+@derive(std.Json)
+priv struct Subscription {
+    priv active: bool
+    priv sync: bool
+    /// The rows to get of each channel's member list.
+    priv member_list_channels: std.Map<str, Vec<Vec<u64>>>
+}
+
+/// What the app has on the screen. Any of it can be empty, for none.
+@derive(Eq)
+pub struct Focus {
+    pub community: str
+    /// The channel with its member list open.
+    pub list: str
+    /// How many times `PAGE` rows of the list to get.
+    pub pages: u64
+}
+
+/// The most rows the server takes in one range.
+priv const PAGE: u64 = 100
 
 @derive(std.Json)
 priv struct Subscriptions { priv subscriptions: std.Map<str, Subscription> }
@@ -93,7 +115,7 @@ priv struct Subscriptions { priv subscriptions: std.Map<str, Subscription> }
 priv struct SubscribeFrame { priv op: u64, priv d: Subscriptions }
 
 pub fn new_gateway() -> Gateway {
-    Gateway { session: "", seq: .None, waiting: false, directory: new_directory(), reads: new_reads(), notice: .None }
+    Gateway { session: "", seq: .None, waiting: false, directory: new_directory(), reads: new_reads(), notice: .None, members: new_members() }
 }
 
 /// Handles one frame. An event with a body that can't be read is skipped, because a Resume would
@@ -114,6 +136,15 @@ pub fn receive(mut gateway: Gateway, frame: [u8], now: u64) -> Step fails { std.
                 gateway.directory = read_directory(text, gateway.reads.me)?
                 gateway.session = ready.d.session_id
                 step = .Ready
+            } else if event == "GUILD_MEMBER_LIST_UPDATE" {
+                let text = std.bytes.to_str(frame)?
+                let read = try {
+                    update_members(mut gateway.members, gateway.directory.communities, text)?
+                    true
+                } catch {
+                    std.json.Bad { .. } => false
+                }
+                if read { step = .Members }
             } else if event == "RESUMED" {
                 step = .Resumed
             } else {
@@ -184,16 +215,36 @@ pub fn beat(mut gateway: Gateway) -> str {
     std.json.encode(BeatFrame { op: 1, d: gateway.seq })
 }
 
-/// Asks for every event of the community `open` and no longer for those of `last`. Without it, a
-/// large community only sends the messages that mention the account. Either can be empty, for none.
-pub fn subscribe(last: str, open: str) -> str {
+/// Asks for every event of the community of `open` and no longer for those of `last`. Without it, a
+/// large community only sends the messages that mention the account. `sync` also asks for the
+/// community as it is now.
+pub fn subscribe(last: Focus, open: Focus, sync: bool) -> str {
     let subscriptions: std.Map<str, Subscription> = std.Map.new()
-    if last != "" && last != open {
-        subscriptions.insert(last.clone(), Subscription { active: false, sync: false })
+    if last.community != "" && last.community != open.community {
+        subscriptions.insert(last.community.clone(), Subscription {
+            active: false, sync: false, member_list_channels: let_go(last, open)
+        })
     }
-    if open != "" { subscriptions.insert(open.clone(), Subscription { active: true, sync: true }) }
+    if open.community != "" {
+        let lists = if last.community == open.community { let_go(last, open) } else { std.Map.new() }
+        if open.list != "" {
+            let ranges: Vec<Vec<u64>> = Vec.new()
+            for i in 0..open.pages { ranges.push([i * PAGE, i * PAGE + PAGE - 1].to_vec()) }
+            lists.insert(open.list.clone(), move ranges)
+        }
+        subscriptions.insert(open.community.clone(), Subscription {
+            active: true, sync: sync, member_list_channels: move lists
+        })
+    }
     if subscriptions.is_empty() { return "" }
     std.json.encode(SubscribeFrame { op: 14, d: Subscriptions { subscriptions: subscriptions } })
+}
+
+/// Closes the last member list. Opening another one does it too.
+priv fn let_go(last: Focus, open: Focus) -> std.Map<str, Vec<Vec<u64>>> {
+    let lists: std.Map<str, Vec<Vec<u64>>> = std.Map.new()
+    if last.list != "" && open.list == "" { lists.insert(last.list.clone(), Vec.new()) }
+    lists
 }
 
 /// Decides what a close code means and drops a session the server won't resume.

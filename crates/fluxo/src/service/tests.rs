@@ -288,10 +288,12 @@ fn an_open_channel_follows_the_live_connection() {
     assert!(matches!(bench.next(), Answer::Live(_)));
     bench
         .service
-        .open_room(Attempt(2), "102".into(), token.clone());
+        .open_room(Attempt(2), "102".into(), token.clone(), "1".into());
     assert!(matches!(bench.room(), (Attempt(2), RoomNews::Page(_))));
     // The first closes, so nothing else comes from it.
-    bench.service.open_room(Attempt(3), "200".into(), token);
+    bench
+        .service
+        .open_room(Attempt(3), "200".into(), token, "1".into());
     let (attempt, news) = bench.room();
     assert_eq!((attempt, count(news)), (Attempt(3), 2));
     bench.mock.say("102", "em outro canal");
@@ -311,7 +313,9 @@ fn a_channel_opened_offline_comes_when_asked_again() {
     let mut bench = Bench::new();
     let token = Secret::new(bench.mock.sign_in());
     bench.mock.refuse_discovery(true);
-    bench.service.open_room(Attempt(1), "200".into(), token);
+    bench
+        .service
+        .open_room(Attempt(1), "200".into(), token, "1".into());
     assert!(matches!(bench.room().1, RoomNews::Failed(_)));
     bench.mock.refuse_discovery(false);
     bench.service.ask_room(Ask::Older);
@@ -325,7 +329,7 @@ fn what_is_written_shows_in_the_open_channel_without_a_live_connection() {
     let token = Secret::new(bench.mock.sign_in());
     bench
         .service
-        .open_room(Attempt(1), "103".into(), token.clone());
+        .open_room(Attempt(1), "103".into(), token.clone(), "1".into());
     assert!(matches!(bench.room().1, RoomNews::Page(page) if page.messages.is_empty()));
     let draft = Draft {
         nonce: "a".into(),

@@ -17,7 +17,24 @@ pub struct Community {
     pub level: u64
     /// It has more than `LARGE` members.
     pub large: bool
+    /// Every role here.
+    pub titles: Vec<Title>
 }
+
+/// A role, by its name.
+@derive(std.Json)
+pub struct Title { pub id: str, pub name: str }
+
+@derive(std.Json)
+priv struct TitleChange {
+    priv guild_id: str
+    priv role: Option<Title>
+    priv roles: Option<Vec<Title>>
+    priv role_id: Option<str>
+}
+
+@derive(std.Json)
+priv struct TitleChangeFrame { priv d: TitleChange }
 
 /// Every place the account can open.
 @derive(std.Json)
@@ -52,6 +69,7 @@ priv struct Guild {
     priv properties: Option<GuildName>
     priv channels: Option<Vec<WireChannel>>
     priv members: Option<Vec<Member>>
+    priv roles: Option<Vec<Title>>
     priv member_count: Option<u64>
     priv joined_at: Option<str>
     priv unavailable: Option<bool>
@@ -97,6 +115,8 @@ pub fn arranged(directory: Directory, reads: Reads) -> Directory {
     for i in 0..directory.communities.len() {
         let c = directory.communities[i].clone()
         c.channels = arrange(c.channels)
+        // Only the member list shows them.
+        c.titles = Vec.new()
         mark_channels(mut c.channels, c.id, c.joined, reads)
         communities.push(move c)
     }
@@ -135,9 +155,27 @@ pub fn update_communities(mut list: Vec<Community>, event: str, frame: str, me: 
         }
         // Only later mentions depend on it.
         false
+    } else if event.starts_with("GUILD_ROLE_") {
+        let change = std.json.decode<TitleChangeFrame>(frame)?.d
+        if find(list, change.guild_id) is Some(at) {
+            if change.role is Some(role) { put_title(mut list[at].titles, role) }
+            for role in change.roles ?? Vec.new() { put_title(mut list[at].titles, role) }
+            if change.role_id is Some(gone) { list[at].titles.retain(|t: Title| -> bool { t.id != gone }) }
+        }
+        false
     } else {
         false
     }
+}
+
+priv fn put_title(mut titles: Vec<Title>, title: Title) {
+    for i in 0..titles.len() {
+        if titles[i].id == title.id {
+            titles[i] = title.clone()
+            return
+        }
+    }
+    titles.push(title.clone())
 }
 
 /// Adds the guild or replaces the one with its ID. A hidden one is taken out.
@@ -164,11 +202,13 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
     let joined = ""
     let level: u64 = 0
     let large = false
+    let titles: Vec<Title> = Vec.new()
     if at is Some(i) {
         roles = list[i].roles.clone()
         joined = list[i].joined.clone()
         level = list[i].level
         large = list[i].large
+        titles = list[i].titles.clone()
     }
     if guild.members is Some(members) {
         for member in members {
@@ -177,6 +217,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
             }
         }
     }
+    if guild.roles is Some(sent) { titles = sent.clone() }
     if guild.joined_at is Some(since) { joined = since.clone() }
     if guild.member_count is Some(count) { large = count > LARGE }
     if guild.properties is Some(properties) {
@@ -191,6 +232,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         joined: joined
         level: level
         large: large
+        titles: move titles
     }
     if at is Some(i) { list[i] = move community } else { list.push(move community) }
 }
