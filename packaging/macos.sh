@@ -5,4 +5,11 @@ set -eu
 cd "$(dirname "$0")/.."
 
 rune bundle -p fluxo --icon crates/fluxo/assets/fluxo.icns --sign-identity - \
-  --category public.app-category.social-networking --format dmg "$@"
+  --category public.app-category.social-networking --format app "$@"
+
+# The app beside a link to the folder where it goes.
+disk=$(mktemp -d)
+trap 'rm -rf "$disk"' EXIT
+cp -R target/bundle/Fluxo.app "$disk"
+ln -s /Applications "$disk/Applications"
+hdiutil create -volname Fluxo -srcfolder "$disk" -ov -format UDZO "target/bundle/fluxo-macos-$(uname -m).dmg"
