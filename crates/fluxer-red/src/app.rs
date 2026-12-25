@@ -441,6 +441,7 @@ fn signed_in(s: &mut State, name: &str, saved: bool, link: Link) {
             id: "1".into(),
             username: "marina".into(),
             global_name: Some(name.into()),
+            avatar: None,
         },
         token: Secret::new("scene"),
         saved,
@@ -473,6 +474,7 @@ fn directory() -> Directory {
             .map(|name| Person {
                 id: (*name).into(),
                 name: (*name).into(),
+                avatar: String::new(),
             })
             .collect(),
         ..channel(id, kind, "", "")
@@ -480,8 +482,10 @@ fn directory() -> Directory {
     let community = |id: &str, name: &str, available, channels| Community {
         id: id.into(),
         name: name.into(),
+        icon: String::new(),
         available,
         channels,
+        colors: Default::default(),
     };
     Directory {
         communities: vec![

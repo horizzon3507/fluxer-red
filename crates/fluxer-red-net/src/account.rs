@@ -8,6 +8,8 @@ pub struct User {
     pub id: String,
     pub username: String,
     pub global_name: Option<String>,
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 impl User {

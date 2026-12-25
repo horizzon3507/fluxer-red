@@ -40,6 +40,9 @@ fn list(channel: &str, rows: usize, size: u64) -> Members {
                 name: format!("Pessoa {i}"),
                 status: "online".into(),
                 count: 0,
+                avatar: String::new(),
+                guild_avatar: String::new(),
+                color: 0,
             })
             .collect(),
     }

@@ -92,7 +92,12 @@ Veja [o site do **Fluxer**](https://fluxer.com) ou https://fluxer.com/docs.\n\
 -# Uma nota pequena";
 
 fn person(id: &str, username: &str, name: &str) -> Value {
-    json!({ "id": id, "username": username, "global_name": name })
+    let avatar = match id {
+        "1" => Some("ava-marina"),
+        "2" => Some("ava-bia"),
+        _ => None,
+    };
+    json!({ "id": id, "username": username, "global_name": name, "avatar": avatar })
 }
 
 impl State {

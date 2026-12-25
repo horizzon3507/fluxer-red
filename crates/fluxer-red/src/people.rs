@@ -381,6 +381,9 @@ pub fn sample(s: &mut State, narrow: bool) {
         name: name.into(),
         status: status.into(),
         count,
+        avatar: String::new(),
+        guild_avatar: String::new(),
+        color: 0,
     };
     s.people.set(if narrow { Mode::Over } else { Mode::Beside });
     s.people.asked = Some(("102".into(), 1, 0.0));

@@ -333,3 +333,56 @@ fn the_member_list_comes_while_it_is_open() {
         thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[test]
+fn icons_avatars_and_role_colors_arrive_and_assets_download() {
+    let mock = Mock::start();
+    let token = mock.sign_in();
+    let instance = Instance::discover(mock.address()).unwrap();
+    let me = instance.me(&Secret::new(token.clone())).unwrap();
+    assert_eq!(me.avatar.as_deref(), Some("ava-marina"));
+
+    let icon = fluxer_red_net::Asset::Icon {
+        community: "10".into(),
+        hash: "ico-fluxer".into(),
+    };
+    let avatar = fluxer_red_net::Asset::Avatar {
+        user: "2".into(),
+        hash: "ava-bia".into(),
+    };
+    assert!(instance.asset(&icon).unwrap().starts_with(b"\x89PNG"));
+    assert!(instance.asset(&avatar).unwrap().starts_with(b"\x89PNG"));
+
+    let bench = Bench::new(mock, token);
+    let list = match bench.next() {
+        News::Live(list) => list,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(list.communities[0].icon, "ico-fluxer");
+    assert_eq!(list.communities[1].icon, "");
+    assert_eq!(list.communities[0].colors.get("1"), Some(&0xE06C75));
+    assert_eq!(list.communities[0].colors.get("2"), Some(&0x61AFEF));
+    let bia_dm = list.direct.iter().find(|c| c.id == "200").unwrap();
+    assert_eq!(bia_dm.people[0].avatar, "ava-bia");
+
+    let focus = Focus {
+        community: "10".into(),
+        list: "102".into(),
+        pages: 1,
+    };
+    bench.stop.as_ref().unwrap().send(focus).unwrap();
+    let members = loop {
+        if let News::Members(members) = bench.next() {
+            break members;
+        }
+    };
+    let marina = members.rows.iter().find(|r| r.id == "1").unwrap();
+    let bia = members.rows.iter().find(|r| r.id == "2").unwrap();
+    let caio = members.rows.iter().find(|r| r.id == "3").unwrap();
+    assert_eq!(
+        (marina.avatar.as_str(), marina.color),
+        ("ava-marina", 0xE06C75)
+    );
+    assert_eq!((bia.avatar.as_str(), bia.color), ("ava-bia", 0x61AFEF));
+    assert_eq!((caio.avatar.as_str(), caio.color), ("", 0));
+}

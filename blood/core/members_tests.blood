@@ -38,3 +38,51 @@ test "the name of a role follows its changes" {
     let _ = receive(mut g, b"{\"op\":0,\"s\":4,\"t\":\"GUILD_ROLE_DELETE\",\"d\":{\"guild_id\":\"1\",\"role_id\":\"8\"}}", 0)?
     assert g.directory.communities[0].titles.len() == 1
 }
+
+test "icons, avatars and highest colored role are kept and updated" {
+    let g = new_gateway()
+    let create = "{\"op\":0,\"s\":1,\"t\":\"GUILD_CREATE\",\"d\":{\"id\":\"1\",\"properties\":{\"name\":\"Clube\",\"icon\":\"ico-1\"},\"roles\":[{\"id\":\"10\",\"name\":\"Base\",\"color\":0,\"position\":5},{\"id\":\"20\",\"name\":\"Azul\",\"color\":6401999,\"position\":1},{\"id\":\"30\",\"name\":\"Vermelho\",\"color\":14707829,\"position\":3}],\"members\":[{\"user\":{\"id\":\"2\",\"username\":\"bia\",\"avatar\":\"ava-bia\"},\"roles\":[\"10\",\"20\",\"30\"]},{\"user\":{\"id\":\"3\",\"username\":\"caio\"},\"roles\":[\"10\"]}]}}"
+    assert receive(mut g, std.bytes.of_str(create), 0)? == .Directory
+    let dir = arranged(g.directory, g.reads)
+    assert dir.communities[0].icon == "ico-1"
+    assert dir.communities[0].colors.lookup("2") == .Some(14707829)
+    assert dir.communities[0].colors.lookup("3") is None
+
+    let ops = "{\"op\":\"SYNC\",\"range\":[0,1],\"items\":[{\"member\":{\"user\":{\"id\":\"2\",\"username\":\"bia\",\"avatar\":\"ava-bia\"},\"avatar\":\"guild-bia\",\"roles\":[\"10\",\"20\",\"30\"],\"presence\":{\"status\":\"online\"}}},{\"member\":{\"user\":{\"id\":\"3\",\"username\":\"caio\"},\"roles\":[\"10\"],\"presence\":{\"status\":\"idle\"}}}]}"
+    assert receive(mut g, std.bytes.of_str(list_update("7", "{\"id\":\"online\",\"count\":2}", ops)), 0)? == .Members
+    assert g.members.rows[0].avatar == "ava-bia"
+    assert g.members.rows[0].guild_avatar == "guild-bia"
+    assert g.members.rows[0].color == 14707829
+    assert g.members.rows[1].avatar == ""
+    assert g.members.rows[1].guild_avatar == ""
+    assert g.members.rows[1].color == 0
+
+    // Updating a member's roles or the community icon updates the arranged directory.
+    let member_update = "{\"op\":0,\"s\":3,\"t\":\"GUILD_MEMBER_UPDATE\",\"d\":{\"guild_id\":\"1\",\"user\":{\"id\":\"2\",\"username\":\"bia\"},\"roles\":[\"20\"]}}"
+    assert receive(mut g, std.bytes.of_str(member_update), 0)? == .Directory
+    let dir2 = arranged(g.directory, g.reads)
+    assert dir2.communities[0].colors.lookup("2") == .Some(6401999)
+
+    let guild_update = "{\"op\":0,\"s\":4,\"t\":\"GUILD_UPDATE\",\"d\":{\"id\":\"1\",\"name\":\"Clube\",\"icon\":null}}"
+    assert receive(mut g, std.bytes.of_str(guild_update), 0)? == .Directory
+    assert arranged(g.directory, g.reads).communities[0].icon == ""
+}
+
+test "tied colored roles prefer the lower role id" {
+    let titles: Vec<Title> = Vec.new()
+    titles.push(Title { id: "20", name: "Segundo", permissions: 0, color: 6401999, position: 2 })
+    titles.push(Title { id: "10", name: "Primeiro", permissions: 0, color: 14707829, position: 2 })
+    let roles: Vec<str> = Vec.new()
+    roles.push("20")
+    roles.push("10")
+    assert role_color(titles, "1", roles) == 14707829
+}
+
+test "uncolored assigned roles fall back to the default server role color" {
+    let titles: Vec<Title> = Vec.new()
+    titles.push(Title { id: "1", name: "@everyone", permissions: 0, color: 9934743, position: 0 })
+    titles.push(Title { id: "10", name: "Base", permissions: 0, color: 0, position: 1 })
+    let roles: Vec<str> = Vec.new()
+    roles.push("10")
+    assert role_color(titles, "1", roles) == 9934743
+}

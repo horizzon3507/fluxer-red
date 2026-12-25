@@ -203,6 +203,20 @@ fn answer(mut request: Request, state: &mut State, address: &str) {
         let good = query.split('&').any(|p| p == files::SIGNED) && token.is_none();
         return files::send(request, found.filter(|_| good));
     }
+    if let Some(asset) = path.strip_prefix("/media/") {
+        // Media CDN assets must not receive an authorization header.
+        let known = matches!(
+            asset,
+            "icons/10/ico-fluxer.png"
+                | "avatars/1/ava-marina.png"
+                | "avatars/2/ava-bia.png"
+                | "guilds/10/users/2/avatars/guild-bia.png"
+        );
+        return files::send(
+            request,
+            (known && token.is_none()).then_some(files::PICTURE),
+        );
+    }
     if let Some((_, file)) = path
         .strip_prefix("/api/v1/channels/")
         .or_else(|| path.strip_prefix("/api/channels/"))
@@ -244,6 +258,7 @@ fn api(
                 "api_public": format!("{address}/api"),
                 "gateway": state.gateway.url,
                 "webapp": address,
+                "media": format!("{address}/media"),
             }}),
         ),
         (Method::Post, ["api", "v1", "auth", "handoff", "initiate"]) => {
@@ -342,7 +357,7 @@ fn api(
 }
 
 fn user() -> Value {
-    json!({ "id": "1", "username": "marina", "global_name": "Marina" })
+    json!({ "id": "1", "username": "marina", "global_name": "Marina", "avatar": "ava-marina" })
 }
 
 fn not_found() -> (u16, Value) {

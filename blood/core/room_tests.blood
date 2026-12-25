@@ -139,7 +139,7 @@ test "someone else writing here is told once" {
     assert room.typist is None
 }
 
-priv fn person_of(name: str) -> Person { Person { id: "", name: name.clone() } }
+priv fn person_of(name: str) -> Person { Person { id: "", name: name.clone(), avatar: "" } }
 
 priv fn typing_in(channel: str, user: str) -> str {
     "{\"op\":0,\"s\":1,\"t\":\"TYPING_START\",\"d\":{\"channel_id\":\"$channel\",\"user_id\":\"$user\",\"timestamp\":1,\"member\":{\"user\":{\"id\":\"$user\",\"username\":\"bia\",\"global_name\":\"Bia\"}}}}"
