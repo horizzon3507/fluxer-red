@@ -128,3 +128,18 @@ test "a large community only tells of mentions unless the account chose more" {
     let _ = say(mut g, "803", "100", ",\"mention_roles\":[\"70\"]")?
     assert g.notice is .None
 }
+
+test "a new default of the community applies at once" {
+    let g = start(READ)?
+    let _ = event(mut g, "GUILD_UPDATE", "{\"id\":\"10\",\"name\":\"Um\",\"default_message_notifications\":1}")?
+    let _ = say(mut g, "801", "100", "")?
+    assert g.notice is .None
+    let _ = event(mut g, "GUILD_UPDATE", "{\"id\":\"10\",\"name\":\"Um\",\"default_message_notifications\":0}")?
+    let _ = say(mut g, "802", "100", "")?
+    assert g.notice is .Some(_)
+    // A large one stays with mentions.
+    let _ = event(mut g, "GUILD_SYNC", "{\"id\":\"10\",\"member_count\":251,\"properties\":{\"name\":\"Um\"}}")?
+    let _ = event(mut g, "GUILD_UPDATE", "{\"id\":\"10\",\"name\":\"Um\",\"default_message_notifications\":0}")?
+    let _ = say(mut g, "803", "100", "")?
+    assert g.notice is .None
+}

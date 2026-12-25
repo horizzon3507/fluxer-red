@@ -15,6 +15,8 @@ pub struct Community {
     pub joined: str
     /// The notification level for who never chose one.
     pub level: u64
+    /// It has more than `LARGE` members.
+    pub large: bool
 }
 
 /// Every place the account can open.
@@ -60,7 +62,12 @@ priv struct Guild {
 priv struct GuildFrame { priv d: Guild }
 
 @derive(std.Json)
-priv struct GuildUpdate { priv id: str, priv name: str }
+priv struct GuildUpdate {
+    priv id: str
+    priv name: str
+    priv default_message_notifications: Option<u64>
+    priv features: Option<Vec<str>>
+}
 
 @derive(std.Json)
 priv struct GuildUpdateFrame { priv d: GuildUpdate }
@@ -106,7 +113,10 @@ pub fn update_communities(mut list: Vec<Community>, event: str, frame: str, me: 
         true
     } else if event == "GUILD_UPDATE" {
         let updated = std.json.decode<GuildUpdateFrame>(frame)?
-        if find(list, updated.d.id) is Some(at) { list[at].name = updated.d.name.clone() }
+        if find(list, updated.d.id) is Some(at) {
+            list[at].name = updated.d.name.clone()
+            list[at].level = usual_level(list[at].large, updated.d.features, updated.d.default_message_notifications)
+        }
         true
     } else if event == "GUILD_DELETE" {
         let gone = std.json.decode<GuildFrame>(frame)?
@@ -153,10 +163,12 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
     let roles: Vec<str> = Vec.new()
     let joined = ""
     let level: u64 = 0
+    let large = false
     if at is Some(i) {
         roles = list[i].roles.clone()
         joined = list[i].joined.clone()
         level = list[i].level
+        large = list[i].large
     }
     if guild.members is Some(members) {
         for member in members {
@@ -166,12 +178,9 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         }
     }
     if guild.joined_at is Some(since) { joined = since.clone() }
+    if guild.member_count is Some(count) { large = count > LARGE }
     if guild.properties is Some(properties) {
-        let large = (guild.member_count ?? 0) > LARGE
-        for feature in properties.features ?? Vec.new() {
-            if feature == "LARGE_GUILD_OVERRIDE" || feature == "VERY_LARGE_GUILD" { large = true }
-        }
-        level = if large { 1 } else { properties.default_message_notifications ?? 0 }
+        level = usual_level(large, properties.features, properties.default_message_notifications)
     }
     let community = Community {
         id: guild.id.clone()
@@ -181,8 +190,18 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         roles: move roles
         joined: joined
         level: level
+        large: large
     }
     if at is Some(i) { list[i] = move community } else { list.push(move community) }
+}
+
+/// Large communities only tell of mentions, whatever their admins chose.
+priv fn usual_level(large: bool, features: Option<Vec<str>>, chosen: Option<u64>) -> u64 {
+    if large { return 1 }
+    for feature in features ?? Vec.new() {
+        if feature == "LARGE_GUILD_OVERRIDE" || feature == "VERY_LARGE_GUILD" { return 1 }
+    }
+    chosen ?? 0
 }
 
 priv fn take_out(mut list: Vec<Community>, id: str) {
