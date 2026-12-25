@@ -106,6 +106,7 @@ fn messages_go_one_at_a_time_and_a_retry_is_the_same_message() {
 #[test]
 fn a_message_that_failed_can_go_back_to_the_field() {
     let mut rt = start("chat-writing");
+    press(&mut rt, "step-back");
     press(&mut rt, "take-back");
     assert_eq!(
         field(&rt),
@@ -255,4 +256,24 @@ fn a_message_that_failed_waits_for_the_edit_to_end() {
     press(&mut rt, "step-back");
     press(&mut rt, "take-back");
     assert_eq!(field(&rt), "Oi");
+}
+
+#[test]
+fn a_message_that_failed_does_not_join_the_answer_to_another() {
+    let mut rt = start("chat-mine");
+    press(&mut rt, "more-3");
+    press(&mut rt, "answer");
+    rt.paste("Valeu");
+    key(&mut rt, Key::Enter, false);
+    finish(&mut rt, Err(offline()));
+    press(&mut rt, "more-5");
+    press(&mut rt, "answer");
+    rt.paste("Aliás");
+    settle(&mut rt);
+    press(&mut rt, "take-back");
+    assert_eq!(field(&rt), "Aliás");
+    press(&mut rt, "step-back");
+    press(&mut rt, "take-back");
+    assert_eq!(field(&rt), "Valeu\nAliás");
+    assert_eq!(compose(&rt).answer.as_ref().unwrap().id, "3");
 }

@@ -110,6 +110,10 @@ impl Compose {
         if self.edit.is_some() {
             return Some("Para voltar ao texto, termine a edição.");
         }
+        let failed = self.queue.front()?;
+        if self.answer.is_some() && self.answer != failed.answer {
+            return Some("Para voltar ao texto, cancele a resposta abaixo.");
+        }
         None
     }
 
@@ -280,9 +284,7 @@ impl State {
             words = format!("{words}\n{}", compose.text.text);
         }
         compose.text = TextEdit::new(words);
-        if compose.answer.is_none() && !gone {
-            compose.answer = out.answer;
-        }
+        compose.answer = out.answer.filter(|_| !gone);
         tx.focus_when_shown(FIELD, true);
         if let Some(channel) = self.chat.as_ref().map(|c| c.channel.clone()) {
             self.send_next(&channel);
