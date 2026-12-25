@@ -14,7 +14,8 @@ version=$(sed -n 's/^pkgver=//p' packaging/aur-bin/PKGBUILD)
 cp "$1/fluxer-red-linux-x86_64.tar.gz" "$work/aur-bin/fluxer-red-$version.tar.gz"
 chown -R builder "$work"
 
-Xvfb :9 -screen 0 1280x800x24 &
+# Without -noreset it starts over when its last client leaves, and turns away an app that is opening.
+Xvfb :9 -screen 0 1280x800x24 -noreset &
 export DISPLAY=:9
 for recipe in aur aur-bin; do
   cd "$work/$recipe"
