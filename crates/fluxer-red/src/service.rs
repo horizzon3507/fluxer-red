@@ -14,8 +14,8 @@ use std::{
 };
 
 use fluxer_red_net::{
-    Ask, Attachment, Draft, Emoji, End, Focus, Handoff, HandoffStatus, Instance, NetError, News,
-    Notice, Pace, RoomNews, Secret, Transfer, Watch,
+    Ask, Asset, Attachment, Draft, Emoji, End, Focus, Handoff, HandoffStatus, Instance, NetError,
+    News, Notice, Pace, RoomNews, Secret, Transfer, Watch,
 };
 use rune::{
     credentials::Credentials,
@@ -58,6 +58,10 @@ pub enum FileNews {
     Moved,
     Picture {
         id: String,
+        image: Option<Image>,
+    },
+    Asset {
+        asset: Asset,
         image: Option<Image>,
     },
     /// Files of this machine, for a message to this channel, and why some aren't there.
@@ -241,6 +245,15 @@ impl Service {
                 .file(|server| server.image(&token, &url, width))
                 .and_then(decode);
             files(FileNews::Picture { id, image });
+        });
+    }
+
+    /// Reads a community icon or user avatar from the media CDN and decodes it.
+    pub fn asset(&self, asset: Asset) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("asset", move || {
+            let image = work.file(|server| server.asset(&asset)).and_then(decode);
+            files(FileNews::Asset { asset, image });
         });
     }
 

@@ -1,5 +1,6 @@
 use fluxer_red_net::{
-    Ask, Channel, Community, Directory, Message, NetError, Page, Person, RoomNews, Secret, User,
+    Ask, Asset, Channel, Community, Directory, Message, NetError, Page, Person, RoomNews, Secret,
+    User,
 };
 use jiff::tz::TimeZone;
 use rune::{
@@ -10,6 +11,7 @@ use rune_kit::{CopyButtonState, Kit, shell::is_sidebar_toggle};
 
 use crate::{
     alerts::Alerts,
+    avatars::{self, Avatars},
     chat::{self, Chat, find_channel},
     compose::{self, Desk},
     home::{self, Home},
@@ -29,6 +31,7 @@ pub struct State {
     pub people: People,
     pub alerts: Alerts,
     pub pictures: Pictures,
+    pub avatars: Avatars,
     pub zone: TimeZone,
     pub copied: CopyButtonState,
     seq: Seq,
@@ -46,6 +49,7 @@ impl State {
             people: People::new(),
             alerts: Alerts::default(),
             pictures: Pictures::default(),
+            avatars: Avatars::default(),
             zone: TimeZone::system(),
             copied: CopyButtonState::new(),
             seq: Seq::new(),
@@ -68,6 +72,7 @@ impl State {
         if let Event::Answer(attempt, Answer::Members(list)) = event {
             if matches!(&self.session, Session::SignedIn { attempt: a, .. } if *a == attempt) {
                 self.people.on(list);
+                self.show_avatars();
             }
             return;
         }
@@ -81,6 +86,7 @@ impl State {
             self.desk = Desk::default();
             self.people.forget();
             self.alerts.forget();
+            self.avatars.forget();
         }
         for effect in effects {
             if let Effect::Open(page) = &effect {
@@ -119,6 +125,7 @@ impl State {
     /// Opens the messages of the channel on the screen, or closes them if there is none.
     pub fn follow_home(&mut self, tx: &mut Tx) {
         self.follow_people(tx);
+        self.show_avatars();
         if let (Some(service), Some(_)) = (&self.service, self.directory()) {
             service.watch(self.focus());
         }
@@ -148,6 +155,7 @@ impl State {
             self.alerts.reopen(&chat.channel);
         }
         self.note_covered();
+        self.show_avatars();
         match (&mut self.service, &self.chat) {
             (Some(service), Some(chat)) => {
                 service.open_room(chat.attempt, chat.channel.clone(), token, me);
@@ -187,6 +195,7 @@ impl State {
             chat.on(news);
             self.confirm_sent();
             self.show_pictures();
+            self.show_avatars();
             self.mark_read();
         }
     }
@@ -441,7 +450,7 @@ fn signed_in(s: &mut State, name: &str, saved: bool, link: Link) {
             id: "1".into(),
             username: "marina".into(),
             global_name: Some(name.into()),
-            avatar: None,
+            avatar: Some("ava-marina".into()),
         },
         token: Secret::new("scene"),
         saved,
@@ -451,6 +460,27 @@ fn signed_in(s: &mut State, name: &str, saved: bool, link: Link) {
         account,
         link,
     };
+    s.avatars.put(
+        Asset::Icon {
+            community: "10".into(),
+            hash: "ico-fluxer".into(),
+        },
+        avatars::sample_image([0xC8, 0x3E, 0x4D], [0x7A, 0x1F, 0x3D]),
+    );
+    s.avatars.put(
+        Asset::Avatar {
+            user: "1".into(),
+            hash: "ava-marina".into(),
+        },
+        avatars::sample_image([0xE0, 0x6C, 0x75], [0xB3, 0x42, 0x5C]),
+    );
+    s.avatars.put(
+        Asset::Avatar {
+            user: "2".into(),
+            hash: "ava-bia".into(),
+        },
+        avatars::sample_image([0x61, 0xAF, 0xEF], [0x3B, 0x6F, 0xC4]),
+    );
 }
 
 fn directory() -> Directory {
@@ -468,30 +498,31 @@ fn directory() -> Directory {
         can_write: true,
         can_delete: false,
     };
-    let direct = |id: &str, kind, people: &[&str]| Channel {
+    let direct = |id: &str, kind, people: &[(&str, &str, &str)]| Channel {
         people: people
             .iter()
-            .map(|name| Person {
-                id: (*name).into(),
+            .map(|(uid, name, avatar)| Person {
+                id: (*uid).into(),
                 name: (*name).into(),
-                avatar: String::new(),
+                avatar: (*avatar).into(),
             })
             .collect(),
         ..channel(id, kind, "", "")
     };
-    let community = |id: &str, name: &str, available, channels| Community {
+    let community = |id: &str, name: &str, icon: &str, available, channels, colors| Community {
         id: id.into(),
         name: name.into(),
-        icon: String::new(),
+        icon: icon.into(),
         available,
         channels,
-        colors: Default::default(),
+        colors,
     };
     Directory {
         communities: vec![
             community(
                 "10",
                 "Fluxer em Português",
+                "ico-fluxer",
                 true,
                 vec![
                     Channel {
@@ -507,13 +538,27 @@ fn directory() -> Directory {
                         ..channel("105", 998, "Site do Fluxer", "101")
                     },
                 ],
+                [
+                    ("1".into(), 0xE06C75),
+                    ("2".into(), 0x61AFEF),
+                    ("5".into(), 0x98C379),
+                ]
+                .into_iter()
+                .collect(),
             ),
-            community("11", "Clube do Livro", false, vec![]),
-            community("12", "Rust Brasil", true, vec![]),
+            community(
+                "11",
+                "Clube do Livro",
+                "",
+                false,
+                vec![],
+                Default::default(),
+            ),
+            community("12", "Rust Brasil", "", true, vec![], Default::default()),
         ],
         direct: vec![
-            direct("201", 3, &["caio", "Davi"]),
-            direct("200", 1, &["Bia"]),
+            direct("201", 3, &[("3", "caio", ""), ("4", "Davi", "")]),
+            direct("200", 1, &[("2", "Bia", "ava-bia")]),
         ],
     }
 }

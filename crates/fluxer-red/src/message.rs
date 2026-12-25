@@ -7,7 +7,7 @@ use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use rune::{El, Link, Span, Tx, col, el, rich, row, text};
 use rune_kit::Kit;
 
-use crate::{app::State, chat::find_channel, compose, home, pictures};
+use crate::{app::State, avatars, chat::find_channel, compose, home, pictures};
 
 pub const FACE: f32 = 36.0;
 /// Messages of the same person closer than this share a header.
@@ -60,6 +60,7 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> 
         words = words.child(answered(reply, k));
     }
     let author = display_name(&message.author);
+    let author_color = avatars::role_color(s.role_color(&message.author.id), k);
     if !goes_on {
         words = words.child(
             row()
@@ -70,7 +71,7 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> 
                     text(author.to_owned())
                         .key("author")
                         .font(k.ty.body_medium)
-                        .color(k.c.text_base)
+                        .color(author_color)
                         .truncate(),
                 )
                 .child(
@@ -105,7 +106,7 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> 
     let side = if goes_on {
         el().w(FACE).shrink_by(0.0)
     } else {
-        face(author, k)
+        avatars::face(s, avatars::person_asset(&message.author), author, FACE, k)
     };
     out.child(
         row()
@@ -123,23 +124,6 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, k: &Kit) -> 
 /// Whether a person wrote it, and not the server.
 pub fn is_normal(message: &Message) -> bool {
     matches!(message.kind, DEFAULT | REPLY)
-}
-
-fn face(name: &str, k: &Kit) -> El {
-    col()
-        .w(FACE)
-        .h(FACE)
-        .shrink_by(0.0)
-        .center()
-        .radius(FACE / 2.0)
-        .fill(k.c.bg_deep)
-        .border(1.0, k.c.border_base)
-        .a11y_hidden()
-        .child(
-            text(home::initials(name))
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        )
 }
 
 fn day(name: &str, k: &Kit) -> El {

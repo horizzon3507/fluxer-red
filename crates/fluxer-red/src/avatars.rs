@@ -1,0 +1,365 @@
+//! Community icons, user avatars, and role colors, with a bounded in-memory cache.
+
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
+
+use fluxer_red_net::{Asset, Community, MemberRow, Person, User};
+use rune::{
+    Color, El, col, el,
+    image::{Image, ImageCache, SurfaceFit},
+    text,
+};
+use rune_kit::Kit;
+
+use crate::{app::State, home, session::Session};
+
+/// Concurrent media CDN requests for icons and avatars.
+const LINES: usize = 6;
+/// Upper bounds for cached icons and avatars, across channels and communities.
+const MAX_COUNT: usize = 256;
+const MAX_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(Default)]
+pub struct Avatars {
+    all: HashMap<Asset, Slot>,
+    order: VecDeque<Asset>,
+    busy: usize,
+}
+
+enum Slot {
+    Waiting,
+    Loading,
+    Ready(Image),
+    Failed,
+}
+
+impl Avatars {
+    pub fn get(&self, asset: &Asset) -> Option<&Image> {
+        match self.all.get(asset) {
+            Some(Slot::Ready(image)) => Some(image),
+            _ => None,
+        }
+    }
+
+    pub fn put(&mut self, asset: Asset, image: Image) {
+        if !self.all.contains_key(&asset) {
+            self.order.push_back(asset.clone());
+        }
+        self.all.insert(asset, Slot::Ready(image));
+        self.trim();
+    }
+
+    pub fn forget(&mut self) {
+        self.all.clear();
+        self.order.clear();
+    }
+
+    fn trim(&mut self) {
+        while self.all.len() > MAX_COUNT || self.bytes() > MAX_BYTES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if matches!(self.all.get(&oldest), Some(Slot::Loading)) {
+                self.order.push_back(oldest);
+                break;
+            }
+            self.all.remove(&oldest);
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        self.all
+            .values()
+            .map(|slot| match slot {
+                Slot::Ready(image) => image.decoded_bytes(),
+                _ => 0,
+            })
+            .sum()
+    }
+}
+
+impl State {
+    /// Queues downloads for community icons and avatars currently reachable on the screen.
+    pub fn show_avatars(&mut self) {
+        let wanted = self.needed_assets();
+        let Some(service) = &self.service else {
+            return;
+        };
+        if !matches!(self.session, Session::SignedIn { .. }) {
+            return;
+        }
+        for asset in wanted {
+            if !self.avatars.all.contains_key(&asset) {
+                self.avatars.order.push_back(asset.clone());
+                self.avatars.all.insert(asset.clone(), Slot::Waiting);
+            }
+            if matches!(self.avatars.all.get(&asset), Some(Slot::Waiting))
+                && self.avatars.busy < LINES
+            {
+                self.avatars.all.insert(asset.clone(), Slot::Loading);
+                self.avatars.busy += 1;
+                service.asset(asset);
+            }
+        }
+        self.avatars.trim();
+    }
+
+    pub fn on_asset(&mut self, asset: Asset, image: Option<Image>) {
+        self.avatars.busy = self.avatars.busy.saturating_sub(1);
+        if let Some(slot) = self.avatars.all.get_mut(&asset) {
+            *slot = image.map_or(Slot::Failed, Slot::Ready);
+        }
+        self.avatars.trim();
+        self.show_avatars();
+    }
+
+    /// Display role color (`0xRRGGBB`) for `user_id` in the open community, or `0` for none.
+    pub fn role_color(&self, user_id: &str) -> u64 {
+        let Some(directory) = self.directory() else {
+            return 0;
+        };
+        let Some(community) = self.home.community(directory) else {
+            return 0;
+        };
+        if let Some(&color) = community.colors.get(user_id)
+            && color != 0
+        {
+            return color;
+        }
+        self.people.color_of(user_id)
+    }
+
+    fn needed_assets(&self) -> Vec<Asset> {
+        let mut out = Vec::new();
+        if let Session::SignedIn { account, .. } = &self.session
+            && let Some(asset) = account_asset(&account.user)
+        {
+            out.push(asset);
+        }
+        let open_community = self.directory().and_then(|d| self.home.community(d));
+        if let Some(directory) = self.directory() {
+            for community in &directory.communities {
+                if let Some(asset) = community_asset(community) {
+                    out.push(asset);
+                }
+            }
+            for channel in &directory.direct {
+                for person in &channel.people {
+                    if let Some(asset) = person_asset(person) {
+                        out.push(asset);
+                    }
+                }
+            }
+        }
+        if let Some(chat) = &self.chat
+            && let Some(page) = chat.page()
+        {
+            for message in &page.messages {
+                if let Some(asset) = person_asset(&message.author) {
+                    out.push(asset);
+                }
+            }
+        }
+        if let Some(community) = open_community {
+            for row in self.people.rows() {
+                if let Some(asset) = member_asset(&community.id, row) {
+                    out.push(asset);
+                }
+            }
+        }
+        out
+    }
+}
+
+pub fn community_asset(community: &Community) -> Option<Asset> {
+    (!community.icon.is_empty()).then(|| Asset::Icon {
+        community: community.id.clone(),
+        hash: community.icon.clone(),
+    })
+}
+
+pub fn account_asset(user: &User) -> Option<Asset> {
+    user.avatar
+        .as_deref()
+        .filter(|h| !h.is_empty())
+        .map(|hash| Asset::Avatar {
+            user: user.id.clone(),
+            hash: hash.to_owned(),
+        })
+}
+
+pub fn person_asset(person: &Person) -> Option<Asset> {
+    (!person.avatar.is_empty()).then(|| Asset::Avatar {
+        user: person.id.clone(),
+        hash: person.avatar.clone(),
+    })
+}
+
+pub fn member_asset(community_id: &str, row: &MemberRow) -> Option<Asset> {
+    if !row.guild_avatar.is_empty() && !community_id.is_empty() {
+        Some(Asset::MemberAvatar {
+            community: community_id.to_owned(),
+            user: row.id.clone(),
+            hash: row.guild_avatar.clone(),
+        })
+    } else if !row.avatar.is_empty() {
+        Some(Asset::Avatar {
+            user: row.id.clone(),
+            hash: row.avatar.clone(),
+        })
+    } else {
+        None
+    }
+}
+
+/// Renders a circular user avatar, falling back to initials when no image is ready.
+pub fn face(s: &State, asset: Option<Asset>, name: &str, size: f32, k: &Kit) -> El {
+    let radius = size / 2.0;
+    if let Some(asset) = asset
+        && let Some(image) = s.avatars.get(&asset)
+    {
+        return el()
+            .w(size)
+            .h(size)
+            .shrink_by(0.0)
+            .radius(radius)
+            .pixels_fit(image.pixels(), SurfaceFit::Fill)
+            .a11y_hidden();
+    }
+    let font = if size <= 20.0 {
+        k.ty.caption()
+    } else if size <= 28.0 {
+        k.ty.small_medium
+    } else {
+        k.ty.ui_medium
+    };
+    let letters = if size <= 20.0 {
+        home::initials(name).chars().take(1).collect()
+    } else {
+        home::initials(name)
+    };
+    col()
+        .w(size)
+        .h(size)
+        .shrink_by(0.0)
+        .center()
+        .radius(radius)
+        .fill(k.c.bg_deep)
+        .border(1.0, k.c.border_base)
+        .a11y_hidden()
+        .child(text(letters).font(font).color(k.c.text_base))
+}
+
+/// Renders a community icon image if cached, or `None` so the rail tile falls back to initials.
+pub fn tile_icon(s: &State, community: &Community, k: &Kit) -> Option<El> {
+    let asset = community_asset(community)?;
+    let image = s.avatars.get(&asset)?;
+    Some(
+        el().w_full()
+            .h_full()
+            .radius(k.radius.md)
+            .pixels_fit(image.pixels(), SurfaceFit::Fill)
+            .a11y_hidden(),
+    )
+}
+
+/// Converts a Fluxer role color (`0xRRGGBB`) to a theme-readable `Color`.
+pub fn role_color(rgb: u64, k: &Kit) -> Color {
+    if rgb == 0 || rgb > 0xFF_FFFF {
+        return k.c.text_base;
+    }
+    let color = Color::srgb(rgb as u32);
+    let bg_l = k.c.bg_base.to_oklab()[0];
+    let fg_l = color.to_oklab()[0];
+    if bg_l < 0.5 && fg_l < 0.45 {
+        color.mix(k.c.text_base, 0.45)
+    } else if bg_l >= 0.5 && fg_l > 0.72 {
+        color.mix(k.c.text_base, 0.40)
+    } else {
+        color
+    }
+}
+
+/// Creates a crisp procedural badge image for headless scenes and tests.
+pub fn sample_image(top: [u8; 3], bottom: [u8; 3]) -> Image {
+    let side = 32u32;
+    let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        let t = y as f32 / (side - 1) as f32;
+        let mix = |a: u8, b: u8| ((a as f32) * (1.0 - t) + (b as f32) * t).round() as u8;
+        let (r, g, b) = (
+            mix(top[0], bottom[0]),
+            mix(top[1], bottom[1]),
+            mix(top[2], bottom[2]),
+        );
+        for x in 0..side {
+            let dx = x as f32 - 15.5;
+            let dy = y as f32 - 15.5;
+            let highlight = if dx * dx + dy * dy < 64.0 { 24 } else { 0 };
+            rgba.extend_from_slice(&[
+                r.saturating_add(highlight),
+                g.saturating_add(highlight),
+                b.saturating_add(highlight),
+                255,
+            ]);
+        }
+    }
+    let cache = ImageCache::new(Arc::new(|| {}));
+    cache.rgba(side, side, rgba)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn role_color_falls_back_to_text_base_and_stays_readable_in_both_themes() {
+        let dark = Kit::neutral(true);
+        let light = Kit::neutral(false);
+        assert_eq!(role_color(0, &dark), dark.c.text_base);
+        assert_eq!(role_color(0, &light), light.c.text_base);
+
+        // A very dark role color is lifted on a dark background.
+        let near_black = role_color(0x101010, &dark);
+        assert!(near_black.to_oklab()[0] > Color::srgb(0x101010).to_oklab()[0]);
+
+        // A very bright role color is darkened on a light background.
+        let near_white = role_color(0xF5F5DC, &light);
+        assert!(near_white.to_oklab()[0] < Color::srgb(0xF5F5DC).to_oklab()[0]);
+
+        // A mid-tone role color keeps its exact RGB in both themes.
+        assert_eq!(role_color(0xE06C75, &dark), Color::srgb(0xE06C75));
+        assert_eq!(role_color(0xE06C75, &light), Color::srgb(0xE06C75));
+    }
+
+    #[test]
+    fn cache_evicts_oldest_entries_when_full() {
+        let mut cache = Avatars::default();
+        for i in 0..(MAX_COUNT + 10) {
+            let asset = Asset::Avatar {
+                user: i.to_string(),
+                hash: "h".into(),
+            };
+            cache.put(asset, sample_image([0xE0, 0x6C, 0x75], [0x61, 0xAF, 0xEF]));
+        }
+        assert!(cache.all.len() <= MAX_COUNT);
+        assert!(
+            cache
+                .get(&Asset::Avatar {
+                    user: "0".into(),
+                    hash: "h".into(),
+                })
+                .is_none()
+        );
+        assert!(
+            cache
+                .get(&Asset::Avatar {
+                    user: (MAX_COUNT + 9).to_string(),
+                    hash: "h".into(),
+                })
+                .is_some()
+        );
+    }
+}
