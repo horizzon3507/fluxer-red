@@ -144,6 +144,9 @@ impl Compose {
     fn end_edit(&mut self) {
         if let Some(edit) = self.edit.take() {
             self.text = TextEdit::new(edit.kept);
+            if self.trouble == Some(Trouble::Editing) {
+                self.trouble = None;
+            }
         }
     }
 }

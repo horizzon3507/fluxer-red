@@ -369,5 +369,6 @@ fn an_image_is_pasted_and_an_edit_takes_no_files() {
     rt.update(move |s, _| assert!(s.paste(&alone)));
     assert_eq!(compose(&rt).trouble, Some(Trouble::Editing));
     key(&mut rt, Key::Escape, false);
+    assert_eq!(compose(&rt).trouble, None);
     assert_eq!(names(&compose(&rt).files), ["imagem.png"]);
 }
