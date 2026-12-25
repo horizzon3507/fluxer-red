@@ -34,6 +34,8 @@ fn main() {
         if let Err(error) = rune_notify::register(&Identity::new(APP_ID, "Fluxo")) {
             eprintln!("fluxo: can't set up notifications: {error}");
         }
+        // On Linux, one posted before this is done is lost.
+        rune_notify::prepare();
         let clicks = handle.clone();
         rune_notify::on_click(move |click: Click| {
             match click.activation_token() {
