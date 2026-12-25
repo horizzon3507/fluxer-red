@@ -76,12 +76,15 @@ test "a new session fills what was missed or starts over" {
     assert room.more
 }
 
-test "a reply shows what it answers until that is deleted" {
+test "a reply follows what it answers until that is deleted" {
     let room = new_room("7")
     let answer = wire("12", "sim").replace("\"type\":0", "\"type\":19,\"referenced_message\":${wire("11", "**vem** <@5>")}")
     put_newest(mut room, "[$answer]", 50)?
     let text = if room.messages[0].reply is Some(of) { of.text.clone() } else { "" }
     assert text == "vem @…"
+    assert hear(mut room, "MESSAGE_UPDATE", wire("11", "*vai*"))?
+    let edited = if room.messages[0].reply is Some(of) { of.text.clone() } else { "" }
+    assert edited == "vai"
     assert hear(mut room, "MESSAGE_DELETE", "{\"id\":\"11\",\"channel_id\":\"7\"}")?
     let id = if room.messages[0].reply is Some(of) { of.id.clone() } else { "?" }
     assert id == ""
