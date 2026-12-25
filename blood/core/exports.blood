@@ -17,3 +17,86 @@ pub fn read_envelope_abi(frame: [u8], mut numbers: [u64], mut name: [u8]) -> i64
     let _ = std.slice.copy_bytes(mut name, event)
     event.len().to_i64()
 }
+
+priv const GATEWAY: std.hot.BoxKey<Gateway> = std.hot.box_key<Gateway>()
+
+/// Makes a gateway that any thread can use, one at a time. Returns 0 if there is no room.
+/// `fluxo_gateway_drop` frees it.
+@export("fluxo_gateway_new")
+pub fn gateway_new_abi() -> u64 {
+    match std.hot.try_box_new_shared_with_key<Gateway>(new_gateway(), GATEWAY) {
+        .Ok(handle) => handle
+        .Err(_) => 0
+    }
+}
+
+@export("fluxo_gateway_drop")
+pub fn gateway_drop_abi(handle: u64) {
+    let _ = std.hot.try_box_drop<Gateway>(handle)
+}
+
+/// Handles a frame and writes the heartbeat interval of a Hello to `interval`.
+/// Returns the step's number, -1 for text that isn't UTF-8 or -2 for a bad frame.
+@export("fluxo_gateway_receive")
+pub fn gateway_receive_abi(handle: u64, frame: [u8], mut interval: [u64]) -> i64 {
+    let step = std.hot.with_box_mut<Gateway, Result<Step, i64>>(handle, |mut g: Gateway| -> Result<Step, i64> {
+        try { .Ok(receive(mut g, frame)?) } catch {
+            std.Malformed { .. } => .Err(-1)
+            std.json.Bad { .. } => .Err(-2)
+        }
+    })
+    match step {
+        .Err(code) => code
+        .Ok(.Idle) => 0
+        .Ok(.Hello(every)) => {
+            interval[0] = every
+            1
+        }
+        .Ok(.Beat) => 2
+        .Ok(.Reconnect) => 3
+        .Ok(.Lost) => 4
+        .Ok(.Ready) => 5
+        .Ok(.Resumed) => 6
+        .Ok(.Event) => 7
+    }
+}
+
+/// Writes the first message for a connection to `out`. Returns the whole
+/// length, and writes nothing when it is more than `out` holds.
+/// Returns -1 if `token` or `os` isn't UTF-8.
+@export("fluxo_gateway_hail")
+pub fn gateway_hail_abi(handle: u64, token: [u8], os: [u8], mut out: [u8]) -> i64 {
+    let text = try { (std.bytes.to_str(token)?, std.bytes.to_str(os)?) } catch {
+        std.Malformed { .. } => return -1
+    }
+    let message = std.hot.with_box_mut<Gateway, str>(handle, |mut g: Gateway| -> str {
+        hail(g, text.0, text.1)
+    })
+    write_whole(message, mut out)
+}
+
+/// Writes a heartbeat to `out`. Returns its length, or 0 if the last one was never answered.
+@export("fluxo_gateway_beat")
+pub fn gateway_beat_abi(handle: u64, asked: bool, mut out: [u8]) -> i64 {
+    let message = std.hot.with_box_mut<Gateway, str>(handle, |mut g: Gateway| -> str {
+        if g.waiting && !asked { "" } else { beat(mut g) }
+    })
+    write_whole(message, mut out)
+}
+
+/// Returns 0 to connect again, 1 if the token is no good or 2 if the app is too old.
+@export("fluxo_gateway_close")
+pub fn gateway_close_abi(handle: u64, code: u64) -> i64 {
+    let after = std.hot.with_box_mut<Gateway, Close>(handle, |mut g: Gateway| -> Close { close(mut g, code) })
+    match after {
+        .Retry => 0
+        .SignedOut => 1
+        .Outdated => 2
+    }
+}
+
+priv fn write_whole(message: str, mut out: [u8]) -> i64 {
+    let bytes = std.bytes.of_str(message)
+    if bytes.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, bytes) }
+    bytes.len().to_i64()
+}
