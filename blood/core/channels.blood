@@ -46,6 +46,13 @@ priv struct WireChannel {
 @derive(std.Json)
 priv struct ChannelFrame { priv d: WireChannel }
 
+/// All a deletion is sure to have. A channel the account can no longer view comes without its type.
+@derive(std.Json)
+priv struct GoneChannel { priv id: str }
+
+@derive(std.Json)
+priv struct GoneFrame { priv d: GoneChannel }
+
 @derive(std.Json)
 priv struct ChannelBulk { priv guild_id: str, priv channels: Vec<WireChannel> }
 
@@ -75,13 +82,18 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
     } else if at is Some(i) {
         people = list[i].people.clone()
     }
+    let last = (wire.last_message_id ?? "").clone()
+    // An update can carry an older message than the one already seen.
+    if at is Some(i) {
+        if compare_ids(last, list[i].last) == .Less { last = list[i].last.clone() }
+    }
     let channel = Channel {
         id: wire.id.clone()
         kind: wire.kind
         name: (wire.name ?? "").trim().clone()
         parent: (wire.parent_id ?? "").clone()
         position: wire.position ?? 0
-        last: (wire.last_message_id ?? "").clone()
+        last: move last
         url: (wire.url ?? "").clone()
         people: move people
     }
@@ -90,17 +102,23 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
 
 /// Applies one event about a channel. Returns false for an event that changes nothing here.
 pub fn update_channels(mut directory: Directory, event: str, frame: str) -> bool fails { std.json.Bad } {
-    if event == "CHANNEL_CREATE" || event == "CHANNEL_UPDATE" || event == "CHANNEL_DELETE" {
+    if event == "CHANNEL_DELETE" {
+        let gone = std.json.decode<GoneFrame>(frame)?
+        for community in mut directory.communities {
+            community.channels.retain(|c: Channel| -> bool { c.id != gone.d.id })
+        }
+        directory.direct.retain(|c: Channel| -> bool { c.id != gone.d.id })
+        true
+    } else if event == "CHANNEL_CREATE" || event == "CHANNEL_UPDATE" {
         let changed = std.json.decode<ChannelFrame>(frame)?
-        let gone = event == "CHANNEL_DELETE"
         if changed.d.guild_id is Some(guild) {
             if find(directory.communities, guild) is Some(at) {
-                change(mut directory.communities[at].channels, changed.d, gone)
+                put_channel(mut directory.communities[at].channels, changed.d)
                 return true
             }
             return false
         }
-        change(mut directory.direct, changed.d, gone)
+        put_channel(mut directory.direct, changed.d)
         true
     } else if event == "CHANNEL_UPDATE_BULK" {
         let bulk = std.json.decode<ChannelBulkFrame>(frame)?
@@ -186,14 +204,6 @@ priv fn has_category(list: Vec<Channel>, id: str) -> bool {
 /// IDs are decimal numbers, so a longer one is newer.
 priv fn compare_ids(a: str, b: str) -> std.Ordering {
     if a.len != b.len { a.len.cmp(b.len) } else { a.cmp(b) }
-}
-
-priv fn change(mut list: Vec<Channel>, wire: WireChannel, gone: bool) {
-    if gone {
-        list.retain(|c: Channel| -> bool { c.id != wire.id })
-    } else {
-        put_channel(mut list, wire)
-    }
 }
 
 priv fn person(user: WireUser) -> Person {

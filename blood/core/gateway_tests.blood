@@ -63,7 +63,7 @@ test "channels come in the order the app shows them" {
     assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"guilds\":[{\"id\":\"1\",\"channels\":[{\"id\":\"20\",\"type\":4,\"position\":1},{\"id\":\"21\",\"type\":2,\"parent_id\":\"20\",\"position\":0},{\"id\":\"22\",\"type\":0,\"parent_id\":\"20\",\"position\":1},{\"id\":\"9\",\"type\":0,\"position\":5},{\"id\":\"10\",\"type\":5,\"position\":5},{\"id\":\"23\",\"type\":0,\"parent_id\":\"99\",\"position\":6},{\"id\":\"24\",\"type\":13}]}]}}")? == .Ready
     assert ids(arranged(g.directory).communities[0].channels) == "9 10 23 20 22 21 "
     assert receive(mut g, b"{\"op\":0,\"s\":2,\"t\":\"CHANNEL_UPDATE_BULK\",\"d\":{\"guild_id\":\"1\",\"channels\":[{\"id\":\"9\",\"type\":0,\"position\":7}]}}")? == .Directory
-    assert receive(mut g, b"{\"op\":0,\"s\":3,\"t\":\"CHANNEL_DELETE\",\"d\":{\"id\":\"20\",\"type\":4,\"guild_id\":\"1\"}}")? == .Directory
+    assert receive(mut g, b"{\"op\":0,\"s\":3,\"t\":\"CHANNEL_DELETE\",\"d\":{\"id\":\"20\",\"guild_id\":\"1\"}}")? == .Directory
     assert ids(arranged(g.directory).communities[0].channels) == "22 10 23 9 21 "
     assert receive(mut g, b"{\"op\":0,\"s\":4,\"t\":\"CHANNEL_CREATE\",\"d\":{\"id\":\"30\",\"type\":0,\"guild_id\":\"7\"}}")? == .Event
 }
@@ -81,4 +81,7 @@ test "a message moves its conversation to the top" {
     assert receive(mut g, b"{\"op\":0,\"s\":5,\"t\":\"CHANNEL_UPDATE\",\"d\":{\"id\":\"6\",\"type\":3,\"name\":\"Viagem\"}}")? == .Directory
     assert g.directory.direct[1].name == "Viagem"
     assert g.directory.direct[1].people.len() == 2
+    assert receive(mut g, b"{\"op\":0,\"s\":6,\"t\":\"MESSAGE_CREATE\",\"d\":{\"id\":\"103\",\"channel_id\":\"6\"}}")? == .Directory
+    assert receive(mut g, b"{\"op\":0,\"s\":7,\"t\":\"CHANNEL_UPDATE\",\"d\":{\"id\":\"6\",\"type\":3,\"name\":\"Praia\",\"last_message_id\":\"100\"}}")? == .Directory
+    assert ids(arranged(g.directory).direct) == "6 5 "
 }
