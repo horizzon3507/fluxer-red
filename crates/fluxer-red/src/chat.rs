@@ -6,7 +6,8 @@ use fluxer_red_net::{
     Ask, Block, BlockKind, Channel, Directory, Message, NetError, Page, Person, Reaction, Reply,
     RoomNews, Run, RunKind,
 };
-use rune::{El, GrowthSpec, ScrollSpec, Tx, col, machine::Attempt, row, text};
+use jiff::Timestamp;
+use rune::{El, GrowthSpec, ScrollSpec, Tx, col, machine::Attempt, memo, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::{alerts::compare, app::State, compose, login, message};
@@ -168,6 +169,7 @@ pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
         Loaded::Ready { page, .. } => page,
     };
     let stale = matches!(chat.page, Loaded::Ready { stale: true, .. });
+    let today = Timestamp::now().to_zoned_datetime(s.zone.clone()).date();
     let kit = k.clone();
     let field = compose::view(s, chat, &name, k);
     let (id, channel) = (chat.channel.clone(), chat.channel.clone());
@@ -201,7 +203,7 @@ pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
                     return top(s, &name, &kit);
                 };
                 let before = i.checked_sub(2).and_then(|i| list.get(i));
-                message::view(s, message, before, &kit)
+                message::view(s, message, before, today, &kit)
             },
         )
         .on_visible_rows(|s: &mut State, rows| {
@@ -283,22 +285,25 @@ fn messages(s: &State) -> &[Message] {
 /// What is above the first message.
 fn top(s: &State, name: &str, k: &Kit) -> El {
     let more = s.chat.as_ref().and_then(Chat::page).is_some_and(|p| p.more);
-    let place = col()
-        .w_full()
-        .items_center()
-        .px(16.0)
-        .py(16.0)
-        .no_scroll_anchor();
-    if s.chat.as_ref().is_some_and(|c| c.older == Older::Failed) {
-        return place
-            .gap(8.0)
-            .child(note("Não deu para buscar as mensagens anteriores.", k))
-            .child(again("older", |s| _ = s.ask_older(true), k));
-    }
-    if more {
-        return place.child(login::busy("Carregando mensagens anteriores…", k));
-    }
-    place.child(note(&format!("Este é o começo de {name}."), k))
+    let failed = s.chat.as_ref().is_some_and(|c| c.older == Older::Failed);
+    memo("top", (name, more, failed), || {
+        let place = col()
+            .w_full()
+            .items_center()
+            .px(16.0)
+            .py(16.0)
+            .no_scroll_anchor();
+        if failed {
+            return place
+                .gap(8.0)
+                .child(note("Não deu para buscar as mensagens anteriores.", k))
+                .child(again("older", |s| _ = s.ask_older(true), k));
+        }
+        if more {
+            return place.child(login::busy("Carregando mensagens anteriores…", k));
+        }
+        place.child(note(&format!("Este é o começo de {name}."), k))
+    })
 }
 
 fn note(words: &str, k: &Kit) -> El {

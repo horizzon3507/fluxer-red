@@ -35,7 +35,7 @@ pub enum Step {
     Members,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 pub struct Community {
     pub id: String,
     /// Empty when the server never said it, as for one that is down since the start.
@@ -46,7 +46,7 @@ pub struct Community {
     pub channels: Vec<Channel>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 pub struct Channel {
     pub id: String,
     pub kind: u64,
@@ -84,14 +84,14 @@ pub struct Notice {
     pub text: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
 pub struct Person {
     pub id: String,
     pub name: String,
 }
 
 /// Every place the account can open, in the order to show it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Deserialize)]
 pub struct Directory {
     pub communities: Vec<Community>,
     pub direct: Vec<Channel>,

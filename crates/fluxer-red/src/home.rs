@@ -1,9 +1,13 @@
 //! The communities, their channels and the direct messages.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, hash_map::DefaultHasher},
+    hash::{Hash, Hasher},
+    time::Duration,
+};
 
 use fluxer_red_net::{Channel, Community, Directory};
-use rune::{Cx, El, ScrollSpec, Tx, col, row, text};
+use rune::{Cx, El, ScrollSpec, Tx, col, memo, row, text};
 use rune_kit::{
     Button, ButtonVariant, Kit,
     shell::{
@@ -158,42 +162,52 @@ pub fn view(
 }
 
 fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> El {
-    let direct = tile(
-        "direct",
-        "Mensagens diretas",
-        open.is_none(),
-        true,
-        s.unread(&directory.direct),
-        None,
-        k,
-    );
-    let tiles = directory.communities.iter().map(|c| {
-        let name = place_name(Some(c));
-        let selected = open.is_some_and(|open| open.id == c.id);
-        tile(
-            &format!("community-{}", c.id),
-            name,
-            selected,
-            c.available,
-            s.unread(&c.channels),
-            Some(c.id.clone()),
+    let mut h = DefaultHasher::new();
+    open.map(|c| c.id.as_str()).hash(&mut h);
+    s.unread(&directory.direct).hash(&mut h);
+    for c in &directory.communities {
+        c.id.hash(&mut h);
+        c.name.hash(&mut h);
+        c.available.hash(&mut h);
+        s.unread(&c.channels).hash(&mut h);
+    }
+    memo("rail", h.finish(), || {
+        let direct = tile(
+            "direct",
+            "Mensagens diretas",
+            open.is_none(),
+            true,
+            s.unread(&directory.direct),
+            None,
             k,
-        )
-    });
-    col()
-        .key("rail")
-        .w(RAIL)
-        .h_full()
-        .shrink_by(0.0)
-        .scroll(ScrollSpec::default())
-        .role("list")
-        .label("Comunidades")
-        .focus_group()
-        .items_center()
-        .gap(8.0)
-        .py(8.0)
-        .child(direct)
-        .children(tiles)
+        );
+        let tiles = directory.communities.iter().map(|c| {
+            let name = place_name(Some(c));
+            let selected = open.is_some_and(|open| open.id == c.id);
+            tile(
+                &format!("community-{}", c.id),
+                name,
+                selected,
+                c.available,
+                s.unread(&c.channels),
+                Some(c.id.clone()),
+                k,
+            )
+        });
+        col()
+            .w(RAIL)
+            .h_full()
+            .shrink_by(0.0)
+            .scroll(ScrollSpec::default())
+            .role("list")
+            .label("Comunidades")
+            .focus_group()
+            .items_center()
+            .gap(8.0)
+            .py(8.0)
+            .child(direct)
+            .children(tiles)
+    })
 }
 
 fn tile(
@@ -282,81 +296,96 @@ fn channels(
     k: &Kit,
 ) -> El {
     let list = community.map_or(&directory.direct, |c| &c.channels);
-    let mut side = Sidebar::new().label("Canais").header(
-        SidebarHeader::new(place_name(community))
-            .build(k)
-            .key("place"),
-    );
-    for channel in list {
-        let name = channel_name(channel, community.is_some());
-        side = side.child(if channel.kind == CATEGORY {
-            SidebarHeader::new(name)
-                .build(k)
-                .key(format!("category-{}", channel.id))
-        } else {
-            let (id, url) = (channel.id.clone(), channel.url.clone());
-            let place = community.map(|c| c.id.clone());
-            let link = channel.kind == LINK;
-            let mut item = SidebarRow::new(name)
-                .selected(open.is_some_and(|open| open.id == channel.id))
-                .on_select(move |s: &mut State, tx: &mut Tx| {
-                    if !link {
-                        s.home.open(place.clone(), id.clone());
-                        s.follow_home(tx);
-                    } else if url.starts_with("https://") || url.starts_with("http://") {
-                        let _ = tx.open_url(&url);
-                    }
-                });
-            if channel.kind == VOICE {
-                item = item.detail("voz");
-            } else if link {
-                item = item.detail("link");
-            }
-            let (unread, mentions) = s.unread([channel]);
-            if mentions > 0 {
-                item = item.badge(count(mentions));
-            } else if unread {
-                item = item.status(RowStatus::Unread);
-            }
-            if unread {
-                item = item.title_style(k.ty.ui_medium);
-            }
-            let item = item
-                .build(k)
-                .key(format!("channel-{}", channel.id))
-                .focus_ring(2.0, -2.0, k.c.border_focus);
-            // The arrow keys open what they land on, which must not start the browser.
-            if link { item.no_focus_follows() } else { item }
-        });
+    let mut h = DefaultHasher::new();
+    community.map(|c| (&c.id, &c.name)).hash(&mut h);
+    open.map(|c| c.id.as_str()).hash(&mut h);
+    online.hash(&mut h);
+    account.user.display_name().hash(&mut h);
+    for ch in list {
+        ch.id.hash(&mut h);
+        ch.kind.hash(&mut h);
+        ch.name.hash(&mut h);
+        ch.url.hash(&mut h);
+        ch.people.hash(&mut h);
+        s.unread([ch]).hash(&mut h);
     }
-    if !online {
-        side = side.footer(login::busy("Reconectando…", k).key("reconnecting"));
-    }
-    side.footer(
-        row()
-            .key("account")
-            .w_full()
-            .items_center()
-            .gap(8.0)
-            .pl(8.0)
-            .child(
-                text(account.user.display_name().to_owned())
-                    .key("name")
-                    .font(k.ty.ui)
-                    .color(k.c.text_muted)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate(),
-            )
-            .child(
-                Button::new("Sair")
-                    .variant(ButtonVariant::Ghost)
-                    .on_press(|s: &mut State, tx: &mut Tx| s.on(Event::SignOut, tx))
+    memo("sidebar", h.finish(), || {
+        let mut side = Sidebar::new().label("Canais").header(
+            SidebarHeader::new(place_name(community))
+                .build(k)
+                .key("place"),
+        );
+        for channel in list {
+            let name = channel_name(channel, community.is_some());
+            side = side.child(if channel.kind == CATEGORY {
+                SidebarHeader::new(name)
                     .build(k)
-                    .key("sign-out"),
-            ),
-    )
-    .build(k)
+                    .key(format!("category-{}", channel.id))
+            } else {
+                let (id, url) = (channel.id.clone(), channel.url.clone());
+                let place = community.map(|c| c.id.clone());
+                let link = channel.kind == LINK;
+                let mut item = SidebarRow::new(name)
+                    .selected(open.is_some_and(|open| open.id == channel.id))
+                    .on_select(move |s: &mut State, tx: &mut Tx| {
+                        if !link {
+                            s.home.open(place.clone(), id.clone());
+                            s.follow_home(tx);
+                        } else if url.starts_with("https://") || url.starts_with("http://") {
+                            let _ = tx.open_url(&url);
+                        }
+                    });
+                if channel.kind == VOICE {
+                    item = item.detail("voz");
+                } else if link {
+                    item = item.detail("link");
+                }
+                let (unread, mentions) = s.unread([channel]);
+                if mentions > 0 {
+                    item = item.badge(count(mentions));
+                } else if unread {
+                    item = item.status(RowStatus::Unread);
+                }
+                if unread {
+                    item = item.title_style(k.ty.ui_medium);
+                }
+                let item = item
+                    .build(k)
+                    .key(format!("channel-{}", channel.id))
+                    .focus_ring(2.0, -2.0, k.c.border_focus);
+                // The arrow keys open what they land on, which must not start the browser.
+                if link { item.no_focus_follows() } else { item }
+            });
+        }
+        if !online {
+            side = side.footer(login::busy("Reconectando…", k).key("reconnecting"));
+        }
+        side.footer(
+            row()
+                .key("account")
+                .w_full()
+                .items_center()
+                .gap(8.0)
+                .pl(8.0)
+                .child(
+                    text(account.user.display_name().to_owned())
+                        .key("name")
+                        .font(k.ty.ui)
+                        .color(k.c.text_muted)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(
+                    Button::new("Sair")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State, tx: &mut Tx| s.on(Event::SignOut, tx))
+                        .build(k)
+                        .key("sign-out"),
+                ),
+        )
+        .build(k)
+    })
 }
 
 /// Whether the app can show what is in this channel.

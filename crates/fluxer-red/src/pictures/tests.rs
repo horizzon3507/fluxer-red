@@ -85,7 +85,7 @@ fn an_image_opens_from_the_keyboard() {
         .pictures
         .all
         .iter()
-        .find(|(_, picture)| matches!(picture, Picture::Ready(_)))
+        .find(|(_, picture)| matches!(picture, Picture::Ready(..)))
         .map(|(id, _)| format!("file-{id}"))
         .unwrap();
     let mut rt = rune::Runtime::new(state, spec.view, (800.0, 600.0), rune::Env::new(true, 1.0));
