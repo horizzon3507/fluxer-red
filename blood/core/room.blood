@@ -140,8 +140,8 @@ pub fn update_room(mut room: Room, frame: [u8]) -> bool fails { std.Malformed, s
         if event == "MESSAGE_UPDATE" { return false }
         let at = room.messages.len()
         while at > 0 && compare_ids(id, room.messages[at - 1].id) == .Less { at -= 1 }
-        // It belongs to a page that isn't here yet.
-        if at == 0 && room.more { return false }
+        // It belongs to a page that isn't here yet. With nothing here, the new one is where pages start.
+        if at == 0 && room.more && room.messages.len() > 0 { return false }
         try { room.messages.insert(at, read_message(wire.d))? } catch { std.NotFound { .. } => return false }
         true
     } else if event == "MESSAGE_DELETE" {

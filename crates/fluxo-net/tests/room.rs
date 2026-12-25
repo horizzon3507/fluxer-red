@@ -117,3 +117,19 @@ fn an_empty_channel_answers_too() {
     bench.asks.send(Ask::Older).unwrap();
     assert_eq!(bench.next(), RoomNews::Older(Page::default()));
 }
+
+#[test]
+fn older_messages_come_after_every_loaded_one_is_deleted() {
+    let bench = Bench::open(Mock::start(), "102");
+    let ids: Vec<String> = bench.page().messages.into_iter().map(|m| m.id).collect();
+    for id in &ids {
+        bench.mock.delete("102", id);
+    }
+    let body = json!({ "ids": ids, "channel_id": "102" });
+    let frame = json!({ "op": 0, "s": 1, "t": "MESSAGE_DELETE_BULK", "d": body });
+    bench.asks.send(Ask::Frame(frame.to_string())).unwrap();
+    let page = bench.page();
+    assert_eq!((page.messages.len(), page.more), (0, true));
+    bench.asks.send(Ask::Older).unwrap();
+    assert_eq!(bench.page().messages.len(), 50);
+}

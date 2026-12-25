@@ -53,6 +53,16 @@ test "events add, change and remove messages" {
     assert listed(room) == "12 "
 }
 
+test "an emptied room still takes new messages and older ones" {
+    let room = new_room("7")
+    put_newest(mut room, page(["12", "11"]), 2)?
+    assert hear(mut room, "MESSAGE_DELETE_BULK", "{\"ids\":[\"11\",\"12\"],\"channel_id\":\"7\"}")?
+    assert room.more
+    assert hear(mut room, "MESSAGE_CREATE", wire("13", "oi"))?
+    put_older(mut room, page(["10"]), 2)?
+    assert listed(room) == "10 13 "
+}
+
 test "a new session fills what was missed or starts over" {
     let room = new_room("7")
     put_newest(mut room, page(["13", "11"]), 2)?

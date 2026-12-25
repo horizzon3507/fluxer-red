@@ -69,19 +69,27 @@ impl Instance {
                     },
                 },
                 Ask::Older => {
-                    let first = room.read()?.messages.first().map(|m| m.id.clone());
-                    let Some(first) = first else {
-                        tell(RoomNews::Older(room.read()?));
+                    let page = room.read()?;
+                    let first = page.messages.first().map(|m| m.id.clone());
+                    if first.is_none() && !page.more {
+                        tell(RoomNews::Older(page));
                         next = reader.next();
                         continue;
-                    };
-                    match reader.page(Some(&first)) {
+                    }
+                    match reader.page(first.as_deref()) {
                         None => return Ok(()),
                         Some(Err(error)) => tell(RoomNews::OlderFailed(error)),
-                        Some(Ok(page)) => match room.put_older(&page, PAGE) {
-                            Ok(()) => tell(RoomNews::Older(room.read()?)),
-                            Err(error) => tell(RoomNews::OlderFailed(bad(error)?)),
-                        },
+                        Some(Ok(page)) => {
+                            // With every message deleted, the ones from before are now the newest.
+                            let put = match first {
+                                Some(_) => room.put_older(&page, PAGE),
+                                None => room.put_newest(&page, PAGE),
+                            };
+                            match put {
+                                Ok(()) => tell(RoomNews::Older(room.read()?)),
+                                Err(error) => tell(RoomNews::OlderFailed(bad(error)?)),
+                            }
+                        }
                     }
                 }
                 Ask::Frame(frame) => match room.receive(&frame) {
