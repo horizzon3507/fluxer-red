@@ -1,6 +1,6 @@
 //! Who is signed in, and how the app gets there.
 
-use fluxo_net::{Directory, Secret, User};
+use fluxo_net::{Directory, Members, Secret, User};
 use rune::machine::{Attempt, Effects, Seq};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,6 +82,7 @@ pub enum Answer {
     SignedIn(Account),
     Failed(Problem),
     Live(Directory),
+    Members(Members),
     Down,
     Outdated,
 }
@@ -180,7 +181,9 @@ impl Session {
                 problem: Some(problem),
             },
             // These only come once signed in.
-            Answer::Live(_) | Answer::Down | Answer::Outdated => return effects,
+            Answer::Live(_) | Answer::Members(_) | Answer::Down | Answer::Outdated => {
+                return effects;
+            }
         };
         effects
     }

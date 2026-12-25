@@ -14,8 +14,8 @@ use std::{
 };
 
 use fluxo_net::{
-    Ask, Attachment, Draft, Emoji, End, Handoff, HandoffStatus, Instance, NetError, News, Notice,
-    Pace, RoomNews, Secret, Transfer, Watch,
+    Ask, Attachment, Draft, Emoji, End, Focus, Handoff, HandoffStatus, Instance, NetError, News,
+    Notice, Pace, RoomNews, Secret, Transfer, Watch,
 };
 use rune::{
     credentials::Credentials,
@@ -103,7 +103,7 @@ pub struct Service {
     /// Dropping it cancels the login in progress.
     login: Option<Sender<()>>,
     /// Dropping it closes the live connection.
-    live: Option<Sender<Option<String>>>,
+    live: Option<Sender<Focus>>,
     /// A channel and the last message read in it. Dropping it ends the thread that tells the server.
     marks: Option<Sender<(String, String)>>,
     /// Work that has to end before the app does.
@@ -196,11 +196,11 @@ impl Service {
         }));
     }
 
-    /// Says which community is open, so the server sends everything that happens in it.
-    pub fn watch(&self, community: Option<String>) {
+    /// Says what is open, so the server sends everything that happens in it.
+    pub fn watch(&self, focus: Focus) {
         if let Some(live) = &self.live {
             // It fails when the connection ended for good.
-            let _ = live.send(community);
+            let _ = live.send(focus);
         }
     }
 
@@ -506,6 +506,7 @@ impl Work {
                 Ok(instance) => {
                     let mut tell = |news| match news {
                         News::Live(directory) => show(Answer::Live(directory)),
+                        News::Members(list) => show(Answer::Members(list)),
                         News::Down => show(Answer::Down),
                         News::Up => self.ask_room(Ask::Refresh),
                         News::Notice(notice) => notify(notice),

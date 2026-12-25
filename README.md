@@ -1,6 +1,6 @@
 # Fluxo
 
-Um cliente multiplataforma para o [Fluxer](https://fluxer.com), não oficial. Em desenvolvimento: por enquanto ele entra na sua conta e mostra as comunidades, os canais e as mensagens, que chegam ao vivo. Dá para escrever, ver imagens e mandar arquivos, e ele avisa do que você não leu.
+Um cliente multiplataforma para o [Fluxer](https://fluxer.com), não oficial. Em desenvolvimento: por enquanto ele entra na sua conta e mostra as comunidades, os canais e as mensagens, que chegam ao vivo. Dá para escrever, ver imagens e mandar arquivos, e ele avisa do que você não leu. Também mostra reações, quem está digitando e quem está no canal.
 
 | Pasta | O que tem |
 |---|---|
@@ -44,6 +44,13 @@ Para ver uma mensagem chegar ao vivo, entre no app e mande uma pela instância l
 ```sh
 curl http://127.0.0.1:4780/api/v1/channels/102/messages -H "Authorization: flx_mock_1" \
   -d '{"content": "Oi, **Marina**", "author": {"id": "2", "username": "bia", "global_name": "Bia"}}'
+```
+
+Para mudar quem aparece na lista de pessoas, ou o status de alguém:
+
+```sh
+curl -X PUT http://127.0.0.1:4780/api/v1/people/2 -H "Authorization: flx_mock_1" \
+  -d '{"name": "Bia", "status": "dnd"}'
 ```
 
 Licença: [AGPL-3.0-or-later](LICENSE).

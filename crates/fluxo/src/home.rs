@@ -15,7 +15,7 @@ use rune_kit::{
 use crate::{
     alerts::count,
     app::State,
-    chat, login,
+    chat, login, people,
     session::{Account, Event},
 };
 
@@ -113,17 +113,39 @@ pub fn view(
                     s, account, directory, community, channel, online, k,
                 )),
         );
-    let page = main(s, account, community, channel, k);
-    SplitView::new(page)
+    // The list of channels can be closed, but it doesn't have to for the other list to fit.
+    let narrow = cx.window_width() < 860.0;
+    let listed = channel.is_some_and(|c| people::has_list(c, community.is_some()));
+    let mut toolbar = Toolbar::new().title(title);
+    if listed {
+        toolbar = toolbar.trailing(people::button(s, narrow, k));
+    }
+    let page = if listed && s.people.covers() {
+        people::view(s, k)
+    } else {
+        main(s, account, community, channel, k)
+    };
+    let mut split = SplitView::new(page);
+    if listed && !s.people.covers() {
+        split = split.inspector(
+            &s.people.pane,
+            |s: &mut State| &mut s.people.pane,
+            people::view(s, k),
+        );
+    }
+    split
         .sidebar(&s.home.pane, |s: &mut State| &mut s.home.pane, side)
-        .toolbar(Toolbar::new().title(title))
+        .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .main_min_width(260.0)
         .sidebar_toggle(SidebarToggle::new().labels("Mostrar a lista", "Esconder a lista"))
         .sidebar_peek(SidebarPeek::new().toggle_delay(NO_HOVER))
         .reduced_motion(cx.is_reduced_motion())
-        .region_labels("Comunidades e canais", "Detalhes")
-        .grip_labels("Mudar a largura da lista", "Mudar a largura dos detalhes")
+        .region_labels("Comunidades e canais", "Quem está aqui")
+        .grip_labels(
+            "Mudar a largura da lista",
+            "Mudar a largura da lista de pessoas",
+        )
         .build(k)
 }
 

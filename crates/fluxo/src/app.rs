@@ -14,6 +14,7 @@ use crate::{
     compose::{self, Desk},
     home::{self, Home},
     login,
+    people::{self, People},
     pictures::{self, Pictures},
     service::{Service, Write},
     session::{Account, Answer, Effect, Event, Link, Problem, Session},
@@ -25,6 +26,7 @@ pub struct State {
     /// The open channel, if there is one with messages.
     pub chat: Option<Chat>,
     pub desk: Desk,
+    pub people: People,
     pub alerts: Alerts,
     pub pictures: Pictures,
     pub zone: TimeZone,
@@ -41,6 +43,7 @@ impl State {
             home: Home::new(),
             chat: None,
             desk: Desk::default(),
+            people: People::new(),
             alerts: Alerts::default(),
             pictures: Pictures::default(),
             zone: TimeZone::system(),
@@ -62,6 +65,12 @@ impl State {
     }
 
     pub fn on(&mut self, event: Event, tx: &mut Tx) {
+        if let Event::Answer(attempt, Answer::Members(list)) = event {
+            if matches!(&self.session, Session::SignedIn { attempt: a, .. } if *a == attempt) {
+                self.people.on(list);
+            }
+            return;
+        }
         if let (Event::Answer(_, Answer::Down), Some(chat)) = (&event, &mut self.chat) {
             chat.fresh = false;
             chat.covers = None;
@@ -70,6 +79,7 @@ impl State {
         if !matches!(self.session, Session::SignedIn { .. }) {
             self.home.forget();
             self.desk = Desk::default();
+            self.people.forget();
             self.alerts.forget();
         }
         for effect in effects {
@@ -108,9 +118,9 @@ impl State {
 
     /// Opens the messages of the channel on the screen, or closes them if there is none.
     pub fn follow_home(&mut self, tx: &mut Tx) {
-        if let (Some(service), Some(directory)) = (&self.service, self.directory()) {
-            let community = self.home.community(directory);
-            service.watch(community.map(|c| c.id.clone()));
+        self.follow_people(tx);
+        if let (Some(service), Some(_)) = (&self.service, self.directory()) {
+            service.watch(self.focus());
         }
         let open = self
             .directory()
@@ -241,7 +251,8 @@ pub fn spec() -> AppSpec<State> {
         on_key: Some(on_key),
         poll: Some(|s, clock, _| {
             let typing = s.poll_typing(clock);
-            s.copied.poll(clock) || typing
+            let people = s.people.poll(clock);
+            s.copied.poll(clock) || typing || people
         }),
         scenes: &[
             ("signed-out", |_| {}),
@@ -316,6 +327,16 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
                 compose::sample_typing(s);
+            }),
+            ("chat-people", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                people::sample(s, false);
+            }),
+            ("people-narrow", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                people::sample(s, true);
             }),
             ("chat-deleting", |s| {
                 in_channel(s);
@@ -513,7 +534,8 @@ mod tests {
             set(&mut state);
             let rt = runtime(state);
             let Some(([x, y, w, h], _)) = rt.presented("card") else {
-                assert!(rt.presented("page").is_some(), "{name}: nothing is drawn");
+                let page = rt.presented("page").or_else(|| rt.presented("people"));
+                assert!(page.is_some(), "{name}: nothing is drawn");
                 continue;
             };
             assert!(
