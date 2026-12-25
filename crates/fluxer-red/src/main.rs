@@ -74,7 +74,9 @@ fn main() {
         );
         let handle = handle.clone();
         app.update(move |s, tx| {
-            let address = std::env::var("FLUXER_RED_INSTANCE").unwrap_or_else(|_| INSTANCE.into());
+            let address = std::env::var("FLUXER_RED_INSTANCE")
+                .or_else(|_| std::env::var("FLUXO_INSTANCE"))
+                .unwrap_or_else(|_| INSTANCE.into());
             let report = Arc::new(move |attempt, answer| {
                 answers.update(move |s: &mut app::State, tx| {
                     s.on(Event::Answer(attempt, answer), tx);
