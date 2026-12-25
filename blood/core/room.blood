@@ -19,6 +19,8 @@ pub struct Room {
 @derive(std.Json)
 pub struct Message {
     pub id: str
+    /// Empty unless the server echoed what the sender put on the request.
+    pub nonce: str
     pub kind: u64
     pub author: Person
     /// When it was sent, as ISO 8601.
@@ -102,6 +104,7 @@ priv struct WireMessage {
     priv content: Option<str>
     priv timestamp: str
     priv edited_timestamp: Option<str>
+    priv nonce: Option<std.json.Value>
     priv mentions: Option<Vec<WireUser>>
     priv users: Option<Vec<WireUser>>
     priv attachments: Option<Vec<WireFile>>
@@ -214,8 +217,10 @@ pub fn update_room(mut room: Room, frame: [u8]) -> bool fails { std.Malformed, s
         if find_message(room.messages, id) is Some(at) {
             // The event is the same for everyone, so it doesn't say which reactions are the account's.
             let reactions = room.messages[at].reactions.clone()
+            let nonce = room.messages[at].nonce.clone()
             room.messages[at] = read_message(wire.d)
             room.messages[at].reactions = move reactions
+            if room.messages[at].nonce == "" { room.messages[at].nonce = move nonce }
             return true
         }
         if event == "MESSAGE_UPDATE" { return quoted }
@@ -344,6 +349,7 @@ priv fn read_message(wire: WireMessage) -> Message {
     }
     Message {
         id: wire.id.clone()
+        nonce: read_nonce(wire.nonce)
         kind: wire.r#type
         author: person(wire.author)
         time: wire.timestamp.clone()
@@ -402,6 +408,14 @@ priv fn read_people(list: Option<Vec<WireUser>>) -> Vec<Person> {
         for i in 0..users.len() { people.push(person(users[i])) }
     }
     people
+}
+
+/// The API accepts either a string or a number; Fluxo only sends strings.
+priv fn read_nonce(raw: Option<std.json.Value>) -> str {
+    match raw {
+        .Some(.Str { value }) => value.clone()
+        _ => ""
+    }
 }
 
 priv fn find_message(list: Vec<Message>, id: str) -> Option<u64> {

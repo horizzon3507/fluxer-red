@@ -185,6 +185,7 @@ impl State {
                 }
             }
             chat.on(news);
+            self.confirm_sent();
             self.show_pictures();
             self.mark_read();
         }

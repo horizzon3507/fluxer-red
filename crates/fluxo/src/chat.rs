@@ -354,6 +354,7 @@ pub fn find_channel<'a>(
 pub fn sample(id: &str, words: &str) -> Message {
     Message {
         id: id.into(),
+        nonce: String::new(),
         kind: 0,
         author: person("2", "Bia"),
         time: "2026-12-20T12:00:00.000Z".into(),

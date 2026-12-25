@@ -19,6 +19,9 @@ pub struct Page {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Message {
     pub id: String,
+    /// Empty unless the server echoed what the sender put on the request.
+    #[serde(default)]
+    pub nonce: String,
     pub kind: u64,
     pub author: Person,
     /// When it was sent, as ISO 8601.
