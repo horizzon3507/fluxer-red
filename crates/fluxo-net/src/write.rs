@@ -56,6 +56,14 @@ impl Instance {
         let gone = json!({ "id": id, "channel_id": channel });
         Ok(frame("MESSAGE_DELETE", &gone))
     }
+
+    /// Marks the channel read up to a message. The live connection tells every session about it.
+    pub fn mark_read(&self, token: &Secret, channel: &str, id: &str) -> Result<(), NetError> {
+        let url = self.url(&format!("/channels/{channel}/messages/{id}/ack"));
+        let body = json!({});
+        self.http
+            .empty(Method::POST, &url, Some(token), Some(&body))
+    }
 }
 
 fn frame(event: &str, data: &Value) -> String {
