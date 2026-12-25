@@ -7,7 +7,7 @@ use fluxo_net::{
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, machine::Attempt, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
-use crate::{app::State, compose, login, message};
+use crate::{alerts::compare, app::State, compose, login, message};
 
 /// How close to the first message the next page starts to load.
 const NEAR: usize = 8;
@@ -24,7 +24,8 @@ pub struct Chat {
     pub at_end: bool,
     /// The page has everything up to now, as far as the app knows.
     pub fresh: bool,
-    /// The newest message a fresh page covers, even if it was deleted. Set when the page is asked for.
+    /// The newest message a fresh page has or had, as it can be deleted. None until a page is asked
+    /// for with the connection up.
     pub covers: Option<String>,
     /// Messages with their spoilers open.
     pub revealed: Vec<String>,
@@ -75,7 +76,14 @@ impl Chat {
 
     pub fn on(&mut self, news: RoomNews) {
         match news {
-            RoomNews::Page(page) => self.page = Loaded::Ready { page, stale: false },
+            RoomNews::Page(page) => {
+                if let (Some(covers), Some(last)) = (&mut self.covers, page.messages.last())
+                    && compare(&last.id, covers).is_gt()
+                {
+                    covers.clone_from(&last.id);
+                }
+                self.page = Loaded::Ready { page, stale: false };
+            }
             RoomNews::Older(page) => {
                 self.older = Older::Idle;
                 let stale = matches!(self.page, Loaded::Ready { stale: true, .. });

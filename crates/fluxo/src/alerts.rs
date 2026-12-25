@@ -76,8 +76,7 @@ impl State {
             })
     }
 
-    /// Remembers what the page being asked for will have. Messages after it are only read when they
-    /// are in the page.
+    /// Remembers what the page being asked for will have. The page adds the messages after it.
     pub fn note_covered(&mut self) {
         if !self.online() {
             return;
@@ -109,14 +108,11 @@ impl State {
         if !self.online() || !self.sees(&channel.id) {
             return None;
         }
-        let last = chat.page().and_then(|page| page.messages.last());
-        let last = last.map_or("", |message| &message.id);
-        let covers = chat.covers.as_deref().unwrap_or_default();
-        let newest = if compare(last, covers).is_gt() {
-            last
-        } else {
-            covers
-        };
+        let newest = chat.covers.as_deref()?;
+        // Telling of an older message would clear the mentions after it.
+        if compare(newest, &channel.last).is_lt() {
+            return None;
+        }
         let new = compare(newest, &channel.seen).is_gt() || channel.mentions > 0;
         let (channel, newest) = (channel.id.clone(), newest.to_owned());
         let marked = self.alerts.marked.get(&channel);
@@ -213,7 +209,7 @@ impl State {
 }
 
 /// Orders IDs, which are numbers without leading zeros. An empty one is before all others.
-fn compare(a: &str, b: &str) -> Ordering {
+pub fn compare(a: &str, b: &str) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }
 

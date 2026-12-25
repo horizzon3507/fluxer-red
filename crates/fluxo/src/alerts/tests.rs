@@ -99,8 +99,23 @@ fn a_message_the_page_does_not_have_yet_is_not_read() {
     let mut rt = reading("98", "97");
     rt.update(|s, _| live(s, vec![channel("200", "99", "97")]));
     tell(&mut rt, page(&["98"]));
-    assert_eq!(marked(&rt), Some("98"));
+    assert_eq!(marked(&rt), None);
     tell(&mut rt, page(&["98", "99"]));
+    assert_eq!(marked(&rt), Some("99"));
+}
+
+#[test]
+fn a_message_deleted_out_of_sight_does_not_keep_the_channel_unread() {
+    let mut rt = reading("98", "98");
+    tell(&mut rt, page(&["98"]));
+    rt.update(|s, _| {
+        s.set_focused(false);
+        live(s, vec![channel("200", "99", "98")]);
+    });
+    tell(&mut rt, page(&["98", "99"]));
+    tell(&mut rt, page(&["98"]));
+    assert_eq!(marked(&rt), Some("98"));
+    rt.update(|s, _| s.set_focused(true));
     assert_eq!(marked(&rt), Some("99"));
 }
 
