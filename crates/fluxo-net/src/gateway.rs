@@ -77,9 +77,10 @@ impl Instance {
     ) -> Result<End, CoreError> {
         let mut gateway = Gateway::new()?;
         let mut wait = pace.0;
+        let mut address = self.gateway().to_owned();
         loop {
             let start = Instant::now();
-            let (code, why) = match self.connection(&mut gateway, token, stop, tell)? {
+            let (code, why) = match connection(&address, &mut gateway, token, stop, tell)? {
                 Outcome::Stopped => return Ok(End::Stopped),
                 Outcome::Dropped { code, why } => (code, why),
             };
@@ -102,109 +103,113 @@ impl Instance {
                 return Ok(End::Stopped);
             }
             wait = (wait * 2).min(LONGEST_WAIT);
+            // The gateway may have moved. If the instance can't say, the last address stays.
+            if let Ok(now) = self.rediscover() {
+                address = now.gateway().to_owned();
+            }
         }
     }
+}
 
-    /// One connection, from start to end. Only a bug in the core is an error.
-    fn connection(
-        &self,
-        gateway: &mut Gateway,
-        token: &Secret,
-        stop: &Receiver<()>,
-        tell: &mut dyn FnMut(News),
-    ) -> Result<Outcome, CoreError> {
-        let dropped = |error: Error| Outcome::Dropped {
-            code: None,
-            why: error.to_string(),
-        };
-        let (mut socket, clock) = match open(self.gateway()) {
-            Ok(open) => open,
-            Err(error) => return Ok(dropped(error)),
-        };
-        let mut interval = None;
-        // Until Hello, this is when to give up. After it, when to send a heartbeat.
-        let mut due = Instant::now() + PATIENCE;
-        loop {
-            if stop.try_recv() == Err(TryRecvError::Disconnected) {
-                goodbye(&mut socket);
-                return Ok(Outcome::Stopped);
+/// One connection, from start to end. Only a bug in the core is an error.
+fn connection(
+    address: &str,
+    gateway: &mut Gateway,
+    token: &Secret,
+    stop: &Receiver<()>,
+    tell: &mut dyn FnMut(News),
+) -> Result<Outcome, CoreError> {
+    let dropped = |error: Error| Outcome::Dropped {
+        code: None,
+        why: error.to_string(),
+    };
+    let (mut socket, clock) = match open(address) {
+        Ok(open) => open,
+        Err(error) => return Ok(dropped(error)),
+    };
+    let mut interval = None;
+    // Until Hello, this is when to give up. After it, when to send a heartbeat.
+    let mut due = Instant::now() + PATIENCE;
+    loop {
+        if stop.try_recv() == Err(TryRecvError::Disconnected) {
+            goodbye(&mut socket);
+            return Ok(Outcome::Stopped);
+        }
+        let mut out = None;
+        let left = due.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            let Some(every) = interval else {
+                return Ok(Outcome::Dropped {
+                    code: None,
+                    why: "the server never said hello".into(),
+                });
+            };
+            let Some(beat) = gateway.beat(false)? else {
+                return Ok(Outcome::Dropped {
+                    code: None,
+                    why: "the server stopped answering heartbeats".into(),
+                });
+            };
+            due = Instant::now() + every;
+            out = Some(beat);
+        } else {
+            if let Err(error) = clock.set_read_timeout(Some(left.min(TICK))) {
+                return Ok(dropped(error.into()));
             }
-            let mut out = None;
-            let left = due.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                let Some(every) = interval else {
-                    return Ok(Outcome::Dropped {
-                        code: None,
-                        why: "the server never said hello".into(),
+            let frame = match socket.read() {
+                Ok(Message::Text(text)) => text,
+                Ok(Message::Close(frame)) => {
+                    // Sends our side of the goodbye.
+                    let _ = socket.flush();
+                    let code = frame.as_ref().map(|f| f.code.into());
+                    let why = frame.map_or("closed".into(), |f| {
+                        format!("closed with {} {}", u16::from(f.code), f.reason)
                     });
-                };
-                let Some(beat) = gateway.beat(false)? else {
-                    return Ok(Outcome::Dropped {
-                        code: None,
-                        why: "the server stopped answering heartbeats".into(),
-                    });
-                };
-                due = Instant::now() + every;
-                out = Some(beat);
-            } else {
-                if let Err(error) = clock.set_read_timeout(Some(left.min(TICK))) {
-                    return Ok(dropped(error.into()));
+                    return Ok(Outcome::Dropped { code, why });
                 }
-                let frame = match socket.read() {
-                    Ok(Message::Text(text)) => text,
-                    Ok(Message::Close(frame)) => {
-                        // Sends our side of the goodbye.
-                        let _ = socket.flush();
-                        let code = frame.as_ref().map(|f| f.code.into());
-                        let why = frame.map_or("closed".into(), |f| {
-                            format!("closed with {} {}", u16::from(f.code), f.reason)
-                        });
-                        return Ok(Outcome::Dropped { code, why });
-                    }
-                    Ok(_) => continue,
-                    Err(Error::Io(error)) if is_timeout(&error) => continue,
-                    Err(error) => return Ok(dropped(error)),
-                };
-                match gateway.receive(frame.as_bytes()) {
-                    Ok(Step::Idle | Step::Event) => {}
-                    Ok(Step::Hello(every)) => {
-                        // Zero would never stop sending.
-                        let every = every.max(Duration::from_millis(20));
-                        interval = Some(every);
+                Ok(_) => continue,
+                Err(Error::Io(error)) if is_timeout(&error) => continue,
+                Err(error) => return Ok(dropped(error)),
+            };
+            match gateway.receive(frame.as_bytes()) {
+                Ok(Step::Idle | Step::Event) => {}
+                Ok(Step::Hello(every)) => {
+                    // Zero would never stop sending.
+                    let every = every.max(Duration::from_millis(20));
+                    interval = Some(every);
+                    due = Instant::now() + every;
+                    out = Some(gateway.hail(token.expose(), os())?);
+                }
+                Ok(Step::Lost) => out = Some(gateway.hail(token.expose(), os())?),
+                Ok(Step::Beat) => {
+                    out = gateway.beat(true)?;
+                    if let Some(every) = interval {
                         due = Instant::now() + every;
-                        out = Some(gateway.hail(token.expose(), os())?);
-                    }
-                    Ok(Step::Lost) => out = Some(gateway.hail(token.expose(), os())?),
-                    Ok(Step::Beat) => {
-                        out = gateway.beat(true)?;
-                        if let Some(every) = interval {
-                            due = Instant::now() + every;
-                        }
-                    }
-                    Ok(Step::Ready | Step::Resumed | Step::Communities) => {
-                        tell(News::Live(gateway.communities()?));
-                    }
-                    Ok(Step::Reconnect) => {
-                        return Ok(Outcome::Dropped {
-                            code: None,
-                            why: "the server asked for a new connection".into(),
-                        });
-                    }
-                    Err(trap @ CoreError::Trap { .. }) => return Err(trap),
-                    Err(error) => {
-                        // A new session, since a Resume would bring the same frame back.
-                        return Ok(Outcome::Dropped {
-                            code: Some(1000),
-                            why: error.to_string(),
-                        });
                     }
                 }
+                Ok(Step::Ready | Step::Resumed | Step::Communities) => {
+                    tell(News::Live(gateway.communities()?));
+                }
+                Ok(Step::Reconnect) => {
+                    return Ok(Outcome::Dropped {
+                        code: None,
+                        why: "the server asked for a new connection".into(),
+                    });
+                }
+                Err(trap @ CoreError::Trap { .. }) => return Err(trap),
+                Err(error) => {
+                    // A new session, since a Resume would bring the same frame back.
+                    return Ok(Outcome::Dropped {
+                        code: Some(1000),
+                        why: error.to_string(),
+                    });
+                }
             }
-            if let Some(message) = out
-                && let Err(error) = socket.send(Message::text(message))
-            {
-                return Ok(dropped(error));
-            }
+        }
+        if let Some(message) = out
+            && let Err(error) = socket.send(Message::text(message))
+        {
+            return Ok(dropped(error));
         }
     }
 }

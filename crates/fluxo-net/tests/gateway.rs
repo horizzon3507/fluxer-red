@@ -109,6 +109,15 @@ fn a_session_the_server_forgot_starts_over_on_the_same_connection() {
 }
 
 #[test]
+fn a_gateway_that_moved_is_found_again() {
+    let mut bench = Bench::live();
+    bench.mock.move_gateway();
+    assert_eq!(bench.next(), News::Down);
+    bench.wait_for(|m| m.seen().resumes == 1);
+    assert_eq!(bench.mock.seen().identifies, 1);
+}
+
+#[test]
 fn a_connection_that_stops_answering_is_replaced() {
     let mock = Mock::start();
     mock.set_heartbeat_interval(Duration::from_millis(50));

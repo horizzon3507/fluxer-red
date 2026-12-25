@@ -51,10 +51,9 @@ impl Mock {
         let gateway = gateway::Listener::start(state.clone());
         let thread = thread::spawn({
             let (server, state, address) = (server.clone(), state.clone(), address.clone());
-            let gateway = gateway.address().to_owned();
             move || {
                 for request in server.incoming_requests() {
-                    answer(request, &mut state.lock().unwrap(), &address, &gateway);
+                    answer(request, &mut state.lock().unwrap(), &address);
                 }
             }
         });
@@ -149,7 +148,7 @@ impl State {
     }
 }
 
-fn answer(mut request: Request, state: &mut State, address: &str, gateway: &str) {
+fn answer(mut request: Request, state: &mut State, address: &str) {
     let mut body = String::new();
     let _ = request.as_reader().read_to_string(&mut body);
     let body: Value = serde_json::from_str(&body).unwrap_or_default();
@@ -180,15 +179,7 @@ fn answer(mut request: Request, state: &mut State, address: &str, gateway: &str)
         .map(|h| h.value.to_string());
     let (status, body) = match &state.refusal {
         Some(refusal) if path.starts_with("/api/") => refusal.clone(),
-        _ => api(
-            request.method(),
-            path,
-            token,
-            &body,
-            state,
-            address,
-            gateway,
-        ),
+        _ => api(request.method(), path, token, &body, state, address),
     };
     send(request, status, "application/json", body.to_string());
 }
@@ -200,7 +191,6 @@ fn api(
     body: &Value,
     state: &mut State,
     address: &str,
-    gateway: &str,
 ) -> (u16, Value) {
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let has_secret = body["poll_secret"] == POLL_SECRET;
@@ -210,7 +200,7 @@ fn api(
             200,
             json!({ "endpoints": {
                 "api_public": format!("{address}/api"),
-                "gateway": gateway,
+                "gateway": state.gateway.url,
                 "webapp": address,
             }}),
         ),

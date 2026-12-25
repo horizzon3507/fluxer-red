@@ -25,6 +25,8 @@ use crate::Mock;
 const TICK: Duration = Duration::from_millis(5);
 
 pub(crate) struct State {
+    /// Where discovery says the gateway is.
+    pub url: String,
     sessions: HashMap<String, Session>,
     sessions_made: usize,
     guilds: Vec<Value>,
@@ -58,6 +60,7 @@ impl Default for State {
     fn default() -> Self {
         let guild = |id: &str, name: &str| json!({ "id": id, "properties": { "name": name } });
         Self {
+            url: String::new(),
             sessions: HashMap::new(),
             sessions_made: 0,
             guilds: vec![
@@ -99,6 +102,12 @@ impl Mock {
         state.gateway.cut = (state.gateway.seen.connections, code);
     }
 
+    /// Closes the gateway and opens it at another address. Sessions stay.
+    pub fn move_gateway(&mut self) {
+        let new = Listener::start(self.state.clone());
+        std::mem::replace(&mut self.gateway, new).stop();
+    }
+
     /// Forgets every session, so no client can resume.
     pub fn forget_sessions(&self) {
         self.state().gateway.sessions.clear();
@@ -122,7 +131,6 @@ impl Session {
 
 pub(crate) struct Listener {
     address: SocketAddr,
-    url: String,
     stopped: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -131,6 +139,7 @@ impl Listener {
     pub fn start(state: Arc<Mutex<crate::State>>) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("open a port");
         let address = listener.local_addr().expect("the port has an address");
+        state.lock().unwrap().gateway.url = format!("ws://{address}");
         let stopped = Arc::new(AtomicBool::new(false));
         let thread = thread::spawn({
             let stopped = stopped.clone();
@@ -153,14 +162,9 @@ impl Listener {
         });
         Self {
             address,
-            url: format!("ws://{address}"),
             stopped,
             thread: Some(thread),
         }
-    }
-
-    pub fn address(&self) -> &str {
-        &self.url
     }
 
     pub fn stop(&mut self) {
