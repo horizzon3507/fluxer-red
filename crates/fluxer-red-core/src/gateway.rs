@@ -1,7 +1,7 @@
 //! The gateway protocol. `blood/core/gateway.blood` has the rules; this owns its handle.
 
 use std::{
-    collections::HashMap,
+    collections::BTreeMap,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -52,7 +52,7 @@ pub struct Community {
     pub channels: Vec<Channel>,
     /// Each known member's display role color (`0xRRGGBB`), by user ID.
     #[serde(default)]
-    pub colors: HashMap<String, u64>,
+    pub colors: BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
