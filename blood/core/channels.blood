@@ -18,7 +18,9 @@ pub struct Channel {
     pub url: str
     /// The other people in a direct message.
     pub people: Vec<Person>
-    /// Something here is new to the account. Only a directory from `arranged` has this and `mentions`.
+    /// The last message the account read, or empty. Only a directory from `arranged` has this and the rest.
+    pub seen: str
+    /// Something here is new to the account and not muted.
     pub unread: bool
     /// How many unread messages are for the account.
     pub mentions: u64
@@ -100,6 +102,7 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
         last: move last
         url: (wire.url ?? "").clone()
         people: move people
+        seen: ""
         unread: false
         mentions: 0
     }

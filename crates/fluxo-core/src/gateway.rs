@@ -58,7 +58,9 @@ pub struct Channel {
     pub people: Vec<Person>,
     /// The newest message, or empty.
     pub last: String,
-    /// Something here is new to the account.
+    /// The last message the account read, or empty.
+    pub seen: String,
+    /// Something here is new to the account and not muted.
     pub unread: bool,
     /// How many unread messages are for the account.
     pub mentions: u64,

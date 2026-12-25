@@ -322,6 +322,7 @@ pub fn mark_channels(mut channels: Vec<Channel>, guild: str, joined: str, reads:
         // Text, announcements, and direct messages with others.
         if channel.kind != 0 && channel.kind != 5 && channel.kind != 1 && channel.kind != 3 { continue }
         let mark = reads.marks.lookup(channel.id) ?? Mark { seen: "", mentions: 0 }
+        channel.seen = mark.seen.clone()
         channel.mentions = mark.mentions
         channel.unread = !hidden
             && !is_muted(reads, guild, channel.parent, channel.id)
