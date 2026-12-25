@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use fluxo_core::{CoreError, Page, Room};
+use fluxo_core::{CoreError, Page, Person, Room};
 
 use crate::{Instance, NetError, Secret};
 
@@ -33,6 +33,8 @@ pub enum RoomNews {
     Page(Page),
     /// The same, with the answer to an `Older` in them.
     Older(Page),
+    /// Someone else is writing. The name can be empty.
+    Typing(Person),
     /// The newest messages didn't come. What is on the screen can be old.
     Failed(NetError),
     /// The answer to an `Older` that didn't work.
@@ -95,7 +97,11 @@ impl Instance {
                 }
                 Ask::Frame(frame) => match room.receive(&frame) {
                     Ok(true) => tell(RoomNews::Page(room.read()?)),
-                    Ok(false) => {}
+                    Ok(false) => {
+                        if let Some(typist) = room.typist()? {
+                            tell(RoomNews::Typing(typist));
+                        }
+                    }
                     Err(error) => eprintln!("fluxo: skipped a message event: {}", bad(error)?),
                 },
             }

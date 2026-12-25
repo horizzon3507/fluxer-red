@@ -179,3 +179,10 @@ fn a_reaction_comes_back_as_an_event() {
     assert_eq!(added["d"]["emoji"], json!({ "name": "bolo", "id": "9" }));
     assert!(react(&emoji, "1", true).is_err());
 }
+
+#[test]
+fn writing_is_told_to_the_channel() {
+    let (mock, instance, token) = open();
+    instance.typing(&token, "103").unwrap();
+    assert_eq!(mock.typed(), 1);
+}

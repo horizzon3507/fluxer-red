@@ -122,6 +122,12 @@ impl Instance {
         Ok(frame(event, &data))
     }
 
+    /// Says that the account is writing in a channel. It stands for about 10 seconds.
+    pub fn typing(&self, token: &Secret, channel: &str) -> Result<(), NetError> {
+        let url = self.url(&format!("/channels/{channel}/typing"));
+        self.http.empty(Method::POST, &url, Some(token), None)
+    }
+
     /// Marks the channel read up to a message. The live connection tells every session about it.
     pub fn mark_read(&self, token: &Secret, channel: &str, id: &str) -> Result<(), NetError> {
         let url = self.url(&format!("/channels/{channel}/messages/{id}/ack"));

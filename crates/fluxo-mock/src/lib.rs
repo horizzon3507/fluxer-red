@@ -31,6 +31,7 @@ struct State {
     /// Tokens that are signed in.
     sessions: HashSet<String>,
     tokens_made: usize,
+    typed: usize,
     refusal: Option<(u16, Value)>,
     refuses_discovery: bool,
     gateway: gateway::State,
@@ -98,6 +99,11 @@ impl Mock {
     /// How many sessions ever started.
     pub fn sessions_made(&self) -> usize {
         self.state().tokens_made
+    }
+
+    /// How many times someone said they were writing.
+    pub fn typed(&self) -> usize {
+        self.state().typed
     }
 
     /// Ends every session, as "sign out everywhere" does.
@@ -301,6 +307,22 @@ fn api(
                 }
                 (Method::Post, ["users", "@me", "attachment-token"]) => {
                     (200, json!({ "token": "pass" }))
+                }
+                // `user` isn't in the real API. It lets a test speak for someone else.
+                (Method::Post, ["channels", channel, "typing"]) => {
+                    let user = match &body["user"] {
+                        Value::Null => user(),
+                        user => user.clone(),
+                    };
+                    let typing = json!({
+                        "channel_id": channel,
+                        "user_id": user["id"],
+                        "timestamp": 1,
+                        "member": { "user": user },
+                    });
+                    state.typed += 1;
+                    state.gateway.dispatch("TYPING_START", &typing);
+                    (204, Value::Null)
                 }
                 (_, ["channels", channel, "messages", rest @ ..]) => {
                     messages::api(method, channel, rest, query, body, state)
