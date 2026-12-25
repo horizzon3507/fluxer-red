@@ -63,16 +63,21 @@ impl Instance {
 }
 
 fn is_local(address: &str) -> bool {
-    address.parse::<Uri>().is_ok_and(|uri| {
-        uri.scheme_str() == Some("http")
-            && matches!(uri.host(), Some("localhost" | "127.0.0.1" | "[::1]"))
-    })
+    address
+        .parse::<Uri>()
+        .is_ok_and(|uri| uri.scheme_str() == Some("http") && is_loopback(&uri))
+}
+
+fn is_loopback(uri: &Uri) -> bool {
+    matches!(uri.host(), Some("localhost" | "127.0.0.1" | "[::1]"))
 }
 
 fn checked(address: &str, scheme: &str, local: bool) -> Result<String, NetError> {
     let uri: Option<Uri> = address.parse().ok();
     let found = uri.as_ref().and_then(Uri::scheme_str);
     let plain = &scheme[..scheme.len() - 1];
+    // A local instance can announce other servers, and those have to be encrypted.
+    let local = local && uri.as_ref().is_some_and(is_loopback);
     // `wss` and `https` lose their last letter when they aren't encrypted.
     if found == Some(scheme) || (local && found == Some(plain)) {
         Ok(address.trim_end_matches('/').to_owned())
@@ -93,6 +98,7 @@ mod tests {
         assert!(checked("http://a.example", "https", false).is_err());
         assert!(checked("ws://a.example", "wss", false).is_err());
         assert!(checked("ws://127.0.0.1:1", "wss", true).is_ok());
+        assert!(checked("http://a.example", "https", true).is_err());
         assert!(checked("file:///etc/passwd", "https", true).is_err());
         assert!(is_local("http://127.0.0.1:8080"));
         assert!(!is_local("http://localhost.example"));
