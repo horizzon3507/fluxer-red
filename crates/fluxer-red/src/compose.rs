@@ -41,6 +41,8 @@ pub struct Desk {
     /// The message with its actions open.
     menu: Option<String>,
     deletion: Option<Deletion>,
+    /// Optimistically applied edits awaiting server confirmation, keyed by `(channel, message_id)`.
+    pending_edits: HashMap<(String, String), (String, PreviousEdit)>,
     reactions: reactions::Reactions,
     pub typing: typing::Typing,
     /// Files are being dragged over the messages.
@@ -75,9 +77,6 @@ struct Edit {
     /// What was in the field before.
     kept: String,
     phase: Phase,
-    /// Optimistically applied text while saving, and the message state to restore if refused.
-    pending: Option<String>,
-    previous: Option<PreviousEdit>,
 }
 
 struct PreviousEdit {
@@ -271,8 +270,6 @@ impl State {
                 id,
                 kept: compose.text.text.clone(),
                 phase: Phase::Idle,
-                pending: None,
-                previous: None,
             });
             compose.text = TextEdit::new(source);
             tx.focus_when_shown(FIELD, true);
@@ -342,14 +339,13 @@ impl State {
                         }
                         _ => None,
                     });
-                if let Some(compose) = self.desk.channels.get_mut(&channel)
-                    && let Some(edit) = &mut compose.edit
-                    && edit.id == id
-                {
-                    edit.pending = Some(words.clone());
-                    if edit.previous.is_none() {
-                        edit.previous = previous;
-                    }
+                if let Some(prev) = previous {
+                    let key = (channel.clone(), id.clone());
+                    self.desk
+                        .pending_edits
+                        .entry(key)
+                        .and_modify(|(pending, _)| *pending = words.clone())
+                        .or_insert((words.clone(), prev));
                 }
                 self.write(channel, Write::Edit { id, text: words });
             }
@@ -465,16 +461,15 @@ impl State {
             return;
         };
         self.desk.reactions.reapply(&chat.channel, page);
-        if let Some(compose) = self.desk.channels.get(&chat.channel)
-            && let Some(edit) = &compose.edit
-            && edit.phase == Phase::Busy
-            && let Some(words) = &edit.pending
-            && let Some(message) = page.messages.iter_mut().find(|m| m.id == edit.id)
-            && message.source != *words
-        {
-            message.source = words.clone();
-            message.edited = true;
-            message.blocks = optimistic_blocks(words);
+        for ((ch, id), (words, _)) in &self.desk.pending_edits {
+            if *ch == chat.channel
+                && let Some(message) = page.messages.iter_mut().find(|m| m.id == *id)
+                && message.source != *words
+            {
+                message.source = words.clone();
+                message.edited = true;
+                message.blocks = optimistic_blocks(words);
+            }
         }
         if let Some(deletion) = &self.desk.deletion
             && deletion.channel == chat.channel
@@ -546,25 +541,23 @@ impl State {
                 }
             }
             Write::Edit { id, text } => {
-                let mut rollback = None;
                 if let Some(compose) = compose
                     && let Some(edit) = &mut compose.edit
                     && edit.id == *id
                     && edit.phase == Phase::Busy
                 {
                     edit.phase = phase;
-                    edit.pending = None;
-                    if result.is_ok() {
-                        edit.previous = None;
-                        // What was typed while it saved is still to be saved.
-                        if tidy(&compose.text.text) == text {
-                            compose.end_edit();
-                        }
-                    } else {
-                        rollback = edit.previous.take();
+                    // What was typed while it saved is still to be saved.
+                    if result.is_ok() && tidy(&compose.text.text) == text {
+                        compose.end_edit();
                     }
                 }
-                if let Some(prev) = rollback
+                let pending = self
+                    .desk
+                    .pending_edits
+                    .remove(&(channel.to_owned(), id.clone()));
+                if result.is_err()
+                    && let Some((_, prev)) = pending
                     && let Some(chat) = &mut self.chat
                     && chat.channel == channel
                     && let Loaded::Ready { page, .. } = &mut chat.page

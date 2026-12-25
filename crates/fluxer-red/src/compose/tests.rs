@@ -736,3 +736,32 @@ fn a_deletion_hides_immediately_and_rolls_back_on_refusal() {
     assert!(rt.find("delete-now").is_some());
     assert!(rt.find("problem").is_some());
 }
+
+#[test]
+fn cancelling_edit_while_saving_still_rolls_back_on_refusal() {
+    let mut rt = start("chat-mine");
+    let before = rt.state.message("5").unwrap().clone();
+    press(&mut rt, "more-5");
+    press(&mut rt, "edit");
+    rt.paste("!");
+    key(&mut rt, Key::Enter, false);
+    assert_eq!(rt.state.message("5").unwrap().source, "Minha **mensagem**!");
+
+    // User cancels the editor while the save is still in flight.
+    key(&mut rt, Key::Escape, false);
+    assert!(compose(&rt).edit.is_none());
+
+    // Server refuses: the message still rolls back to its original content.
+    rt.update(|s, _| {
+        let write = Write::Edit {
+            id: "5".into(),
+            text: "Minha **mensagem**!".into(),
+        };
+        s.on_written("102", &write, Err(offline()));
+    });
+    settle(&mut rt);
+    let reverted = rt.state.message("5").unwrap();
+    assert_eq!(reverted.source, before.source);
+    assert_eq!(reverted.blocks, before.blocks);
+    assert_eq!(reverted.edited, before.edited);
+}
