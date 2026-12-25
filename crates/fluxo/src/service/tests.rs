@@ -94,6 +94,18 @@ fn a_failing_server_does_not_lose_the_saved_login() {
 }
 
 #[test]
+fn a_401_from_discovery_does_not_lose_the_saved_login() {
+    let mut bench = Bench::new();
+    bench.login_until_code();
+    bench.mock.settle_login("completed");
+    bench.next();
+    bench.mock.refuse_discovery(true);
+    assert_eq!(bench.restore(), Answer::Unconfirmed);
+    bench.mock.refuse_discovery(false);
+    assert!(matches!(bench.restore(), Answer::SignedIn(_)));
+}
+
+#[test]
 fn a_login_waits_out_a_failing_server() {
     let mut bench = Bench::new();
     bench.login_until_code();

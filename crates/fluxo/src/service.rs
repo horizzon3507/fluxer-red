@@ -97,7 +97,15 @@ impl Work {
             self.forget();
             return Answer::NothingSaved;
         };
-        match Instance::discover(&self.address).and_then(|i| i.me(&token)) {
+        let instance = match Instance::discover(&self.address) {
+            Ok(instance) => instance,
+            Err(error) => {
+                eprintln!("fluxo: can't confirm the saved login: {error}");
+                return Answer::Unconfirmed;
+            }
+        };
+        // Only an answer to the token itself can say that it was revoked.
+        match instance.me(&token) {
             Ok(user) => Answer::SignedIn(Account {
                 user,
                 token,

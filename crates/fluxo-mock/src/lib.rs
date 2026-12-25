@@ -27,6 +27,7 @@ struct State {
     sessions: HashSet<String>,
     tokens_made: usize,
     refusal: Option<(u16, Value)>,
+    refuses_discovery: bool,
 }
 
 struct Handoff {
@@ -100,6 +101,11 @@ impl Mock {
     /// Refuses every API request with this answer, or stops refusing.
     pub fn refuse(&self, refusal: Option<(u16, Value)>) {
         self.state().refusal = refusal;
+    }
+
+    /// Answers 401 to discovery, as a proxy with its own login does.
+    pub fn refuse_discovery(&self, refuses: bool) {
+        self.state().refuses_discovery = refuses;
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -177,6 +183,7 @@ fn api(
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let has_secret = body["poll_secret"] == POLL_SECRET;
     match (method, parts.as_slice()) {
+        (_, [".well-known", ..]) if state.refuses_discovery => (401, json!({})),
         (Method::Get, [".well-known", "fluxer"]) => (
             200,
             json!({ "endpoints": {
