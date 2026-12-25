@@ -1,0 +1,55 @@
+namespace fluxo_core
+
+/// Writes the blocks in a short form: `kind[text/style:kind>target …]`.
+priv fn sketch(source: str) -> str {
+    let out = ""
+    for block in parse_markdown(source) {
+        out.push("${block.kind}${block.level}${block.marker}[")
+        for run in block.runs {
+            out.push("${run.text}/${run.style}")
+            if run.kind != "" { out.push(":${run.kind}>${run.target}") }
+            out.push(" ")
+        }
+        out.push("]")
+    }
+    out
+}
+
+test "styles nest and stay as typed when they don't close" {
+    assert sketch("oi **a *b*** fim") == "text0[oi /0 a /1 b/3  fim/0 ]"
+    assert sketch("***a***") == "text0[a/3 ]"
+    assert sketch("__u__ ~~s~~ ||x||") == "text0[u/4  /0 s/8  /0 x/16 ]"
+    assert sketch("2 * 3 * 4 e **nada") == "text0[2 * 3 * 4 e **nada/0 ]"
+    assert sketch("nome_de_arquivo _sim_") == "text0[nome_de_arquivo /0 sim/2 ]"
+    assert sketch("\\*não\\*") == "text0[*não*/0 ]"
+    assert sketch("****") == "text0[****/0 ]"
+    assert sketch("`**a**` e ``b`c``") == "text0[**a**/32  e /0 b`c/32 ]"
+}
+
+test "mentions, emoji and links" {
+    assert sketch("<@1> <@!2> <@&3> <#4>") == "text0[/0:user>1  /0 /0:user>2  /0 /0:role>3  /0 /0:channel>4 ]"
+    assert sketch("<:oi:5><a:tchau:6> <x>") == "text0[:oi:/0:emoji>5 :tchau:/0:emoji>6  <x>/0 ]"
+    assert sketch("@everyone **@here**") == "text0[@everyone/0:everyone>  /0 @here/1:everyone> ]"
+    assert sketch("(https://a.b/c_(d)).") == "text0[(/0 https://a.b/c_(d)/0:link>https://a.b/c_(d) )./0 ]"
+    assert sketch("[**a** b](https://a.b)") == "text0[a/1:link>https://a.b  b/0:link>https://a.b ]"
+    assert sketch("[a](javascript:x) https://") == "text0[[a](javascript:x) https:///0 ]"
+    assert sketch("**https://a.b/x_y_z**") == "text0[https://a.b/x_y_z/1:link>https://a.b/x_y_z ]"
+}
+
+test "blocks take whole lines" {
+    assert sketch("# T\na\nb\n> q\n> r\n- i\n  2. j") == "heading1[T/0 ]text0[a\nb/0 ]quote0[q\nr/0 ]item0[i/0 ]item12.[j/0 ]"
+    assert sketch("a\n```rust\nlet *x*;\n```\nb") == "text0[a/0 ]code0[let *x*;/32 ]text0[b/0 ]"
+    assert sketch("```um só```") == "code0[um só/32 ]"
+    assert sketch(">>> a\nb") == "quote0[a\nb/0 ]"
+    assert sketch("-# nota\n#sem") == "small0[nota/0 ]text0[#sem/0 ]"
+    assert sketch("```nunca fecha") == "text0[```nunca fecha/0 ]"
+    assert sketch("") == ""
+}
+
+test "deep or broken text ends" {
+    let deep = ""
+    for _ in 0..2000 { deep.push("*_") }
+    deep.push("á")
+    assert parse_markdown(deep).len() == 1
+    assert plain_text(parse_markdown("**a**\n||b|| c")) == "a ▒▒▒ c"
+}
