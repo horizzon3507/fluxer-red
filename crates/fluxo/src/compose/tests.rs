@@ -239,3 +239,20 @@ fn what_is_typed_while_an_edit_saves_stays() {
     assert_eq!(field(&rt), "Minha **mensagem**!!");
     assert_eq!(compose(&rt).edit.as_ref().unwrap().phase, Phase::Idle);
 }
+
+#[test]
+fn a_message_that_failed_waits_for_the_edit_to_end() {
+    let mut rt = start("chat-mine");
+    write(&mut rt, "Oi");
+    key(&mut rt, Key::Enter, false);
+    finish(&mut rt, Err(offline()));
+    key(&mut rt, Key::Up, false);
+    rt.paste("!");
+    settle(&mut rt);
+    press(&mut rt, "take-back");
+    assert_eq!(field(&rt), "Minha **mensagem**!");
+    assert_eq!(sent(&rt), ["Oi"]);
+    press(&mut rt, "step-back");
+    press(&mut rt, "take-back");
+    assert_eq!(field(&rt), "Oi");
+}

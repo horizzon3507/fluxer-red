@@ -105,6 +105,14 @@ impl Desk {
 }
 
 impl Compose {
+    /// What has to end before the message that failed can go back to the field.
+    fn in_the_way(&self) -> Option<&'static str> {
+        if self.edit.is_some() {
+            return Some("Para voltar ao texto, termine a edição.");
+        }
+        None
+    }
+
     /// Leaves the edit and brings back what was in the field before.
     fn end_edit(&mut self) {
         if let Some(edit) = self.edit.take() {
@@ -259,7 +267,7 @@ impl State {
         let Some(compose) = self.compose() else {
             return;
         };
-        if !matches!(compose.first, Phase::Failed(_)) {
+        if !matches!(compose.first, Phase::Failed(_)) || compose.in_the_way().is_some() {
             return;
         }
         let Some(out) = compose.queue.pop_front() else {
@@ -267,7 +275,6 @@ impl State {
         };
         let gone = compose.first == Phase::Failed(Refusal::Gone);
         compose.first = Phase::Idle;
-        compose.end_edit();
         let mut words = out.draft.text;
         if !compose.text.text.trim().is_empty() {
             words = format!("{words}\n{}", compose.text.text);
@@ -528,23 +535,31 @@ pub fn outgoing(s: &State, channel: &str, i: usize, k: &Kit) -> El {
             .wrap(),
     );
     match compose.first {
-        Phase::Failed(refusal) if i == 0 => place.child(problem(&why(refusal), k)).child(
-            row()
-                .gap(8.0)
-                .child(
-                    Button::new("Tentar de novo")
-                        .on_press(|s: &mut State, _: &mut Tx| s.send_again())
-                        .build(k)
-                        .key("send-again"),
-                )
-                .child(
-                    Button::new("Voltar ao texto")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(|s: &mut State, tx: &mut Tx| s.take_back(tx))
-                        .build(k)
-                        .key("take-back"),
-                ),
-        ),
+        Phase::Failed(refusal) if i == 0 => {
+            let in_the_way = compose.in_the_way();
+            let place = place.child(problem(&why(refusal), k)).child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        Button::new("Tentar de novo")
+                            .on_press(|s: &mut State, _: &mut Tx| s.send_again())
+                            .build(k)
+                            .key("send-again"),
+                    )
+                    .child(
+                        Button::new("Voltar ao texto")
+                            .variant(ButtonVariant::Ghost)
+                            .disabled(in_the_way.is_some())
+                            .on_press(|s: &mut State, tx: &mut Tx| s.take_back(tx))
+                            .build(k)
+                            .key("take-back"),
+                    ),
+            );
+            match in_the_way {
+                Some(words) => place.child(status(words, k)),
+                None => place,
+            }
+        }
         Phase::Failed(_) => place.child(status("Esperando a mensagem anterior", k)),
         _ => place.child(status("Enviando…", k)),
     }
