@@ -80,6 +80,21 @@ impl State {
             chat.fresh = false;
             chat.covers = None;
         }
+        if let Event::Answer(attempt, Answer::Live(new_dir)) = &event
+            && let Session::SignedIn {
+                attempt: a,
+                link: Link::Live(old_dir) | Link::Lost(old_dir),
+                ..
+            } = &self.session
+            && *a == *attempt
+            && let Some(old_community) = self.home.community(old_dir)
+            && let Some(new_community) = new_dir
+                .communities
+                .iter()
+                .find(|c| c.id == old_community.id)
+        {
+            self.people.sync_colors(old_community, new_community);
+        }
         let effects = self.session.step(&mut self.seq, event);
         if !matches!(self.session, Session::SignedIn { .. }) {
             self.home.forget();

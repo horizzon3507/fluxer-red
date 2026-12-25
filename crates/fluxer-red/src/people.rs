@@ -95,6 +95,26 @@ impl People {
             .find(|r| !r.status.is_empty() && r.id == user_id)
             .map_or(0, |r| r.color)
     }
+
+    pub fn sync_colors(
+        &mut self,
+        old: &fluxer_red_net::Community,
+        new: &fluxer_red_net::Community,
+    ) {
+        let Some(list) = &mut self.list else {
+            return;
+        };
+        for row in &mut list.rows {
+            if row.status.is_empty() {
+                continue;
+            }
+            if let Some(&color) = new.colors.get(&row.id) {
+                row.color = color;
+            } else if old.colors.contains_key(&row.id) {
+                row.color = 0;
+            }
+        }
+    }
 }
 
 /// A direct message with one person has no list.

@@ -404,4 +404,28 @@ mod tests {
         let unique: HashSet<_> = wanted.iter().collect();
         assert_eq!(unique.len(), MAX_COUNT);
     }
+
+    #[test]
+    fn removing_a_role_color_in_directory_clears_cached_member_color() {
+        let mut s = State::new();
+        let old = Community {
+            id: "10".into(),
+            name: "Fluxer".into(),
+            icon: String::new(),
+            available: true,
+            channels: vec![],
+            colors: [("1".into(), 0xE06C75), ("2".into(), 0x61AFEF)]
+                .into_iter()
+                .collect(),
+        };
+        let mut new = old.clone();
+        new.colors.remove("2");
+        crate::people::sample(&mut s, false);
+        assert_eq!(s.people.color_of("2"), 0x61AFEF);
+        s.people.sync_colors(&old, &new);
+        assert_eq!(s.people.color_of("2"), 0);
+        assert_eq!(s.people.color_of("1"), 0xE06C75);
+        // Member 5 was only in people.list (not in old.colors), so its color is preserved.
+        assert_eq!(s.people.color_of("5"), 0x98C379);
+    }
 }
