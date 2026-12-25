@@ -1,6 +1,6 @@
 /// Message text as Fluxer writes it: a smaller Markdown, plus mentions and custom emoji.
 /// Anything that doesn't close stays as it was typed.
-namespace fluxo_core
+namespace fluxer_red_core
 
 /// Text that is drawn the same way from end to end.
 @derive(std.Json, Eq)

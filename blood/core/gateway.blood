@@ -1,6 +1,6 @@
 /// The gateway protocol: what each frame means, what to send back and what a close leaves behind.
 /// It does no I/O. The caller owns the socket and the clock.
-namespace fluxo_core
+namespace fluxer_red_core
 
 /// What the server can resume after the connection drops.
 pub struct Gateway {
@@ -123,6 +123,7 @@ pub fn new_gateway() -> Gateway {
 /// `now` is in milliseconds since 1970.
 pub fn receive(mut gateway: Gateway, frame: [u8], now: u64) -> Step fails { std.Malformed, std.json.Bad } {
     let envelope = read_envelope(frame)?
+    let before = gateway.reads.now
     gateway.reads.now = now
     gateway.notice = .None
     match envelope.op {
@@ -176,7 +177,7 @@ pub fn receive(mut gateway: Gateway, frame: [u8], now: u64) -> Step fails { std.
         }
         11 => {
             gateway.waiting = false
-            .Idle
+            if timeout_expired(gateway.directory.communities, before, now) { .Directory } else { .Idle }
         }
         _ => .Idle
     }
@@ -205,7 +206,7 @@ pub fn hail(gateway: Gateway, token: str, os: str) -> str {
         op: 2
         d: Identify {
             token: token.clone()
-            properties: Properties { os: os.clone(), browser: "Fluxo", device: "desktop" }
+            properties: Properties { os: os.clone(), browser: "fluxer-red", device: "desktop" }
         }
     })
 }

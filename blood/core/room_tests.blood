@@ -1,4 +1,4 @@
-namespace fluxo_core
+namespace fluxer_red_core
 
 priv fn wire(id: str, content: str) -> str {
     "{\"id\":\"$id\",\"channel_id\":\"7\",\"type\":0,\"author\":{\"id\":\"1\",\"username\":\"ana\"},\"content\":\"$content\",\"timestamp\":\"2026-08-31T09:14:02.000Z\",\"edited_timestamp\":null,\"mentions\":[],\"attachments\":[]}"

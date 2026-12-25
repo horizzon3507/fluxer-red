@@ -231,11 +231,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "fluxo"
+name = "fluxer-red"
 version = "0.1.0"
 dependencies = [
- "fluxo-mock",
- "fluxo-net",
+ "fluxer-red-mock",
+ "fluxer-red-net",
  "jiff",
  "rune",
  "rune-kit",
@@ -246,7 +246,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fluxo-core"
+name = "fluxer-red-core"
 version = "0.1.0"
 dependencies = [
  "serde",
@@ -254,7 +254,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fluxo-mock"
+name = "fluxer-red-mock"
 version = "0.1.0"
 dependencies = [
  "serde_json",
@@ -263,11 +263,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "fluxo-net"
+name = "fluxer-red-net"
 version = "0.1.0"
 dependencies = [
- "fluxo-core",
- "fluxo-mock",
+ "fluxer-red-core",
+ "fluxer-red-mock",
  "serde",
  "serde_json",
  "tungstenite",

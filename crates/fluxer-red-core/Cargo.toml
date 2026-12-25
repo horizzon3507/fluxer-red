@@ -1,0 +1,11 @@
+[package]
+name = "fluxer-red-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "fluxer-red's Blood core, linked into Rust behind a safe API"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
