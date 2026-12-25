@@ -1,4 +1,4 @@
-namespace fluxo_core
+namespace fluxer_red_core
 
 test "a session starts, beats and resumes" {
     let g = new_gateway()

@@ -13,8 +13,8 @@ on:
       - Cargo.lock
       - crates/*/build.rs
       - crates/*/Cargo.toml
-      - crates/fluxo/assets/**
-      - crates/fluxo/src/main.rs
+      - crates/fluxer-red/assets/**
+      - crates/fluxer-red/src/main.rs
 
 permissions:
   contents: read
@@ -32,7 +32,7 @@ jobs:
           - system: linux
             runner: ubuntu-24.04
             build: ./packaging/linux.sh
-            test: docker run --rm -v "$PWD:/fluxo:ro" ubuntu:24.04 /fluxo/packaging/test/linux.sh /fluxo/target/bundle
+            test: docker run --rm -v "$PWD:/fluxer-red:ro" ubuntu:24.04 /fluxer-red/packaging/test/linux.sh /fluxer-red/target/bundle
           - system: windows
             runner: windows-2025
             build: ./packaging/windows.ps1
@@ -59,7 +59,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success() || failure()
         with:
-          name: fluxo-${{ matrix.system }}
+          name: fluxer-red-${{ matrix.system }}
           path: |
             target/bundle/*.deb
             target/bundle/*.tar.gz

@@ -9,9 +9,9 @@ license = "AGPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
-fluxo-core = { path = "crates/fluxo-core" }
-fluxo-mock = { path = "crates/fluxo-mock" }
-fluxo-net = { path = "crates/fluxo-net" }
+fluxer-red-core = { path = "crates/fluxer-red-core" }
+fluxer-red-mock = { path = "crates/fluxer-red-mock" }
+fluxer-red-net = { path = "crates/fluxer-red-net" }
 # Rune is pinned to one `dev` commit (2026-12-23). That commit has no [patch.crates-io] table to repeat.
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", features = ["native-file-dialog"] }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75" }

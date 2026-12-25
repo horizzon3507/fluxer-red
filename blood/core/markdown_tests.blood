@@ -1,4 +1,4 @@
-namespace fluxo_core
+namespace fluxer_red_core
 
 /// Writes the blocks in a short form: `kind[text/style:kind>target …]`.
 priv fn sketch(source: str) -> str {

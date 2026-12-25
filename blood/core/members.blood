@@ -1,5 +1,5 @@
 /// The list of who is in a channel, as far as the app asked for it.
-namespace fluxo_core
+namespace fluxer_red_core
 
 /// A heading or a person.
 @derive(std.Json)

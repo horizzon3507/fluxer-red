@@ -1,4 +1,4 @@
-namespace fluxo_core
+namespace fluxer_red_core
 
 priv fn list_update(channel: str, groups: str, ops: str) -> str {
     "{\"op\":0,\"s\":2,\"t\":\"GUILD_MEMBER_LIST_UPDATE\",\"d\":{\"guild_id\":\"1\",\"channel_id\":\"$channel\",\"member_count\":9,\"online_count\":2,\"groups\":[$groups],\"ops\":[$ops]}}"

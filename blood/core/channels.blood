@@ -1,6 +1,6 @@
 /// The channels of each community and the direct messages, in the order the app shows them.
 /// The server only sends channels the account can view, so there are no permissions to check.
-namespace fluxo_core
+namespace fluxer_red_core
 
 /// A channel ready to be shown.
 @derive(std.Json)

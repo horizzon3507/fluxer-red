@@ -1,5 +1,5 @@
 /// The messages of one channel, from what the API lists and what the gateway sends.
-namespace fluxo_core
+namespace fluxer_red_core
 
 /// The messages without a gap between them, oldest first, up to the newest.
 pub struct Room {
@@ -410,7 +410,7 @@ priv fn read_people(list: Option<Vec<WireUser>>) -> Vec<Person> {
     people
 }
 
-/// The API accepts either a string or a number; Fluxo only sends strings.
+/// The API accepts either a string or a number; fluxer-red only sends strings.
 priv fn read_nonce(raw: Option<std.json.Value>) -> str {
     match raw {
         .Some(.Str { value }) => value.clone()

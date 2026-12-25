@@ -1,0 +1,17 @@
+[package]
+name = "fluxer-red-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "fluxer-red's HTTP and gateway client for a Fluxer instance"
+
+[dependencies]
+fluxer-red-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq = { version = "3.6", features = ["json"] }
+tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+
+[dev-dependencies]
+fluxer-red-mock.workspace = true

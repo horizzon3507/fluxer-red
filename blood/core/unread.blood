@@ -1,5 +1,5 @@
 /// What the account has read, what mentions it and what is worth a notification.
-namespace fluxo_core
+namespace fluxer_red_core
 
 /// How far the account has read in a channel.
 @derive(std.Json)

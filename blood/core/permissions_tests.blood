@@ -1,4 +1,4 @@
-namespace fluxo_core
+namespace fluxer_red_core
 
 priv fn ready_frame(body: str) -> Vec<u8> {
     std.bytes.of_str("{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"s\",\"user\":{\"id\":\"1\"},${body}}}")

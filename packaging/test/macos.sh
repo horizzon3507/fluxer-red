@@ -3,15 +3,15 @@
 set -eu
 disk=$(mktemp -d)
 hdiutil attach -nobrowse -readonly -mountpoint "$disk" "$1"/*.dmg
-cp -R "$disk/Fluxo.app" /Applications/
+cp -R "$disk/fluxer-red.app" /Applications/
 hdiutil detach "$disk"
-codesign --verify --deep --strict /Applications/Fluxo.app
+codesign --verify --deep --strict /Applications/fluxer-red.app
 
-open /Applications/Fluxo.app
+open /Applications/fluxer-red.app
 sleep 15
-pgrep -f /Applications/Fluxo.app
-pkill -f /Applications/Fluxo.app
+pgrep -f /Applications/fluxer-red.app
+pkill -f /Applications/fluxer-red.app
 sleep 2
 
-rm -r /Applications/Fluxo.app
+rm -r /Applications/fluxer-red.app
 echo "installed, opened and removed"
