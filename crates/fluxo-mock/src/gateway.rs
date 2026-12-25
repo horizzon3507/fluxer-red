@@ -145,6 +145,13 @@ impl Mock {
         std::mem::replace(&mut self.gateway, new).stop();
     }
 
+    /// Whether a session gets everything from this community.
+    pub fn has_open(&self, community: &str) -> bool {
+        let state = self.state();
+        let mut sessions = state.gateway.sessions.values();
+        sessions.any(|session| session.active.contains(community))
+    }
+
     /// Forgets every session, so no client can resume.
     pub fn forget_sessions(&self) {
         self.state().gateway.sessions.clear();

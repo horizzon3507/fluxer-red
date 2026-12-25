@@ -229,4 +229,13 @@ fn a_large_community_only_sends_everything_while_it_is_open() {
     synced();
     bench.mock.say("102", "depois");
     assert!(until("d").is_empty());
+
+    // A session that resumes keeps what it had open, even if the app closed it meanwhile.
+    open(Some("10"));
+    synced();
+    bench.mock.cut(None);
+    assert_eq!(bench.next(), News::Down);
+    open(None);
+    synced();
+    bench.wait_for(|m| !m.has_open("10"));
 }

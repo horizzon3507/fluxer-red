@@ -68,13 +68,19 @@ impl Default for Pace {
 pub struct Watch {
     changes: Receiver<Option<String>>,
     open: Option<String>,
+    /// The one the session knows of. A Resume keeps it.
+    told: Option<String>,
 }
 
 impl Watch {
     pub fn new() -> (Sender<Option<String>>, Self) {
         let (send, changes) = mpsc::channel();
-        let open = None;
-        (send, Self { changes, open })
+        let watch = Self {
+            changes,
+            open: None,
+            told: None,
+        };
+        (send, watch)
     }
 
     /// Takes in what changed. False means stop.
@@ -174,18 +180,18 @@ fn connection(
     let mut interval = None;
     // Until Hello, this is when to give up. After it, when to send a heartbeat.
     let mut due = Instant::now() + PATIENCE;
-    // The open community the server knows of, once there is a session.
-    let mut told: Option<Option<String>> = None;
+    let mut up = false;
+    // The last message about the open community may have gone down with the old connection.
+    let mut tell_again = false;
     loop {
         if !watch.catch_up() {
             goodbye(&mut socket);
             return Ok(Outcome::Stopped);
         }
-        if let Some(last) = &mut told
-            && *last != watch.open
-        {
-            let message = Gateway::subscribe(last.as_deref(), watch.open.as_deref())?;
-            last.clone_from(&watch.open);
+        if up && (tell_again || watch.told != watch.open) {
+            let message = Gateway::subscribe(watch.told.as_deref(), watch.open.as_deref())?;
+            watch.told.clone_from(&watch.open);
+            tell_again = false;
             if let Some(message) = message
                 && let Err(error) = socket.send(Message::text(message))
             {
@@ -239,7 +245,7 @@ fn connection(
                     out = Some(gateway.hail(token.expose(), os())?);
                 }
                 Ok(Step::Lost) => {
-                    told = None;
+                    up = false;
                     out = Some(gateway.hail(token.expose(), os())?);
                 }
                 Ok(Step::Beat) => {
@@ -249,8 +255,11 @@ fn connection(
                     }
                 }
                 Ok(step @ (Step::Ready | Step::Resumed | Step::Synced)) => {
+                    if step == Step::Ready {
+                        watch.told = None;
+                    }
                     if step != Step::Synced {
-                        told = Some(None);
+                        (up, tell_again) = (true, true);
                     }
                     tell(News::Live(gateway.directory()?));
                     tell(News::Up);
