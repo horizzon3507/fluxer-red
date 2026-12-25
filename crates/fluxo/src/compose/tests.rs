@@ -139,7 +139,7 @@ fn an_edit_starts_with_the_source_and_gives_the_draft_back() {
         move |s: &mut State, _: &mut Tx| {
             let write = Write::Edit {
                 id: "5".into(),
-                text: String::new(),
+                text: "Minha **mensagem**!".into(),
             };
             s.on_written("102", &write, result);
         }
@@ -219,4 +219,23 @@ fn the_first_line_keeps_its_indentation() {
     write(&mut rt, "  - um");
     key(&mut rt, Key::Enter, false);
     assert_eq!(sent(&rt), ["  - um"]);
+}
+
+#[test]
+fn what_is_typed_while_an_edit_saves_stays() {
+    let mut rt = start("chat-mine");
+    press(&mut rt, FIELD);
+    key(&mut rt, Key::Up, false);
+    rt.paste("!");
+    key(&mut rt, Key::Enter, false);
+    rt.paste("!");
+    settle(&mut rt);
+    let write = Write::Edit {
+        id: "5".into(),
+        text: "Minha **mensagem**!".into(),
+    };
+    rt.update(move |s, _| s.on_written("102", &write, Ok(())));
+    settle(&mut rt);
+    assert_eq!(field(&rt), "Minha **mensagem**!!");
+    assert_eq!(compose(&rt).edit.as_ref().unwrap().phase, Phase::Idle);
 }

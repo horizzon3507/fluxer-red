@@ -316,14 +316,15 @@ impl State {
                     }
                 }
             }
-            Write::Edit { id, .. } => {
+            Write::Edit { id, text } => {
                 if let Some(compose) = compose
                     && let Some(edit) = &mut compose.edit
                     && edit.id == *id
                     && edit.phase == Phase::Busy
                 {
                     edit.phase = phase;
-                    if result.is_ok() {
+                    // What was typed while it saved is still to be saved.
+                    if result.is_ok() && tidy(&compose.text.text) == text {
                         compose.end_edit();
                     }
                 }
