@@ -4,7 +4,7 @@ use fluxo_net::{Channel, Focus, MemberRow, Members};
 use rune::{El, GrowthSpec, Icon, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit, shell::PaneState};
 
-use crate::{app::State, chat::find_channel, home, login, message};
+use crate::{app::State, chat::find_channel, home, login, message, session::Session};
 
 static PEOPLE: Icon = Icon {
     name: "fluxo-people",
@@ -85,7 +85,7 @@ impl People {
 
 /// A direct message with one person has no list.
 pub fn has_list(channel: &Channel, in_community: bool) -> bool {
-    home::can_open(channel) && (in_community || channel.people.len() > 1)
+    home::can_open(channel) && (in_community || channel.kind == home::GROUP)
 }
 
 impl State {
@@ -200,10 +200,20 @@ pub fn view(s: &State, k: &Kit) -> El {
         .and_then(|chat| find_channel(s.directory()?, &chat.channel));
     // The server has no list for a group, but the app knows everyone in it.
     if let Some((None, group)) = channel {
-        let rows = group
+        let others = group
             .people
             .iter()
-            .map(|p| person(&p.id, message::display_name(p), None, k));
+            .map(|p| (&p.id, message::display_name(p)));
+        // The server only names the others.
+        let me = match &s.session {
+            Session::SignedIn { account, .. } => Some(&account.user),
+            _ => None,
+        };
+        let me = me.map(|user| (&user.id, user.display_name()));
+        let rows = me
+            .into_iter()
+            .chain(others)
+            .map(|(id, name)| person(id, name, None, k));
         return page.child(heading("Neste grupo", None, k)).child(
             col()
                 .key("people-rows")

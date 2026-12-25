@@ -168,3 +168,29 @@ fn a_list_opened_again_leaves_out_what_was_not_asked_for() {
     answer(&mut rt, list("102", 300, 300));
     assert_eq!(rows(&rt.state).len(), 100);
 }
+
+#[test]
+fn a_group_of_two_lists_both() {
+    let mut rt = start("chat", 1080.0);
+    rt.update(|s, tx| {
+        if let Session::SignedIn {
+            link: crate::session::Link::Live(directory),
+            ..
+        } = &mut s.session
+        {
+            let group = directory.direct.iter_mut().find(|c| c.kind == home::GROUP);
+            let group = group.unwrap();
+            group.people.truncate(1);
+            let id = group.id.clone();
+            s.go_to_channel(&id, tx);
+        }
+    });
+    settle(&mut rt);
+    press(&mut rt, "people-toggle");
+    let people = rt.elements();
+    let people = people
+        .iter()
+        .filter(|e| format!("{e:?}").contains("listitem"));
+    assert!(people.count() >= 2);
+    assert!(rt.find("person-1").is_some());
+}
