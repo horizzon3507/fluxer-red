@@ -8,7 +8,7 @@ mod typing;
 use std::collections::{HashMap, VecDeque};
 
 pub use attach::{MAX_BYTES, Trouble};
-use fluxer_red_net::{Attachment, Draft, Message, NetError, Transfer};
+use fluxer_red_net::{Attachment, Block, BlockKind, Draft, Message, NetError, Run, RunKind, Transfer};
 use jiff::Timestamp;
 pub use reactions::{sample as sample_reactions, view as reactions};
 use rune::{Color, El, Icon, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
@@ -17,7 +17,13 @@ use rune_kit::{
 };
 pub use typing::sample as sample_typing;
 
-use crate::{app::State, chat::Chat, message, service::Write, session::Session};
+use crate::{
+    app::State,
+    chat::{Chat, Loaded},
+    message,
+    service::Write,
+    session::Session,
+};
 
 const FIELD: &str = "compose";
 
@@ -35,6 +41,8 @@ pub struct Desk {
     /// The message with its actions open.
     menu: Option<String>,
     deletion: Option<Deletion>,
+    /// Optimistically applied edits awaiting server confirmation, keyed by `(channel, message_id)`.
+    pending_edits: HashMap<(String, String), (String, PreviousEdit)>,
     reactions: reactions::Reactions,
     pub typing: typing::Typing,
     /// Files are being dragged over the messages.
@@ -71,6 +79,12 @@ struct Edit {
     phase: Phase,
 }
 
+struct PreviousEdit {
+    source: String,
+    blocks: Vec<Block>,
+    edited: bool,
+}
+
 struct Outgoing {
     draft: Draft,
     answer: Option<Answer>,
@@ -80,6 +94,8 @@ struct Deletion {
     channel: String,
     id: String,
     phase: Phase,
+    /// The message optimistically hidden while the server answers, to restore if refused.
+    removed: Option<(usize, Message)>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -304,6 +320,33 @@ impl State {
             {
                 self.step_back();
             } else {
+                let previous = self
+                    .chat
+                    .as_mut()
+                    .filter(|c| c.channel == channel)
+                    .and_then(|c| match &mut c.page {
+                        Loaded::Ready { page, .. } => {
+                            let message = page.messages.iter_mut().find(|m| m.id == id)?;
+                            let prev = PreviousEdit {
+                                source: message.source.clone(),
+                                blocks: message.blocks.clone(),
+                                edited: message.edited,
+                            };
+                            message.source = words.clone();
+                            message.edited = true;
+                            message.blocks = optimistic_blocks(&words);
+                            Some(prev)
+                        }
+                        _ => None,
+                    });
+                if let Some(prev) = previous {
+                    let key = (channel.clone(), id.clone());
+                    self.desk
+                        .pending_edits
+                        .entry(key)
+                        .and_modify(|(pending, _)| *pending = words.clone())
+                        .or_insert((words.clone(), prev));
+                }
                 self.write(channel, Write::Edit { id, text: words });
             }
             return;
@@ -380,13 +423,59 @@ impl State {
     }
 
     fn delete(&mut self) {
-        if let Some(deletion) = &mut self.desk.deletion
-            && deletion.phase != Phase::Busy
-        {
+        let Some((channel, id)) = self
+            .desk
+            .deletion
+            .as_ref()
+            .filter(|d| d.phase != Phase::Busy)
+            .map(|d| (d.channel.clone(), d.id.clone()))
+        else {
+            return;
+        };
+        let removed = self
+            .chat
+            .as_mut()
+            .filter(|c| c.channel == channel)
+            .and_then(|c| match &mut c.page {
+                Loaded::Ready { page, .. } => {
+                    let pos = page.messages.iter().position(|m| m.id == id)?;
+                    Some((pos, page.messages.remove(pos)))
+                }
+                _ => None,
+            });
+        if let Some(deletion) = &mut self.desk.deletion {
             deletion.phase = Phase::Busy;
-            let id = deletion.id.clone();
-            let channel = deletion.channel.clone();
-            self.write(channel, Write::Delete { id });
+            if deletion.removed.is_none() {
+                deletion.removed = removed;
+            }
+        }
+        self.write(channel, Write::Delete { id });
+    }
+
+    /// Re-applies in-flight optimistic reactions, edits and deletes after a fresh page lands.
+    pub fn apply_pending(&mut self) {
+        let Some(chat) = &mut self.chat else {
+            return;
+        };
+        let Loaded::Ready { page, .. } = &mut chat.page else {
+            return;
+        };
+        self.desk.reactions.reapply(&chat.channel, page);
+        for ((ch, id), (words, _)) in &self.desk.pending_edits {
+            if *ch == chat.channel
+                && let Some(message) = page.messages.iter_mut().find(|m| m.id == *id)
+                && message.source != *words
+            {
+                message.source = words.clone();
+                message.edited = true;
+                message.blocks = optimistic_blocks(words);
+            }
+        }
+        if let Some(deletion) = &self.desk.deletion
+            && deletion.channel == chat.channel
+            && deletion.phase == Phase::Busy
+        {
+            page.messages.retain(|m| m.id != deletion.id);
         }
     }
 
@@ -463,20 +552,62 @@ impl State {
                         compose.end_edit();
                     }
                 }
+                let pending = self
+                    .desk
+                    .pending_edits
+                    .remove(&(channel.to_owned(), id.clone()));
+                if result.is_err()
+                    && let Some((_, prev)) = pending
+                    && let Some(chat) = &mut self.chat
+                    && chat.channel == channel
+                    && let Loaded::Ready { page, .. } = &mut chat.page
+                    && let Some(message) = page.messages.iter_mut().find(|m| m.id == *id)
+                {
+                    message.source = prev.source;
+                    message.blocks = prev.blocks;
+                    message.edited = prev.edited;
+                }
             }
-            Write::React { id, emoji, .. } => self.on_reacted(id, emoji, &result),
+            Write::React { id, emoji, .. } => self.on_reacted(channel, id, emoji, &result),
             Write::Delete { id } => {
+                let mut restore = None;
                 if let Some(deletion) = &mut self.desk.deletion
                     && deletion.id == *id
                 {
                     deletion.phase = phase;
                     if result.is_ok() {
                         self.desk.deletion = None;
+                    } else {
+                        restore = deletion.removed.take();
                     }
+                }
+                if let Some((pos, message)) = restore
+                    && let Some(chat) = &mut self.chat
+                    && chat.channel == channel
+                    && let Loaded::Ready { page, .. } = &mut chat.page
+                    && !page.messages.iter().any(|m| m.id == message.id)
+                {
+                    let at = pos.min(page.messages.len());
+                    page.messages.insert(at, message);
                 }
             }
         }
     }
+}
+
+/// Plain paragraph blocks shown immediately while an edit waits for the server's parsed update.
+fn optimistic_blocks(words: &str) -> Vec<Block> {
+    vec![Block {
+        kind: BlockKind::Text,
+        level: 0,
+        marker: String::new(),
+        runs: vec![Run {
+            kind: RunKind::Plain,
+            style: 0,
+            text: words.to_owned(),
+            target: String::new(),
+        }],
+    }]
 }
 
 /// Leaves out the blank lines around the text. The indentation of its first line means something.
@@ -808,6 +939,9 @@ pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(deletion) = &s.desk.deletion else {
         return;
     };
+    if deletion.phase == Phase::Busy {
+        return;
+    }
     let busy = deletion.phase == Phase::Busy;
     let mut body = col().w_full().padding(16.0).gap(12.0);
     if let Some(message) = s.message(&deletion.id)
@@ -869,6 +1003,7 @@ impl State {
                 channel: chat.channel.clone(),
                 id: id.to_owned(),
                 phase: Phase::Idle,
+                removed: None,
             });
         }
     }
