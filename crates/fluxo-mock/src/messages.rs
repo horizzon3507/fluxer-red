@@ -40,14 +40,14 @@ impl Default for State {
         }
         state.add("102", &caio, SAMPLE);
         let last = state.channels["102"][118].clone();
-        let mut reply = state.new("102", &bia, "Ficou *ótimo* 🎉");
+        let mut reply = state.draft("102", &bia, "Ficou *ótimo* 🎉");
         reply["type"] = json!(19);
         reply["referenced_message"] = last;
         reply["attachments"] = json!([{ "id": "1", "filename": "tela.png" }]);
         state.put("102", reply);
         state.add("200", &bia, "Oi, <@1>! Tudo bem?");
         state.add("200", &crate::user(), "Tudo! E você?");
-        let mut join = state.new("201", &caio, "");
+        let mut join = state.draft("201", &caio, "");
         join["type"] = json!(1);
         join["mentions"] = json!([person("4", "davi", "Davi")]);
         state.put("201", join);
@@ -71,7 +71,7 @@ fn person(id: &str, username: &str, name: &str) -> Value {
 }
 
 impl State {
-    fn new(&mut self, channel: &str, author: &Value, content: &str) -> Value {
+    fn draft(&mut self, channel: &str, author: &Value, content: &str) -> Value {
         self.made += 1;
         let people = [
             crate::user(),
@@ -101,7 +101,7 @@ impl State {
     }
 
     fn add(&mut self, channel: &str, author: &Value, content: &str) -> Value {
-        let message = self.new(channel, author, content);
+        let message = self.draft(channel, author, content);
         self.put(channel, message.clone());
         message
     }
