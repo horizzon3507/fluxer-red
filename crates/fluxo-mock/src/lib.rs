@@ -156,7 +156,10 @@ impl State {
 
 fn answer(mut request: Request, state: &mut State, address: &str) {
     let mut body = Vec::new();
-    let _ = request.as_reader().read_to_end(&mut body);
+    // Whoever was asking gave up halfway.
+    if request.as_reader().read_to_end(&mut body).is_err() {
+        return;
+    }
     let (body, sent) = serde_json::from_slice(&body)
         .ok()
         .map(|body: Value| (body, Vec::new()))

@@ -327,12 +327,13 @@ fn what_is_written_shows_in_the_open_channel_without_a_live_connection() {
         .service
         .open_room(Attempt(1), "103".into(), token.clone());
     assert!(matches!(bench.room().1, RoomNews::Page(page) if page.messages.is_empty()));
-    let write = Write::Send(Draft {
+    let draft = Draft {
         nonce: "a".into(),
         text: "Oi".into(),
         reply: None,
         files: vec![],
-    });
+    };
+    let write = Write::Send(draft, Transfer::default());
     bench.service.write(token, "103".into(), write.clone());
     assert!(matches!(bench.room().1, RoomNews::Page(page) if page.messages[0].source == "Oi"));
     let limit = Duration::from_secs(10);

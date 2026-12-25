@@ -15,7 +15,7 @@ use std::{
 
 use fluxo_net::{
     Ask, Attachment, Draft, End, Handoff, HandoffStatus, Instance, NetError, News, Notice, Pace,
-    RoomNews, Secret, Watch,
+    RoomNews, Secret, Transfer, Watch,
 };
 use rune::{
     credentials::Credentials,
@@ -52,6 +52,8 @@ type FileReport = Arc<dyn Fn(FileNews) + Send + Sync>;
 
 /// What came of a file someone asked for, by its ID.
 pub enum FileNews {
+    /// A message with files got further, which its transfer says.
+    Moved,
     Picture {
         id: String,
         image: Option<Image>,
@@ -72,9 +74,15 @@ pub enum FileNews {
 /// Something to do to the messages of a channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Write {
-    Send(Draft),
-    Edit { id: String, text: String },
-    Delete { id: String },
+    /// With how far it got.
+    Send(Draft, Transfer),
+    Edit {
+        id: String,
+        text: String,
+    },
+    Delete {
+        id: String,
+    },
 }
 
 pub struct Service {
@@ -255,8 +263,10 @@ impl Service {
     /// Reports after the open channel knows about the change.
     pub fn write(&mut self, token: Secret, channel: String, write: Write) {
         let (work, writes) = (self.work.clone(), self.writes.clone());
+        let files = self.files.clone();
         self.keep(spawn("write", move || {
-            let result = work.write(&token, &channel, &write);
+            let moved = move || files(FileNews::Moved);
+            let result = work.write(&token, &channel, &write, moved);
             writes(channel, write, result);
         }));
     }
@@ -317,10 +327,16 @@ impl Work {
         }
     }
 
-    fn write(&self, token: &Secret, channel: &str, write: &Write) -> Result<(), NetError> {
+    fn write(
+        &self,
+        token: &Secret,
+        channel: &str,
+        write: &Write,
+        moved: impl Fn() + 'static,
+    ) -> Result<(), NetError> {
         let instance = Instance::discover(&self.address)?;
         let frame = match write {
-            Write::Send(draft) => instance.send(token, channel, draft),
+            Write::Send(draft, transfer) => instance.send(token, channel, draft, transfer, moved),
             Write::Edit { id, text } => instance.edit(token, channel, id, text),
             Write::Delete { id } => instance.delete(token, channel, id),
         }?;

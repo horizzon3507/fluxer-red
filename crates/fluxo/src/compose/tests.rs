@@ -58,7 +58,8 @@ fn sent(rt: &Runtime<State>) -> Vec<&str> {
 
 fn finish(rt: &mut Runtime<State>, result: Result<(), NetError>) {
     let draft = compose(rt).queue[0].draft.clone();
-    rt.update(move |s, _| s.on_written("102", &Write::Send(draft), result));
+    let transfer = compose(rt).sending.clone().unwrap();
+    rt.update(move |s, _| s.on_written("102", &Write::Send(draft, transfer), result));
     settle(rt);
 }
 
@@ -371,4 +372,46 @@ fn an_image_is_pasted_and_an_edit_takes_no_files() {
     key(&mut rt, Key::Escape, false);
     assert_eq!(compose(&rt).trouble, None);
     assert_eq!(names(&compose(&rt).files), ["imagem.png"]);
+}
+
+#[test]
+fn a_cancelled_message_goes_back_to_the_field_and_the_next_one_goes() {
+    let mut rt = start("chat");
+    write(&mut rt, "Sem anexo");
+    key(&mut rt, Key::Enter, false);
+    assert!(rt.find("cancel-sending").is_none());
+    finish(&mut rt, Ok(()));
+
+    read(&mut rt, &["a.png"], None);
+    write(&mut rt, "Olha");
+    key(&mut rt, Key::Enter, false);
+    write(&mut rt, "Viu?");
+    key(&mut rt, Key::Enter, false);
+    let draft = compose(&rt).queue[0].draft.clone();
+    let transfer = compose(&rt).sending.clone().unwrap();
+    press(&mut rt, "cancel-sending");
+    assert_eq!(field(&rt), "Olha");
+    assert_eq!(names(&compose(&rt).files), ["a.png"]);
+    assert_eq!(sent(&rt), ["Viu?"]);
+
+    // What is left of it doesn't touch the next one.
+    let late = Write::Send(draft, transfer);
+    rt.update(move |s, _| s.on_written("102", &late, Err(offline())));
+    assert_eq!(compose(&rt).first, Phase::Busy);
+}
+
+#[test]
+fn a_message_cancelled_during_an_edit_waits_for_it() {
+    let mut rt = start("chat-mine");
+    read(&mut rt, &["a.png"], None);
+    press(&mut rt, "send");
+    press(&mut rt, FIELD);
+    key(&mut rt, Key::Up, false);
+    let edited = field(&rt).to_owned();
+    press(&mut rt, "cancel-sending");
+    assert_eq!(compose(&rt).first, Phase::Failed(Refusal::Cancelled));
+    assert_eq!(field(&rt), edited);
+    key(&mut rt, Key::Escape, false);
+    press(&mut rt, "take-back");
+    assert_eq!(names(&compose(&rt).files), ["a.png"]);
 }

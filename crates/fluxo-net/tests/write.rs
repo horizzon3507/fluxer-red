@@ -1,5 +1,5 @@
 use fluxo_mock::Mock;
-use fluxo_net::{Attachment, Draft, Instance, NetError, Secret};
+use fluxo_net::{Attachment, Draft, Instance, NetError, Secret, Transfer};
 use serde_json::{Value, json};
 
 fn open() -> (Mock, Instance, Secret) {
@@ -18,6 +18,10 @@ fn draft(nonce: &str, text: &str, reply: Option<&str>) -> Draft {
     }
 }
 
+fn send(instance: &Instance, token: &Secret, draft: &Draft) -> Result<String, NetError> {
+    instance.send(token, "103", draft, &Transfer::default(), || ())
+}
+
 fn read(frame: &str) -> Value {
     serde_json::from_str(frame).unwrap()
 }
@@ -25,12 +29,12 @@ fn read(frame: &str) -> Value {
 #[test]
 fn a_retry_with_the_same_nonce_sends_one_message() {
     let (_mock, instance, token) = open();
-    let first = instance.send(&token, "103", &draft("a", "Oi 🌱", None));
+    let first = send(&instance, &token, &draft("a", "Oi 🌱", None));
     let first = first.unwrap();
     assert_eq!(read(&first)["d"]["content"], "Oi 🌱");
-    let again = instance.send(&token, "103", &draft("a", "Oi 🌱", None));
+    let again = send(&instance, &token, &draft("a", "Oi 🌱", None));
     assert_eq!(again.unwrap(), first);
-    let other = instance.send(&token, "103", &draft("b", "Oi 🌱", None));
+    let other = send(&instance, &token, &draft("b", "Oi 🌱", None));
     assert_ne!(other.unwrap(), first);
 }
 
@@ -38,7 +42,7 @@ fn a_retry_with_the_same_nonce_sends_one_message() {
 fn an_answer_an_edit_and_a_deletion_come_back_as_events() {
     let (mock, instance, token) = open();
     let id = mock.say("103", "Vem?");
-    let answer = instance.send(&token, "103", &draft("a", "Vou", Some(&id)));
+    let answer = send(&instance, &token, &draft("a", "Vou", Some(&id)));
     let answer = read(&answer.unwrap());
     assert_eq!(answer["t"], "MESSAGE_CREATE");
     assert_eq!(answer["d"]["referenced_message"]["id"], id);
@@ -61,7 +65,7 @@ fn a_refusal_says_why_and_for_how_long() {
         400,
         json!({ "code": "SLOWMODE_RATE_LIMITED", "retry_after": 3 }),
     )));
-    let error = instance.send(&token, "103", &draft("a", "Oi", None));
+    let error = send(&instance, &token, &draft("a", "Oi", None));
     assert!(matches!(
         error.unwrap_err(),
         NetError::Api { status: 400, code, retry_after: Some(wait) }
@@ -82,7 +86,7 @@ fn a_file_is_sent_and_read_back_without_showing_the_token_to_its_server() {
         files,
         ..draft("a", "", None)
     };
-    let sent = read(&instance.send(&token, "103", &draft).unwrap());
+    let sent = read(&send(&instance, &token, &draft).unwrap());
     let got = &sent["d"]["attachments"];
     assert_eq!(got[0]["filename"], "foto \"1\".png");
     assert_eq!(
@@ -120,4 +124,30 @@ fn a_file_is_sent_and_read_back_without_showing_the_token_to_its_server() {
             .image(&token, "http://a.example/a.png", 100)
             .is_err()
     );
+}
+
+#[test]
+fn a_message_cancelled_halfway_is_never_posted() {
+    let (mock, instance, token) = open();
+    let file = Attachment {
+        name: "filme.mp4".into(),
+        bytes: vec![7; 4 << 20].into(),
+    };
+    let draft = Draft {
+        files: vec![file],
+        ..draft("a", "Olha", None)
+    };
+    let transfer = Transfer::default();
+    let watched = transfer.clone();
+    let halfway = move || {
+        if watched.percent() >= Some(50) {
+            assert!(watched.cancel());
+        }
+    };
+    let sent = instance.send(&token, "103", &draft, &transfer, halfway);
+    assert!(matches!(sent, Err(NetError::Unreachable(_))));
+    assert_eq!(mock.count("103"), 0);
+    // The same message can still go.
+    assert!(send(&instance, &token, &draft).is_ok());
+    assert_eq!(mock.count("103"), 1);
 }

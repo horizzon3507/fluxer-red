@@ -1,11 +1,12 @@
 //! Writing: the field below the messages, what is on its way, and the actions of a message.
 
 mod attach;
+mod sending;
 
 use std::collections::{HashMap, VecDeque};
 
 pub use attach::{MAX_BYTES, Trouble};
-use fluxo_net::{Attachment, Draft, Message, NetError};
+use fluxo_net::{Attachment, Draft, Message, NetError, Transfer};
 use jiff::Timestamp;
 use rune::{Color, El, Icon, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{
@@ -47,6 +48,8 @@ struct Compose {
     /// Sent one at a time, so they arrive in order. One that fails holds the ones after it.
     queue: VecDeque<Outgoing>,
     first: Phase,
+    /// The first one, while it is busy.
+    sending: Option<Transfer>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +86,8 @@ enum Phase {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Refusal {
+    /// By the person.
+    Cancelled,
     Offline,
     /// For this many seconds.
     Wait(u64),
@@ -278,8 +283,10 @@ impl State {
             && let Some(out) = compose.queue.front()
         {
             compose.first = Phase::Busy;
+            let transfer = Transfer::default();
+            compose.sending = Some(transfer.clone());
             let draft = out.draft.clone();
-            self.write(channel.to_owned(), Write::Send(draft));
+            self.write(channel.to_owned(), Write::Send(draft, transfer));
         }
     }
 
@@ -343,11 +350,12 @@ impl State {
         };
         let compose = self.desk.channels.get_mut(channel);
         match write {
-            Write::Send(draft) => {
+            // One that was cancelled has nothing left to say.
+            Write::Send(_, transfer) => {
                 if let Some(compose) = compose
-                    && let Some(out) = compose.queue.front()
-                    && out.draft.nonce == draft.nonce
+                    && compose.sending.as_ref() == Some(transfer)
                 {
+                    compose.sending = None;
                     compose.first = phase;
                     if result.is_ok() {
                         compose.queue.pop_front();
@@ -412,6 +420,7 @@ fn refusal(error: &NetError) -> Refusal {
 
 fn why(refusal: Refusal) -> String {
     match refusal {
+        Refusal::Cancelled => "Você cancelou o envio.".into(),
         Refusal::Offline => "Não deu para falar com o Fluxer.".into(),
         Refusal::Wait(seconds) => {
             format!("O Fluxer pediu uma pausa. Tente de novo em {seconds} s.")
@@ -603,8 +612,8 @@ pub fn outgoing(s: &State, channel: &str, i: usize, k: &Kit) -> El {
                 None => place,
             }
         }
-        Phase::Failed(_) => place.child(status("Esperando a mensagem anterior", k)),
-        _ => place.child(status("Enviando…", k)),
+        _ if i == 0 => place.child(sending::view(compose, k)),
+        _ => place.child(status("Esperando a mensagem anterior", k)),
     }
 }
 
@@ -783,6 +792,16 @@ pub fn sample_files(s: &mut State) {
         }]
         .into();
         compose.first = Phase::Failed(Refusal::TooBig);
+    }
+}
+
+pub fn sample_sending(s: &mut State) {
+    sample_files(s);
+    if let Some(compose) = s.compose() {
+        compose.files.clear();
+        compose.trouble = None;
+        compose.first = Phase::Busy;
+        compose.sending = Some(Transfer::default());
     }
 }
 

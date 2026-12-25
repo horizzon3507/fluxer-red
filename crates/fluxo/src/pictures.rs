@@ -108,6 +108,7 @@ impl State {
 
     pub fn on_file(&mut self, news: FileNews, tx: &mut Tx) {
         match news {
+            FileNews::Moved => {}
             FileNews::Picture { id, image } => {
                 self.pictures.busy = self.pictures.busy.saturating_sub(1);
                 if let Some(picture) = self.pictures.all.get_mut(&id) {

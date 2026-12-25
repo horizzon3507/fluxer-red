@@ -128,6 +128,12 @@ fn timestamp(seconds: u64) -> String {
 }
 
 impl Mock {
+    /// How many messages a channel has.
+    pub fn count(&self, channel: &str) -> usize {
+        let state = self.state();
+        state.messages.channels.get(channel).map_or(0, Vec::len)
+    }
+
     /// Someone else sends a message. Returns its ID.
     pub fn say(&self, channel: &str, content: &str) -> String {
         let state = &mut *self.state();

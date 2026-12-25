@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use ureq::http::Method;
 
-use crate::{Attachment, Instance, NetError, Secret, files::form};
+use crate::{Attachment, Instance, NetError, Secret, Transfer, files::form};
 
 /// A message to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +19,15 @@ pub struct Draft {
 /// Each returns what happened as a frame of the live connection, for whoever reads the channel. So
 /// the change shows even while that connection is down.
 impl Instance {
-    pub fn send(&self, token: &Secret, channel: &str, draft: &Draft) -> Result<String, NetError> {
+    /// `transfer` follows a message with files, and `moved` is called as it goes.
+    pub fn send(
+        &self,
+        token: &Secret,
+        channel: &str,
+        draft: &Draft,
+        transfer: &Transfer,
+        moved: impl Fn() + 'static,
+    ) -> Result<String, NetError> {
         let mut body = json!({ "content": draft.text, "nonce": draft.nonce });
         if let Some(id) = &draft.reply {
             body["message_reference"] = json!({ "message_id": id });
@@ -35,8 +43,9 @@ impl Instance {
                 .collect();
             // The nonce is new for each message, so no file has the boundary by chance.
             let boundary = format!("fluxo-{}", draft.nonce);
-            self.http
-                .upload(&url, token, form(&body, &draft.files, &boundary))?
+            let mut form = form(&body, &draft.files, &boundary);
+            form.bytes = transfer.follow(form.bytes, form.length, moved);
+            self.http.upload(&url, token, form)?
         };
         Ok(frame("MESSAGE_CREATE", &sent))
     }

@@ -283,6 +283,11 @@ pub fn spec() -> AppSpec<State> {
                 s.chat = Some(sample_chat(chat::samples()));
                 compose::sample_files(s);
             }),
+            ("chat-sending", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::sample_sending(s);
+            }),
             ("chat-deleting", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
