@@ -67,3 +67,13 @@ test "icons, avatars and highest colored role are kept and updated" {
     assert receive(mut g, std.bytes.of_str(guild_update), 0)? == .Directory
     assert arranged(g.directory, g.reads).communities[0].icon == ""
 }
+
+test "tied colored roles prefer the lower role id" {
+    let titles: Vec<Title> = Vec.new()
+    titles.push(Title { id: "20", name: "Segundo", permissions: 0, color: 6401999, position: 2 })
+    titles.push(Title { id: "10", name: "Primeiro", permissions: 0, color: 14707829, position: 2 })
+    let roles: Vec<str> = Vec.new()
+    roles.push("20")
+    roles.push("10")
+    assert role_color(titles, roles) == 14707829
+}

@@ -243,7 +243,7 @@ pub fn role_color(titles: Vec<Title>, roles: Vec<str>) -> u64 {
             if title.id == role && title.color != 0 {
                 let higher = !has
                     || title.position > best_pos
-                    || (title.position == best_pos && compare_ids(title.id, best_id) == .Greater)
+                    || (title.position == best_pos && compare_ids(title.id, best_id) == .Less)
                 if higher {
                     best_color = title.color
                     best_pos = title.position
