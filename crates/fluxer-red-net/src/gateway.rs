@@ -329,7 +329,7 @@ fn connection(
 /// Also returns a second handle to the socket, to set how long a read waits.
 // The size of the error is up to tungstenite.
 #[allow(clippy::result_large_err)]
-fn open(address: &str) -> Result<Socket, Error> {
+pub(crate) fn open(address: &str) -> Result<Socket, Error> {
     let mut request = with_version(address).into_client_request()?;
     if let Ok(agent) = user_agent().parse() {
         request.headers_mut().insert(USER_AGENT, agent);

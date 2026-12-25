@@ -1,10 +1,12 @@
-use std::{fmt, io::Read, time::Duration};
+use std::{fmt, io::Read, sync::Arc, time::Duration};
 
+use rustls::crypto::ring;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::Value;
 use ureq::{
     Agent, Body, SendBody,
     http::{Method, Request, Response, header},
+    tls::TlsConfig,
 };
 
 use crate::Secret;
@@ -79,11 +81,17 @@ pub(crate) struct Http(Agent);
 impl Http {
     /// `https_only` also applies to redirects.
     pub fn new(https_only: bool) -> Self {
+        #[expect(deprecated, reason = "it has no post-quantum key exchange")]
+        let provider = ring::default_provider();
+        let tls = TlsConfig::builder()
+            .unversioned_rustls_crypto_provider(Arc::new(provider))
+            .build();
         let config = Agent::config_builder()
             .https_only(https_only)
             .http_status_as_error(false)
             .timeout_global(Some(TIMEOUT))
             .user_agent(user_agent())
+            .tls_config(tls)
             .build();
         Self(config.into())
     }
@@ -217,4 +225,39 @@ fn read(answer: &mut Response<Body>, limit: u64) -> Result<Vec<u8>, NetError> {
         .limit(limit)
         .read_to_vec()
         .map_err(|e| NetError::Unreachable(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{net::TcpListener, thread};
+
+    use super::*;
+
+    /// The first byte that reaches a server when `call` opens a connection to its address.
+    fn first_byte(call: impl FnOnce(String)) -> u8 {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap().to_string();
+        let read = thread::spawn(move || {
+            let mut byte = [0];
+            server.accept().unwrap().0.read_exact(&mut byte).unwrap();
+            byte[0]
+        });
+        call(address);
+        read.join().unwrap()
+    }
+
+    #[test]
+    fn requests_and_the_live_connection_start_with_tls() {
+        const HANDSHAKE: u8 = 22;
+        let request = first_byte(|address| {
+            let http = Http::new(true);
+            let answer = http.json::<Value>(Method::GET, &format!("https://{address}"), None, None);
+            assert!(matches!(answer, Err(NetError::Unreachable(_))));
+        });
+        assert_eq!(request, HANDSHAKE);
+        let live = first_byte(|address| {
+            assert!(crate::gateway::open(&format!("wss://{address}")).is_err());
+        });
+        assert_eq!(live, HANDSHAKE);
+    }
 }

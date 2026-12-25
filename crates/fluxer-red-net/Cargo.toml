@@ -10,7 +10,9 @@ description = "fluxer-red's HTTP and gateway client for a Fluxer instance"
 fluxer-red-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-ureq = { version = "3.6", features = ["json"] }
+# `ring` instead of the default `aws-lc-rs`, a C library that takes longer to compile than most of the app.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3.6", default-features = false, features = ["gzip", "json", "rustls-no-provider", "rustls-webpki-roots"] }
 tungstenite = { workspace = true, features = ["rustls-tls-webpki-roots"] }
 
 [dev-dependencies]
