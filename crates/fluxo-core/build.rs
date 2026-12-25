@@ -62,7 +62,13 @@ fn main() {
 
 fn blood_path() -> PathBuf {
     if let Some(path) = env::var_os("BLOOD") {
-        return path.into();
+        let path = PathBuf::from(path);
+        // A bare name is looked up in PATH. A relative path has to survive the change of folder.
+        return if path.components().count() > 1 {
+            std::path::absolute(path).expect("resolve BLOOD")
+        } else {
+            path
+        };
     }
     let installed = env::home_dir().map(|home| home.join(".blood/bin/blood"));
     installed
