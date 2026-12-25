@@ -191,8 +191,29 @@ pub(crate) fn api(
                 Value::Null => crate::user(),
                 author => author.clone(),
             };
+            let list = state.messages.channels.get(channel).into_iter().flatten();
+            // The real API keeps it for 5 minutes.
+            if let Some(sent) = list
+                .clone()
+                .find(|m| m["nonce"].is_string() && m["nonce"] == body["nonce"])
+            {
+                return (200, sent.clone());
+            }
+            let answered = list
+                .clone()
+                .find(|m| m["id"] == body["message_reference"]["message_id"])
+                .cloned();
             let content = body["content"].as_str().unwrap_or_default();
-            let message = state.messages.add(channel, &author, content);
+            if content.trim().is_empty() {
+                return (400, json!({ "code": "CANNOT_SEND_EMPTY_MESSAGE" }));
+            }
+            let mut message = state.messages.draft(channel, &author, content);
+            message["nonce"] = body["nonce"].clone();
+            if !body["message_reference"].is_null() {
+                message["type"] = json!(19);
+                message["referenced_message"] = json!(answered);
+            }
+            state.messages.put(channel, message.clone());
             state.gateway.dispatch("MESSAGE_CREATE", &message);
             (200, message)
         }
@@ -207,6 +228,10 @@ pub(crate) fn api(
             (200, message.clone())
         }
         (Method::Delete, [id]) => {
+            let list = state.messages.channels.get(channel);
+            if !list.is_some_and(|list| list.iter().any(|m| m["id"] == *id)) {
+                return (404, json!({ "code": "UNKNOWN_MESSAGE" }));
+            }
             delete(state, channel, id);
             (204, Value::Null)
         }
