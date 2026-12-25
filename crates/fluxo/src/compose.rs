@@ -199,7 +199,7 @@ impl State {
         let Some(compose) = self.compose() else {
             return;
         };
-        let words = compose.text.text.trim().to_owned();
+        let words = tidy(&compose.text.text).to_owned();
         if words.is_empty() {
             return;
         }
@@ -209,7 +209,11 @@ impl State {
             }
             edit.phase = Phase::Busy;
             let id = edit.id.clone();
-            if self.message(&id).is_some_and(|m| m.source == words) {
+            let whole = compose.text.text.clone();
+            if self
+                .message(&id)
+                .is_some_and(|m| m.source == words || m.source == whole)
+            {
                 self.step_back();
             } else {
                 self.write(channel, Write::Edit { id, text: words });
@@ -336,6 +340,13 @@ impl State {
             }
         }
     }
+}
+
+/// Leaves out the blank lines around the text. The indentation of its first line means something.
+fn tidy(words: &str) -> &str {
+    let blank = words.len() - words.trim_start().len();
+    let start = words[..blank].rfind('\n').map_or(0, |i| i + 1);
+    words[start..].trim_end()
 }
 
 fn refusal(error: &NetError) -> Refusal {

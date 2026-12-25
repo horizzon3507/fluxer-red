@@ -210,3 +210,13 @@ fn the_server_says_how_long_to_wait() {
     assert_eq!(refusal(&gone), Refusal::Gone);
     assert_eq!(refusal(&error("", 403, None)), Refusal::Forbidden);
 }
+
+#[test]
+fn the_first_line_keeps_its_indentation() {
+    assert_eq!(tidy("\n \n  - um\n- dois \n\n"), "  - um\n- dois");
+    assert_eq!(tidy(" \n "), "");
+    let mut rt = start("chat");
+    write(&mut rt, "  - um");
+    key(&mut rt, Key::Enter, false);
+    assert_eq!(sent(&rt), ["  - um"]);
+}
