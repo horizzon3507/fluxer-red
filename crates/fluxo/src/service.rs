@@ -281,6 +281,18 @@ impl Service {
         }));
     }
 
+    /// Says that the account is writing. Nothing is lost if it doesn't get there.
+    pub fn tell_typing(&self, token: Secret, channel: String) {
+        let work = self.work.clone();
+        spawn("typing", move || {
+            let told = Instance::discover(&work.address)
+                .and_then(|instance| instance.typing(&token, &channel));
+            if let Err(error) = told {
+                eprintln!("fluxo: can't say that the account is writing: {error}");
+            }
+        });
+    }
+
     pub fn sign_out(&mut self, token: Secret) {
         self.live = None;
         self.marks = None;

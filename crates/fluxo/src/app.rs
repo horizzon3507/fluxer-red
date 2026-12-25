@@ -152,6 +152,16 @@ impl State {
         if let Some(chat) = &mut self.chat
             && chat.attempt == attempt
         {
+            if let RoomNews::Typing(person) = news {
+                self.on_typing(person, tx);
+                return;
+            }
+            if let (RoomNews::Page(new), Some(old)) = (&news, chat.page())
+                && let Some(last) = new.messages.last()
+                && old.messages.last().is_none_or(|m| m.id != last.id)
+            {
+                self.desk.typing.sent(&last.author.id);
+            }
             if online && matches!(news, RoomNews::Page(_)) {
                 chat.fresh = true;
             }
@@ -181,6 +191,12 @@ impl State {
             (&mut self.service, &self.session)
         {
             service.write(account.token.clone(), channel, write);
+        }
+    }
+
+    pub fn tell_typing(&self, channel: String) {
+        if let (Some(service), Session::SignedIn { account, .. }) = (&self.service, &self.session) {
+            service.tell_typing(account.token.clone(), channel);
         }
     }
 
@@ -223,7 +239,10 @@ pub fn spec() -> AppSpec<State> {
     AppSpec::<State> {
         min_size: Some((360.0, 480.0)),
         on_key: Some(on_key),
-        poll: Some(|s, clock, _| s.copied.poll(clock)),
+        poll: Some(|s, clock, _| {
+            let typing = s.poll_typing(clock);
+            s.copied.poll(clock) || typing
+        }),
         scenes: &[
             ("signed-out", |_| {}),
             ("restoring", |s| {
@@ -292,6 +311,11 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
                 compose::sample_reactions(s);
+            }),
+            ("chat-typing", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::sample_typing(s);
             }),
             ("chat-deleting", |s| {
                 in_channel(s);

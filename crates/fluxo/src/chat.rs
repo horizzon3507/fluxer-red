@@ -91,6 +91,8 @@ impl Chat {
                 let stale = matches!(self.page, Loaded::Ready { stale: true, .. });
                 self.page = Loaded::Ready { page, stale };
             }
+            // It isn't about the messages.
+            RoomNews::Typing(_) => {}
             RoomNews::Failed(error) => {
                 eprintln!("fluxo: can't read the channel: {error}");
                 match &mut self.page {

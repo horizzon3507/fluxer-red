@@ -3,6 +3,7 @@
 mod attach;
 mod reactions;
 mod sending;
+mod typing;
 
 use std::collections::{HashMap, VecDeque};
 
@@ -14,6 +15,7 @@ use rune::{Color, El, Icon, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem, TextArea,
 };
+pub use typing::sample as sample_typing;
 
 use crate::{app::State, chat::Chat, message, service::Write, session::Session};
 
@@ -34,6 +36,7 @@ pub struct Desk {
     menu: Option<String>,
     deletion: Option<Deletion>,
     reactions: reactions::Reactions,
+    pub typing: typing::Typing,
     /// Files are being dragged over the messages.
     pub over: bool,
 }
@@ -114,6 +117,7 @@ impl Desk {
         self.menu = None;
         self.deletion = None;
         self.reactions.close();
+        self.typing.forget_people();
         self.over = false;
         self.channels.entry(channel.to_owned()).or_default();
     }
@@ -456,7 +460,7 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         .shrink_by(0.0)
         .px(16.0)
         .pt(6.0)
-        .pb(12.0)
+        .pb(2.0)
         .gap(6.0);
     if let Some(edit) = &compose.edit {
         out = out.child(purpose("Editando a mensagem", k));
@@ -515,7 +519,8 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
                         .build(k)
                         .key("send"),
                 ),
-        ),
+        )
+        .child(typing::view(s, k)),
     )
 }
 

@@ -471,3 +471,44 @@ fn a_refused_reaction_says_why_until_the_next_one() {
     press(&mut rt, "reaction-3-🎉");
     assert!(rt.find("problem").is_none());
 }
+
+#[test]
+fn others_are_told_only_while_something_new_is_written() {
+    let mut rt = start("chat");
+    let told = |rt: &mut Runtime<State>, clock| rt.state.started_writing(clock).is_some();
+    assert!(!told(&mut rt, 0.0));
+    rt.state.compose().unwrap().text = TextEdit::new("O");
+    assert!(told(&mut rt, 100.0));
+    rt.state.compose().unwrap().text = TextEdit::new("Oi");
+    assert!(!told(&mut rt, 101.0));
+    // Standing still for longer isn't writing.
+    assert!(!told(&mut rt, 120.0));
+    rt.state.compose().unwrap().text = TextEdit::new("Oi!");
+    assert!(told(&mut rt, 121.0));
+    rt.state.compose().unwrap().text.clear();
+    assert!(!told(&mut rt, 140.0));
+}
+
+#[test]
+fn someone_writing_shows_until_their_message_or_ten_seconds() {
+    let mut rt = start("chat");
+    let bia = fluxo_net::Person {
+        id: "2".into(),
+        name: String::new(),
+    };
+    let one = bia.clone();
+    rt.update(|s, tx| s.on_typing(one, tx));
+    settle(&mut rt);
+    let shown = rt.elements();
+    assert!(
+        shown
+            .iter()
+            .any(|e| format!("{e:?}").contains("Bia está digitando…"))
+    );
+    assert!(!rt.state.poll_typing(5.0));
+    assert!(rt.state.poll_typing(60.0));
+
+    rt.update(|s, tx| s.on_typing(bia, tx));
+    rt.state.desk.typing.sent("2");
+    assert!(!rt.state.poll_typing(120.0));
+}
