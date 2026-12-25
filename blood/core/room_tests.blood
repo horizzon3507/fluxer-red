@@ -144,3 +144,18 @@ priv fn person_of(name: str) -> Person { Person { id: "", name: name.clone() } }
 priv fn typing_in(channel: str, user: str) -> str {
     "{\"op\":0,\"s\":1,\"t\":\"TYPING_START\",\"d\":{\"channel_id\":\"$channel\",\"user_id\":\"$user\",\"timestamp\":1,\"member\":{\"user\":{\"id\":\"$user\",\"username\":\"bia\",\"global_name\":\"Bia\"}}}}"
 }
+
+test "a message keeps a string nonce and ignores other shapes" {
+    let room = new_room("7", "1")
+    put_newest(mut room, page(["10"]), 2)?
+    assert room.messages[0].nonce == ""
+    let with_str = wire("11", "oi").replace("\"type\":0", "\"type\":0,\"nonce\":\"n1\"")
+    assert hear(mut room, "MESSAGE_CREATE", with_str)?
+    assert room.messages[1].nonce == "n1"
+    // An edit event without a nonce does not erase the one that came with the message.
+    assert hear(mut room, "MESSAGE_UPDATE", wire("11", "oi!"))?
+    assert room.messages[1].nonce == "n1"
+    let with_num = wire("12", "outro").replace("\"type\":0", "\"type\":0,\"nonce\":42")
+    assert hear(mut room, "MESSAGE_CREATE", with_num)?
+    assert room.messages[2].nonce == ""
+}

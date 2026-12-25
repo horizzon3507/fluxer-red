@@ -351,6 +351,43 @@ impl State {
         }
     }
 
+    /// Drops outgoing messages that already came back from the server with their nonce.
+    pub fn confirm_sent(&mut self) {
+        let Some(me) = self.me().map(str::to_owned) else {
+            return;
+        };
+        let Some(chat) = &self.chat else {
+            return;
+        };
+        let Some(page) = chat.page() else {
+            return;
+        };
+        let channel = chat.channel.clone();
+        let arrived = |nonce: &str| {
+            !nonce.is_empty()
+                && page
+                    .messages
+                    .iter()
+                    .any(|m| m.author.id == me && m.nonce == nonce)
+        };
+        let Some(compose) = self.desk.channels.get_mut(&channel) else {
+            return;
+        };
+        let mut popped = false;
+        while let Some(out) = compose.queue.front() {
+            if !arrived(&out.draft.nonce) {
+                break;
+            }
+            compose.queue.pop_front();
+            compose.sending = None;
+            compose.first = Phase::Idle;
+            popped = true;
+        }
+        if popped {
+            self.send_next(&channel);
+        }
+    }
+
     /// What came of something this app wrote.
     pub fn on_written(&mut self, channel: &str, write: &Write, result: Result<(), NetError>) {
         let phase = match &result {

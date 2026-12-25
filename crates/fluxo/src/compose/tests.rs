@@ -527,3 +527,37 @@ fn a_draft_that_comes_back_after_an_edit_is_not_new() {
     rt.state.compose().unwrap().text = TextEdit::new("Rascunho!");
     assert!(rt.state.started_writing(60.0).is_some());
 }
+
+#[test]
+fn a_published_message_does_not_stay_as_sending_while_confirmation_waits() {
+    let mut rt = start("chat");
+    for words in ["Um", "Dois"] {
+        write(&mut rt, words);
+        key(&mut rt, Key::Enter, false);
+    }
+    let first = compose(&rt).queue[0].draft.clone();
+    let transfer = compose(&rt).sending.clone().unwrap();
+    let second_nonce = compose(&rt).queue[1].draft.nonce.clone();
+
+    // The gateway delivers the published message before the HTTP confirmation returns.
+    let mut page = rt.state.chat.as_ref().unwrap().page().unwrap().clone();
+    let mut published = crate::chat::sample_of("1", "Marina", "5", "Um");
+    published.nonce = first.nonce.clone();
+    page.messages.push(published);
+    let attempt = rt.state.chat.as_ref().unwrap().attempt;
+    rt.update(move |s, tx| s.on_room(attempt, fluxo_net::RoomNews::Page(page), tx));
+    settle(&mut rt);
+
+    // Only the published message is shown; its "Enviando…" copy is gone and the next one goes.
+    assert!(rt.find(&format!("out-{}", first.nonce)).is_none());
+    assert!(rt.find(&format!("out-{second_nonce}")).is_some());
+    assert_eq!(sent(&rt), ["Dois"]);
+    assert_eq!(compose(&rt).first, Phase::Busy);
+
+    // A late HTTP answer (success or timeout) for the first one does not disturb the second.
+    let late = Write::Send(first, transfer);
+    rt.update(move |s, _| s.on_written("102", &late, Err(offline())));
+    settle(&mut rt);
+    assert_eq!(sent(&rt), ["Dois"]);
+    assert_eq!(compose(&rt).first, Phase::Busy);
+}
