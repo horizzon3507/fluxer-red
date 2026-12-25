@@ -400,10 +400,14 @@ priv fn address_end(source: str, at: u64, to: u64) -> u64 {
     }
     while end > at {
         let c = source.byte(end - 1)
-        if c == ')' && closed > open { closed -= 1 } else if !".,:;!?'\"*_~|".contains(source[end - 1..end]) { break }
+        if c == ')' && closed > open { closed -= 1 } else if !ends_sentence(c) { break }
         end -= 1
     }
     if is_address(source, at, end) { end } else { at }
+}
+
+priv fn ends_sentence(c: u8) -> bool {
+    c == '.' || c == ',' || c == ':' || c == ';' || c == '!' || c == '?' || c == '\'' || c == '"' || c == '*' || c == '_' || c == '~' || c == '|'
 }
 
 priv fn closing_ticks(source: str, from: u64, to: u64, ticks: u64) -> Option<u64> {
