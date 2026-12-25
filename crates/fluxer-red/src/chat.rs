@@ -166,9 +166,14 @@ impl Chat {
             RoomNews::Typing(_) => {}
             RoomNews::Failed(error) => {
                 eprintln!("fluxer-red: can't read the channel: {error}");
+                let t = trouble(&error);
                 match &mut self.page {
-                    Loaded::Ready { stale, .. } => *stale = true,
-                    page => *page = Loaded::Failed(trouble(&error)),
+                    Loaded::Ready { stale, .. }
+                        if !matches!(t, Trouble::Refused | Trouble::Restricted) =>
+                    {
+                        *stale = true;
+                    }
+                    page => *page = Loaded::Failed(t),
                 }
             }
             RoomNews::OlderFailed(error) => {
@@ -199,12 +204,17 @@ impl State {
             return false;
         };
         let ready = chat.older == Older::Idle || (again && chat.older == Older::Failed);
-        if !ready || !chat.page().is_some_and(|page| page.more) {
+        if !chat.fresh || !ready || !chat.page().is_some_and(|page| page.more) {
             return false;
         }
         chat.older = Older::Asked;
         self.ask(Ask::Older);
         true
+    }
+
+    #[cfg(test)]
+    pub fn ask_older_for_test(&mut self) -> bool {
+        self.ask_older(false)
     }
 
     fn refresh_chat(&mut self) {

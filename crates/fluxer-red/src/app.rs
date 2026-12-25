@@ -145,12 +145,13 @@ impl State {
             return;
         };
         let (token, me) = (account.token.clone(), account.user.id.clone());
+        let cached = open.as_deref().and_then(|channel| self.recent.take(channel));
         if let Some(previous) = self.chat.take() {
             self.recent.save(previous);
         }
         self.chat = open.map(|channel| {
             let attempt = self.seq.next();
-            match self.recent.take(&channel) {
+            match cached {
                 Some(cached) => Chat::from_cached(attempt, channel, cached),
                 None => Chat::new(attempt, channel),
             }
@@ -909,5 +910,60 @@ mod tests {
         assert!(rt.state.recent.contains("102"));
         press(&mut rt, "sign-out");
         assert_eq!(rt.state.recent.len(), 0);
+    }
+
+    #[test]
+    fn reopening_oldest_cached_channel_when_full_does_not_evict_it() {
+        let mut rt = reading(1);
+        // Fill the cache to RECENT_LIMIT with "200" as the oldest entry.
+        let mut seq = Seq::new();
+        let mut oldest = Chat::new(seq.next(), "200".into());
+        oldest.on(RoomNews::Page(Page {
+            messages: vec![chat::sample("900", "Antigo")],
+            more: false,
+        }));
+        rt.state.recent.save(oldest);
+        for i in 1..chat::RECENT_LIMIT {
+            let mut c = Chat::new(seq.next(), format!("fill-{i}"));
+            c.on(RoomNews::Page(Page {
+                messages: vec![chat::sample(&i.to_string(), "Oi")],
+                more: false,
+            }));
+            rt.state.recent.save(c);
+        }
+        assert_eq!(rt.state.recent.len(), chat::RECENT_LIMIT);
+
+        // Switching from loaded "102" to the oldest cached channel "200" must restore "200"
+        // instead of evicting it when saving "102".
+        rt.update(|s, tx| s.go_to_channel("200", tx));
+        let chat = rt.state.chat.as_ref().unwrap();
+        assert_eq!(chat.channel, "200");
+        assert_eq!(chat.page().unwrap().messages[0].id, "900");
+        assert!(rt.state.recent.contains("102"));
+    }
+
+    #[test]
+    fn cached_channel_clears_messages_on_access_denial_and_waits_to_paginate() {
+        let mut rt = reading(2);
+        rt.update(|s, tx| s.go_to_channel("200", tx));
+        rt.update(|s, tx| s.go_to_channel("102", tx));
+        assert!(!rt.state.chat.as_ref().unwrap().fresh);
+
+        // Pagination must wait until the fresh room reader has loaded its first page.
+        assert!(!rt.state.ask_older_for_test());
+
+        // An access-denial error replaces cached messages with the error state.
+        rt.update(|s, tx| {
+            tell(
+                s,
+                tx,
+                RoomNews::Failed(fluxer_red_net::NetError::Api {
+                    status: 403,
+                    code: String::new(),
+                    retry_after: None,
+                }),
+            )
+        });
+        assert!(rt.state.chat.as_ref().unwrap().page().is_none());
     }
 }
