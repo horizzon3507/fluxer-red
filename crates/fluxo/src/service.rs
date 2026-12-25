@@ -14,7 +14,11 @@ use fluxo_net::{
     Ask, Draft, End, Handoff, HandoffStatus, Instance, NetError, News, Notice, Pace, RoomNews,
     Secret, Watch,
 };
-use rune::{credentials::Credentials, machine::Attempt};
+use rune::{
+    credentials::Credentials,
+    image::{Image, ImageCache, ImageLimits},
+    machine::Attempt,
+};
 
 use crate::session::{Account, Answer, Problem};
 
@@ -38,6 +42,21 @@ type NoticeReport = Arc<dyn Fn(Attempt, Notice) + Send + Sync>;
 /// The channel, what was written to it, and what came of it.
 type WriteReport = Arc<dyn Fn(String, Write, Result<(), NetError>) + Send + Sync>;
 
+type FileReport = Arc<dyn Fn(FileNews) + Send + Sync>;
+
+/// What came of a file someone asked for, by its ID.
+pub enum FileNews {
+    Picture {
+        id: String,
+        image: Option<Image>,
+    },
+    /// Where a browser can open it.
+    Address {
+        id: String,
+        address: Option<String>,
+    },
+}
+
 /// Something to do to the messages of a channel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Write {
@@ -52,6 +71,7 @@ pub struct Service {
     rooms: RoomReport,
     writes: WriteReport,
     notices: NoticeReport,
+    files: FileReport,
     /// Dropping it cancels the login in progress.
     login: Option<Sender<()>>,
     /// Dropping it closes the live connection.
@@ -71,6 +91,8 @@ struct Work {
     settle: Duration,
     /// Whoever reads the open channel. Dropping it closes the channel.
     room: Arc<Mutex<Option<Sender<Ask>>>>,
+    /// Where files are asked for, so each one doesn't have to look for the server.
+    server: Arc<Mutex<Option<Instance>>>,
 }
 
 impl Service {
@@ -81,6 +103,7 @@ impl Service {
         rooms: RoomReport,
         writes: WriteReport,
         notices: NoticeReport,
+        files: FileReport,
     ) -> Self {
         let work = Work {
             address,
@@ -89,6 +112,7 @@ impl Service {
             lost: LOST,
             settle: SETTLE,
             room: Arc::default(),
+            server: Arc::default(),
         };
         Self {
             work,
@@ -96,6 +120,7 @@ impl Service {
             rooms,
             writes,
             notices,
+            files,
             login: None,
             live: None,
             marks: None,
@@ -176,6 +201,26 @@ impl Service {
         self.work.ask_room(ask);
     }
 
+    /// Reads an image and has it ready to be drawn, at most `width` pixels wide.
+    pub fn picture(&self, token: Secret, id: String, url: String, width: u32) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("picture", move || {
+            let image = work
+                .file(|server| server.image(&token, &url, width))
+                .and_then(decode);
+            files(FileNews::Picture { id, image });
+        });
+    }
+
+    /// Finds the address that opens a file in a browser.
+    pub fn address(&self, token: Secret, id: String, url: String) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("file address", move || {
+            let address = work.file(|server| server.link(&token, &url));
+            files(FileNews::Address { id, address });
+        });
+    }
+
     /// Reports after the open channel knows about the change.
     pub fn write(&mut self, token: Secret, channel: String, write: Write) {
         let (work, writes) = (self.work.clone(), self.writes.clone());
@@ -215,6 +260,23 @@ impl Service {
 impl Work {
     fn room(&self) -> MutexGuard<'_, Option<Sender<Ask>>> {
         self.room.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn file<T>(&self, ask: impl FnOnce(&Instance) -> Result<T, NetError>) -> Option<T> {
+        let server = || self.server.lock().unwrap_or_else(|e| e.into_inner());
+        let known = server().clone();
+        let result = known
+            .map_or_else(|| Instance::discover(&self.address), Ok)
+            .and_then(|instance| {
+                *server() = Some(instance.clone());
+                ask(&instance)
+            });
+        if let Err(error) = &result {
+            eprintln!("fluxo: can't read a file: {error}");
+            // The server can have moved.
+            *server() = None;
+        }
+        result.ok()
     }
 
     fn ask_room(&self, ask: Ask) {
@@ -492,6 +554,18 @@ impl Work {
             eprintln!("fluxo: can't remove the login from the keychain: {error}");
         }
     }
+}
+
+fn decode(bytes: Vec<u8>) -> Option<Image> {
+    let limits = ImageLimits::new()
+        .with_first_frame_only(true)
+        .with_max_pixels(4096 * 4096);
+    let image = ImageCache::new(Arc::new(|| {})).load_with_limits(bytes, limits);
+    if let Err(error) = image.wait() {
+        eprintln!("fluxo: can't show an image: {error}");
+        return None;
+    }
+    Some(image)
 }
 
 fn problem(error: &NetError) -> Problem {

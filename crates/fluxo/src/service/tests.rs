@@ -12,6 +12,7 @@ struct Bench {
     rooms: Receiver<(Attempt, RoomNews)>,
     notices: Receiver<(Attempt, Notice)>,
     writes: Receiver<(String, Write, Result<(), NetError>)>,
+    files: Receiver<FileNews>,
 }
 
 impl Bench {
@@ -33,6 +34,10 @@ impl Bench {
         let notice_report: NoticeReport = Arc::new(move |attempt, notice| {
             let _ = send.send((attempt, notice));
         });
+        let (send, files) = channel();
+        let file_report: FileReport = Arc::new(move |news| {
+            let _ = send.send(news);
+        });
         let address = mock.address().into();
         let mut service = Service::new(
             address,
@@ -41,6 +46,7 @@ impl Bench {
             room_report,
             write_report,
             notice_report,
+            file_report,
         );
         service.work.poll = Duration::from_millis(5);
         service.work.lost = Duration::from_millis(5);
@@ -52,6 +58,7 @@ impl Bench {
             rooms,
             notices,
             writes,
+            files,
         }
     }
 
@@ -346,4 +353,21 @@ fn a_notice_arrives_and_what_was_read_reaches_the_server() {
     bench.service.mark_read("200".into(), "1".into());
     bench.service.mark_read("200".into(), notice.id.clone());
     bench.wait_for(|mock| mock.read_up_to("200").as_ref() == Some(&notice.id));
+}
+
+#[test]
+fn an_image_comes_ready_to_be_drawn_and_a_file_that_is_not_one_does_not() {
+    let bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    let picture = |file: &str| {
+        let url = format!("{}/files/{file}?ex=ffffffff", bench.mock.address());
+        bench.service.picture(token.clone(), "7".into(), url, 800);
+        match bench.files.recv_timeout(Duration::from_secs(10)) {
+            Ok(FileNews::Picture { id, image }) if id == "7" => image,
+            _ => panic!("an answer about the image"),
+        }
+    };
+    assert_eq!(picture("1/tela.png").unwrap().size(), Some([960, 600]));
+    assert!(picture("3/notas.txt").is_none());
+    assert!(picture("99/nada.png").is_none());
 }

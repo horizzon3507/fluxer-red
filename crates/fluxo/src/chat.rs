@@ -1,5 +1,7 @@
 //! The messages of the open channel.
 
+use std::ops::Range;
+
 use fluxo_net::{
     Ask, Block, BlockKind, Channel, Directory, Message, NetError, Page, Person, Reply, RoomNews,
     Run, RunKind,
@@ -18,8 +20,8 @@ pub struct Chat {
     pub channel: String,
     pub page: Loaded,
     older: Older,
-    /// The first row on the screen.
-    first_row: usize,
+    /// The rows on the screen.
+    pub rows: Range<usize>,
     /// The end of the list is on the screen.
     pub at_end: bool,
     /// The page has everything up to now, as far as the app knows.
@@ -66,7 +68,7 @@ impl Chat {
             channel,
             page: Loaded::Waiting,
             older: Older::Idle,
-            first_row: 0,
+            rows: 0..0,
             at_end: true,
             fresh: false,
             covers: None,
@@ -106,7 +108,7 @@ impl Chat {
     /// The message to hold still while older ones come in above. The first one can't be it: it loses
     /// its header when the message before it is from the same person or day.
     pub fn reading_place(&self) -> Option<String> {
-        let message = self.page()?.messages.get(self.first_row.max(1))?;
+        let message = self.page()?.messages.get(self.rows.start.max(1))?;
         Some(message.id.clone())
     }
 
@@ -202,8 +204,9 @@ pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
         )
         .on_visible_rows(|s: &mut State, rows| {
             if let Some(chat) = &mut s.chat {
-                chat.first_row = rows.start;
+                chat.rows = rows.clone();
             }
+            s.show_pictures();
             rows.start < NEAR && s.ask_older(false)
         });
     let mut view = col().key("page").w_full().h_full().child(

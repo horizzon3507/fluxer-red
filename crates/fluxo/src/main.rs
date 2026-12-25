@@ -5,6 +5,7 @@ mod compose;
 mod home;
 mod login;
 mod message;
+mod pictures;
 mod service;
 mod session;
 
@@ -44,7 +45,8 @@ fn main() {
             }
             clicks.update(move |s: &mut app::State, tx| s.open_notice(&click.id, tx));
         });
-        let (answers, rooms, notices, app) = (
+        let (answers, rooms, notices, files, app) = (
+            handle.clone(),
             handle.clone(),
             handle.clone(),
             handle.clone(),
@@ -67,6 +69,9 @@ fn main() {
             let notice_report = Arc::new(move |attempt, notice| {
                 notices.update(move |s: &mut app::State, _| s.on_notice(attempt, notice));
             });
+            let file_report = Arc::new(move |news| {
+                files.update(move |s: &mut app::State, tx| s.on_file(news, tx));
+            });
             let service = Service::new(
                 address,
                 Credentials::system(),
@@ -74,6 +79,7 @@ fn main() {
                 room_report,
                 write_report,
                 notice_report,
+                file_report,
             );
             s.connect(service, tx);
         });
