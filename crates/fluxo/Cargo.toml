@@ -15,6 +15,7 @@ fluxo-net.workspace = true
 jiff = "1"
 rune.workspace = true
 rune-kit.workspace = true
+rune-notify.workspace = true
 
 [dev-dependencies]
 fluxo-mock.workspace = true

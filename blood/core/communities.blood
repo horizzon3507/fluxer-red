@@ -9,6 +9,14 @@ pub struct Community {
     /// False while the server can't reach it.
     pub available: bool
     pub channels: Vec<Channel>
+    /// The roles the account has here.
+    pub roles: Vec<str>
+    /// When the account joined, as the server writes it, or empty.
+    pub joined: str
+    /// The notification level for who never chose one.
+    pub level: u64
+    /// It has more than `LARGE` members.
+    pub large: bool
 }
 
 /// Every place the account can open.
@@ -19,7 +27,23 @@ pub struct Directory {
 }
 
 @derive(std.Json)
-priv struct GuildName { priv name: str }
+priv struct GuildName {
+    priv name: str
+    priv default_message_notifications: Option<u64>
+    priv features: Option<Vec<str>>
+}
+
+@derive(std.Json)
+priv struct Member { priv user: Option<WireUser>, priv roles: Option<Vec<str>> }
+
+@derive(std.Json)
+priv struct MemberUpdate { priv guild_id: str, priv user: WireUser, priv roles: Option<Vec<str>> }
+
+@derive(std.Json)
+priv struct MemberUpdateFrame { priv d: MemberUpdate }
+
+/// The server treats a community with more members than this as large.
+priv const LARGE: u64 = 250
 
 /// A guild as Ready and Guild Create send it. One that is down has no `properties`.
 @derive(std.Json)
@@ -27,6 +51,9 @@ priv struct Guild {
     priv id: str
     priv properties: Option<GuildName>
     priv channels: Option<Vec<WireChannel>>
+    priv members: Option<Vec<Member>>
+    priv member_count: Option<u64>
+    priv joined_at: Option<str>
     priv unavailable: Option<bool>
     priv unavailable_hidden: Option<bool>
 }
@@ -35,7 +62,12 @@ priv struct Guild {
 priv struct GuildFrame { priv d: Guild }
 
 @derive(std.Json)
-priv struct GuildUpdate { priv id: str, priv name: str }
+priv struct GuildUpdate {
+    priv id: str
+    priv name: str
+    priv default_message_notifications: Option<u64>
+    priv features: Option<Vec<str>>
+}
 
 @derive(std.Json)
 priv struct GuildUpdateFrame { priv d: GuildUpdate }
@@ -49,52 +81,67 @@ priv struct GuildsFrame { priv d: Guilds }
 pub fn new_directory() -> Directory { Directory { communities: Vec.new(), direct: Vec.new() } }
 
 /// Reads everything from a Ready.
-pub fn read_directory(frame: str) -> Directory fails { std.json.Bad } {
+pub fn read_directory(frame: str, me: str) -> Directory fails { std.json.Bad } {
     let ready = std.json.decode<GuildsFrame>(frame)?
     let directory = new_directory()
-    for i in 0..ready.d.guilds.len() { put(mut directory.communities, ready.d.guilds[i]) }
+    for i in 0..ready.d.guilds.len() { put(mut directory.communities, ready.d.guilds[i], me) }
     if ready.d.private_channels is Some(direct) {
         for i in 0..direct.len() { put_channel(mut directory.direct, direct[i]) }
     }
     directory
 }
 
-/// A copy in the order the app shows it.
-pub fn arranged(directory: Directory) -> Directory {
+/// A copy in the order the app shows it, with what is unread.
+pub fn arranged(directory: Directory, reads: Reads) -> Directory {
     let communities: Vec<Community> = Vec.new()
     for i in 0..directory.communities.len() {
         let c = directory.communities[i].clone()
         c.channels = arrange(c.channels)
+        mark_channels(mut c.channels, c.id, c.joined, reads)
         communities.push(move c)
     }
-    Directory { communities: move communities, direct: arrange_direct(directory.direct) }
+    let direct = arrange_direct(directory.direct)
+    mark_channels(mut direct, "", "", reads)
+    Directory { communities: move communities, direct: move direct }
 }
 
-/// Applies one event. Returns false for an event that isn't about the list.
-pub fn update_communities(mut list: Vec<Community>, event: str, frame: str) -> bool fails { std.json.Bad } {
+/// Applies one event. `me` is the account's ID. Returns false for an event that changes nothing here.
+pub fn update_communities(mut list: Vec<Community>, event: str, frame: str, me: str) -> bool fails { std.json.Bad } {
     if event == "GUILD_CREATE" || event == "GUILD_SYNC" {
         let created = std.json.decode<GuildFrame>(frame)?
-        put(mut list, created.d)
+        put(mut list, created.d, me)
         true
     } else if event == "GUILD_UPDATE" {
         let updated = std.json.decode<GuildUpdateFrame>(frame)?
-        if find(list, updated.d.id) is Some(at) { list[at].name = updated.d.name.clone() }
+        if find(list, updated.d.id) is Some(at) {
+            list[at].name = updated.d.name.clone()
+            list[at].level = usual_level(list[at].large, updated.d.features, updated.d.default_message_notifications)
+        }
         true
     } else if event == "GUILD_DELETE" {
         let gone = std.json.decode<GuildFrame>(frame)?
         if gone.d.unavailable ?? false {
-            put(mut list, gone.d)
+            put(mut list, gone.d, me)
         } else {
             take_out(mut list, gone.d.id)
         }
         true
+    } else if event == "GUILD_MEMBER_UPDATE" {
+        let changed = std.json.decode<MemberUpdateFrame>(frame)?
+        if changed.d.user.id == me {
+            if find(list, changed.d.guild_id) is Some(at) {
+                if changed.d.roles is Some(roles) { list[at].roles = roles.clone() }
+            }
+        }
+        // Only later mentions depend on it.
+        false
     } else {
         false
     }
 }
 
 /// Adds the guild or replaces the one with its ID. A hidden one is taken out.
-priv fn put(mut list: Vec<Community>, guild: Guild) {
+priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
     let at = find(list, guild.id)
     let down = guild.unavailable ?? false
     if down && (guild.unavailable_hidden ?? false) {
@@ -113,8 +160,48 @@ priv fn put(mut list: Vec<Community>, guild: Guild) {
     } else if at is Some(i) {
         channels = list[i].channels.clone()
     }
-    let community = Community { id: guild.id.clone(), name: name, available: !down, channels: move channels }
+    let roles: Vec<str> = Vec.new()
+    let joined = ""
+    let level: u64 = 0
+    let large = false
+    if at is Some(i) {
+        roles = list[i].roles.clone()
+        joined = list[i].joined.clone()
+        level = list[i].level
+        large = list[i].large
+    }
+    if guild.members is Some(members) {
+        for member in members {
+            if member.user is Some(user) {
+                if user.id == me { roles = (member.roles ?? Vec.new()).clone() }
+            }
+        }
+    }
+    if guild.joined_at is Some(since) { joined = since.clone() }
+    if guild.member_count is Some(count) { large = count > LARGE }
+    if guild.properties is Some(properties) {
+        level = usual_level(large, properties.features, properties.default_message_notifications)
+    }
+    let community = Community {
+        id: guild.id.clone()
+        name: name
+        available: !down
+        channels: move channels
+        roles: move roles
+        joined: joined
+        level: level
+        large: large
+    }
     if at is Some(i) { list[i] = move community } else { list.push(move community) }
+}
+
+/// Large communities only tell of mentions, whatever their admins chose.
+priv fn usual_level(large: bool, features: Option<Vec<str>>, chosen: Option<u64>) -> u64 {
+    if large { return 1 }
+    for feature in features ?? Vec.new() {
+        if feature == "LARGE_GUILD_OVERRIDE" || feature == "VERY_LARGE_GUILD" { return 1 }
+    }
+    chosen ?? 0
 }
 
 priv fn take_out(mut list: Vec<Community>, id: str) {

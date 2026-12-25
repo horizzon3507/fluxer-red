@@ -217,6 +217,10 @@ pub(crate) fn api(
             state.gateway.dispatch("MESSAGE_CREATE", &message);
             (200, message)
         }
+        (Method::Post, [id, "ack"]) => {
+            state.gateway.mark_read(channel, id);
+            (204, Value::Null)
+        }
         (Method::Patch, [id]) => {
             let list = state.messages.channels.entry(channel.into()).or_default();
             let Some(message) = list.iter_mut().find(|m| m["id"] == *id) else {

@@ -18,6 +18,12 @@ pub struct Channel {
     pub url: str
     /// The other people in a direct message.
     pub people: Vec<Person>
+    /// The last message the account read, or empty. Only a directory from `arranged` has this and the rest.
+    pub seen: str
+    /// Something here is new to the account and not muted.
+    pub unread: bool
+    /// How many unread messages are for the account.
+    pub mentions: u64
 }
 
 @derive(std.Json)
@@ -96,6 +102,9 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
         last: move last
         url: (wire.url ?? "").clone()
         people: move people
+        seen: ""
+        unread: false
+        mentions: 0
     }
     if at is Some(i) { list[i] = move channel } else { list.push(move channel) }
 }
@@ -146,6 +155,14 @@ pub fn update_channels(mut directory: Directory, event: str, frame: str) -> bool
                 return true
             }
         }
+        for community in mut directory.communities {
+            if find_channel(community.channels, message.d.channel_id) is Some(at) {
+                if compare_ids(community.channels[at].last, message.d.id) == .Less {
+                    community.channels[at].last = message.d.id.clone()
+                }
+            }
+        }
+        // The order in a community doesn't follow its messages. `take_message` tells what else changed.
         false
     } else {
         false
@@ -202,17 +219,17 @@ priv fn has_category(list: Vec<Channel>, id: str) -> bool {
 }
 
 /// IDs are decimal numbers, so a longer one is newer.
-priv fn compare_ids(a: str, b: str) -> std.Ordering {
+pub fn compare_ids(a: str, b: str) -> std.Ordering {
     if a.len != b.len { a.len.cmp(b.len) } else { a.cmp(b) }
 }
 
-priv fn person(user: WireUser) -> Person {
+pub fn person(user: WireUser) -> Person {
     let shown = user.global_name ?? ""
     let name = if shown != "" { shown.clone() } else { (user.username ?? "").clone() }
     Person { id: user.id.clone(), name: name }
 }
 
-priv fn find_channel(list: Vec<Channel>, id: str) -> Option<u64> {
+pub fn find_channel(list: Vec<Channel>, id: str) -> Option<u64> {
     for i in 0..list.len() {
         if list[i].id == id { return .Some(i) }
     }

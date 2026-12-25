@@ -33,6 +33,9 @@ pub(crate) struct State {
     direct: Vec<Value>,
     /// Communities with so many members that a session only gets everything from the ones it opened.
     large: HashSet<String>,
+    /// The last message read in each channel and the mentions after it.
+    reads: HashMap<String, (String, u64)>,
+    settings: Vec<Value>,
     /// Milliseconds, as Hello says it.
     interval: u64,
     seen: Seen,
@@ -105,6 +108,12 @@ impl Default for State {
                 }),
             ],
             large: HashSet::from(["10".into()]),
+            reads: HashMap::from([
+                ("102".into(), ("1120".into(), 0)),
+                ("200".into(), ("900".into(), 0)),
+                ("201".into(), ("901".into(), 0)),
+            ]),
+            settings: Vec::new(),
             interval: 41_250,
             seen: Seen::default(),
             cut: (0, None),
@@ -152,6 +161,23 @@ impl Mock {
         sessions.any(|session| session.active.contains(community))
     }
 
+    /// The last message read in a channel.
+    pub fn read_up_to(&self, channel: &str) -> Option<String> {
+        let state = self.state();
+        state.gateway.reads.get(channel).map(|(id, _)| id.clone())
+    }
+
+    /// Changes how the account is told about a place, as another session would.
+    pub fn set_notifications(&self, settings: Value) {
+        let mut state = self.state();
+        let old = &mut state.gateway.settings;
+        old.retain(|one| one["guild_id"] != settings["guild_id"]);
+        old.push(settings.clone());
+        state
+            .gateway
+            .dispatch("USER_GUILD_SETTINGS_UPDATE", &settings);
+    }
+
     /// Forgets every session, so no client can resume.
     pub fn forget_sessions(&self) {
         self.state().gateway.sessions.clear();
@@ -165,6 +191,9 @@ impl Mock {
 
 impl State {
     pub fn dispatch(&mut self, event: &str, body: &Value) {
+        if event == "MESSAGE_CREATE" {
+            self.count(body);
+        }
         let community = self.large_community_of(event, body);
         for session in self.sessions.values_mut() {
             if community
@@ -172,7 +201,49 @@ impl State {
                 .is_none_or(|id| session.active.contains(id))
             {
                 session.push(event, body.clone());
+            } else if event == "MESSAGE_CREATE"
+                && let (Some(community), Some(channel)) = (&community, body["channel_id"].as_str())
+            {
+                // The real one waits up to 30 seconds and sends several channels at once.
+                let news = json!({ "guild_id": community, "channels": { channel: body["id"] } });
+                session.push("PASSIVE_UPDATES", news);
             }
+        }
+    }
+
+    /// Keeps the state that a new session starts with.
+    fn count(&mut self, message: &Value) {
+        let (channel, id) = (&message["channel_id"], &message["id"]);
+        let guilds = self.guilds.iter_mut();
+        let lists = guilds.filter_map(|guild| guild["channels"].as_array_mut());
+        for place in lists.flatten().chain(&mut self.direct) {
+            if place["id"] == *channel {
+                place["last_message_id"] = id.clone();
+            }
+        }
+        let me = &crate::user()["id"];
+        let mine = message["author"]["id"] == *me;
+        let direct = self.direct.iter().any(|place| place["id"] == *channel);
+        let mut named = message["mentions"].as_array().into_iter().flatten();
+        let named = named.any(|person| person["id"] == *me);
+        let (Some(channel), Some(id)) = (channel.as_str(), id.as_str()) else {
+            return;
+        };
+        if mine {
+            self.reads.insert(channel.into(), (id.into(), 0));
+        } else if (direct || named)
+            && let Some((_, mentions)) = self.reads.get_mut(channel)
+        {
+            *mentions += 1;
+        }
+    }
+
+    pub fn mark_read(&mut self, channel: &str, id: &str) {
+        self.reads.insert(channel.into(), (id.into(), 0));
+        let body = json!({ "channel_id": channel, "message_id": id, "mention_count": 0 });
+        // Unlike other message events, this one is about the account, so nothing holds it back.
+        for session in self.sessions.values_mut() {
+            session.push("MESSAGE_ACK", body.clone());
         }
     }
 
@@ -388,6 +459,10 @@ fn hear(message: &Value, state: &mut crate::State, session: &mut Option<(String,
                     "user": crate::user(),
                     "guilds": gateway.guilds,
                     "private_channels": gateway.direct,
+                    "read_states": gateway.reads.iter().map(|(id, (last, mentions))| json!({
+                        "id": id, "last_message_id": last, "mention_count": mentions, "version": "0",
+                    })).collect::<Vec<_>>(),
+                    "user_guild_settings": gateway.settings,
                 }),
             );
             gateway.sessions.insert(id.clone(), new);

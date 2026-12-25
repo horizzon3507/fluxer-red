@@ -17,6 +17,7 @@ unsafe extern "C" {
     fn fluxo_gateway_drop(handle: u64);
     fn fluxo_gateway_receive(
         handle: u64,
+        now: u64,
         frame: *const u8,
         frame_len: usize,
         interval: *mut u64,
@@ -40,7 +41,8 @@ unsafe extern "C" {
         out: *mut u8,
         out_len: usize,
     ) -> i64;
-    fn fluxo_gateway_directory(handle: u64, out: *mut u8, out_len: usize) -> i64;
+    fn fluxo_gateway_directory(handle: u64, now: u64, out: *mut u8, out_len: usize) -> i64;
+    fn fluxo_gateway_notice(handle: u64, out: *mut u8, out_len: usize) -> i64;
     fn fluxo_gateway_close(handle: u64, code: u64) -> i64;
     fn fluxo_room_new(channel: *const u8, channel_len: usize) -> u64;
     fn fluxo_room_drop(handle: u64);
@@ -94,11 +96,17 @@ impl Handle {
         Ok(Self(handle))
     }
 
-    pub fn receive(&mut self, frame: &[u8], interval: &mut [u64]) -> Result<i64, CoreError> {
+    pub fn receive(
+        &mut self,
+        now: u64,
+        frame: &[u8],
+        interval: &mut [u64],
+    ) -> Result<i64, CoreError> {
         // SAFETY: as in `read_envelope`. Blood checks the handle.
         let result = unsafe {
             fluxo_gateway_receive(
                 self.0,
+                now,
                 frame.as_ptr(),
                 frame.len(),
                 interval.as_mut_ptr(),
@@ -133,9 +141,16 @@ impl Handle {
         Ok(result)
     }
 
-    pub fn directory(&mut self, out: &mut [u8]) -> Result<i64, CoreError> {
+    pub fn directory(&mut self, now: u64, out: &mut [u8]) -> Result<i64, CoreError> {
         // SAFETY: as in `receive`.
-        let result = unsafe { fluxo_gateway_directory(self.0, out.as_mut_ptr(), out.len()) };
+        let result = unsafe { fluxo_gateway_directory(self.0, now, out.as_mut_ptr(), out.len()) };
+        check_trap()?;
+        Ok(result)
+    }
+
+    pub fn notice(&mut self, out: &mut [u8]) -> Result<i64, CoreError> {
+        // SAFETY: as in `receive`.
+        let result = unsafe { fluxo_gateway_notice(self.0, out.as_mut_ptr(), out.len()) };
         check_trap()?;
         Ok(result)
     }

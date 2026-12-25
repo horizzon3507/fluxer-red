@@ -7,12 +7,13 @@ use rune::{Cx, El, ScrollSpec, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, Kit,
     shell::{
-        PaneState, Sidebar, SidebarHeader, SidebarPeek, SidebarRow, SidebarToggle, SplitView,
-        Toolbar,
+        PaneState, RowStatus, Sidebar, SidebarHeader, SidebarPeek, SidebarRow, SidebarToggle,
+        SplitView, Toolbar,
     },
 };
 
 use crate::{
+    alerts::count,
     app::State,
     chat, login,
     session::{Account, Event},
@@ -101,14 +102,16 @@ pub fn view(
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(rail(directory, community, k))
+        .child(rail(s, directory, community, k))
         .child(
             col()
                 .key("list")
                 .grow(1.0)
                 .min_w(0.0)
                 .h_full()
-                .child(channels(account, directory, community, channel, online, k)),
+                .child(channels(
+                    s, account, directory, community, channel, online, k,
+                )),
         );
     let page = main(s, account, community, channel, k);
     SplitView::new(page)
@@ -124,13 +127,13 @@ pub fn view(
         .build(k)
 }
 
-fn rail(directory: &Directory, open: Option<&Community>, k: &Kit) -> El {
+fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> El {
     let direct = tile(
         "direct",
-        "@",
         "Mensagens diretas",
         open.is_none(),
         true,
+        s.unread(&directory.direct),
         None,
         k,
     );
@@ -139,10 +142,10 @@ fn rail(directory: &Directory, open: Option<&Community>, k: &Kit) -> El {
         let selected = open.is_some_and(|open| open.id == c.id);
         tile(
             &format!("community-{}", c.id),
-            &initials(name),
             name,
             selected,
             c.available,
+            s.unread(&c.channels),
             Some(c.id.clone()),
             k,
         )
@@ -165,24 +168,34 @@ fn rail(directory: &Directory, open: Option<&Community>, k: &Kit) -> El {
 
 fn tile(
     key: &str,
-    letters: &str,
     name: &str,
     selected: bool,
     available: bool,
+    (unread, mentions): (bool, u64),
     place: Option<String>,
     k: &Kit,
 ) -> El {
-    let label = if available {
-        name.to_owned()
+    let letters = if place.is_some() {
+        initials(name)
     } else {
-        format!("{name}, fora do ar")
+        "@".into()
     };
+    let mut label = name.to_owned();
+    if !available {
+        label.push_str(", fora do ar");
+    }
+    match mentions {
+        0 if unread => label.push_str(", não lida"),
+        0 => {}
+        1 => label.push_str(", 1 menção"),
+        _ => label.push_str(&format!(", {mentions} menções")),
+    }
     let (fill, ink) = if selected {
         (k.c.text_base, k.c.bg_base)
     } else {
         (k.c.bg_base, k.c.text_base)
     };
-    col()
+    let tile = col()
         .key(key.to_owned())
         .w(TILE)
         .h(TILE)
@@ -202,10 +215,35 @@ fn tile(
             s.home.go_to(place.clone());
             s.follow_home(tx);
         })
-        .child(text(letters.to_owned()).font(k.ty.ui_medium).color(ink))
+        .child(text(letters).font(k.ty.ui_medium).color(ink));
+    let mark = if mentions > 0 {
+        row()
+            .h(16.0)
+            .min_w(16.0)
+            .px(4.0)
+            .center()
+            .radius(8.0)
+            .fill(k.c.bg_accent)
+            .child(
+                text(count(mentions))
+                    .font(k.ty.small_medium)
+                    .color(k.c.white),
+            )
+    } else if unread {
+        row().w(10.0).h(10.0).radius(5.0).fill(k.c.bg_accent)
+    } else {
+        return tile;
+    };
+    // In the corner, over the edge.
+    tile.child(
+        mark.key("mark")
+            .pin(None, Some(-4.0), Some(-4.0), None)
+            .a11y_hidden(),
+    )
 }
 
 fn channels(
+    s: &State,
     account: &Account,
     directory: &Directory,
     community: Option<&Community>,
@@ -243,6 +281,15 @@ fn channels(
                 item = item.detail("voz");
             } else if link {
                 item = item.detail("link");
+            }
+            let (unread, mentions) = s.unread([channel]);
+            if mentions > 0 {
+                item = item.badge(count(mentions));
+            } else if unread {
+                item = item.status(RowStatus::Unread);
+            }
+            if unread {
+                item = item.title_style(k.ty.ui_medium);
             }
             let item = item
                 .build(k)

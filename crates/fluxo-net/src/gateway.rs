@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use fluxo_core::{Close, CoreError, Directory, Gateway, Step};
+use fluxo_core::{Close, CoreError, Directory, Gateway, Notice, Step};
 use tungstenite::{
     Error, HandshakeError, Message, WebSocket,
     client::IntoClientRequest,
@@ -38,6 +38,8 @@ pub enum News {
     Up,
     /// A frame with an event, for whoever follows a channel.
     Event(String),
+    /// A new message the account wants to hear about.
+    Notice(Notice),
     /// The connection dropped, and another one is on the way.
     Down,
 }
@@ -236,7 +238,12 @@ fn connection(
             };
             match gateway.receive(frame.as_bytes()) {
                 Ok(Step::Idle) => {}
-                Ok(Step::Event) => tell(News::Event(frame.to_string())),
+                Ok(Step::Event) => {
+                    tell(News::Event(frame.to_string()));
+                    if let Some(notice) = gateway.notice()? {
+                        tell(News::Notice(notice));
+                    }
+                }
                 Ok(Step::Hello(every)) => {
                     // Zero would never stop sending.
                     let every = every.max(Duration::from_millis(20));
@@ -268,6 +275,9 @@ fn connection(
                     tell(News::Live(gateway.directory()?));
                     // A new message can also move its conversation up.
                     tell(News::Event(frame.to_string()));
+                    if let Some(notice) = gateway.notice()? {
+                        tell(News::Notice(notice));
+                    }
                 }
                 Ok(Step::Reconnect) => {
                     return Ok(Outcome::Dropped {

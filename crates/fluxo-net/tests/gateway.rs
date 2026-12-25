@@ -5,7 +5,7 @@ use std::{
 };
 
 use fluxo_mock::Mock;
-use fluxo_net::{End, Instance, News, Pace, Secret, Watch};
+use fluxo_net::{Directory, End, Instance, News, Pace, Secret, Watch};
 use serde_json::json;
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -48,7 +48,7 @@ impl Bench {
     fn next(&self) -> News {
         loop {
             match self.news.recv_timeout(LIMIT).expect("news") {
-                News::Up | News::Event(_) => {}
+                News::Up | News::Event(_) | News::Notice(_) => {}
                 news => return news,
             }
         }
@@ -195,6 +195,9 @@ fn a_large_community_only_sends_everything_while_it_is_open() {
         loop {
             if let News::Event(frame) = bench.news.recv_timeout(LIMIT).expect("news") {
                 let frame: serde_json::Value = serde_json::from_str(&frame).unwrap();
+                if frame["t"] != "MESSAGE_CREATE" {
+                    continue;
+                }
                 let text = frame["d"]["content"]
                     .as_str()
                     .unwrap_or_default()
@@ -238,4 +241,42 @@ fn a_large_community_only_sends_everything_while_it_is_open() {
     open(None);
     synced();
     bench.wait_for(|m| !m.has_open("10"));
+}
+
+#[test]
+fn what_is_unread_follows_messages_and_reading() {
+    let mock = Mock::start();
+    let token = mock.sign_in();
+    let bench = Bench::new(mock, token.clone());
+    let geral = |list: &Directory| {
+        let mut channels = list.communities[0].channels.iter();
+        let channel = channels.find(|c| c.id == "102").unwrap();
+        (channel.unread, channel.mentions, channel.last.clone())
+    };
+    let changed = || match bench.next() {
+        News::Live(list) => geral(&list),
+        other => panic!("{other:?}"),
+    };
+    bench.names();
+    // The community is large and closed, so only a mention brings the message itself.
+    bench.mock.say("102", "Oi");
+    assert!(matches!(changed(), (true, 0, _)));
+    bench.mock.say("102", "Oi, <@1>");
+    let notice = loop {
+        if let News::Notice(notice) = bench.news.recv_timeout(LIMIT).expect("news") {
+            break notice;
+        }
+    };
+    assert_eq!(
+        (notice.channel.as_str(), notice.text.as_str()),
+        ("102", "Oi, @Marina")
+    );
+
+    let instance = Instance::discover(bench.mock.address()).unwrap();
+    instance
+        .mark_read(&Secret::new(token), "102", &notice.id)
+        .unwrap();
+    let (unread, mentions, last) = changed();
+    assert_eq!((unread, mentions), (false, 0));
+    assert_eq!(bench.mock.read_up_to("102"), Some(last));
 }

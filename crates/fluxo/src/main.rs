@@ -1,3 +1,4 @@
+mod alerts;
 mod app;
 mod chat;
 mod compose;
@@ -10,9 +11,11 @@ mod session;
 use std::{sync::Arc, time::Duration};
 
 use rune::credentials::Credentials;
+use rune_notify::{Click, Identity};
 
 use crate::{service::Service, session::Event};
 
+const APP_ID: &str = "io.github.horizzon3507.fluxo";
 const INSTANCE: &str = "https://fluxer.com";
 /// How long a logout can hold the app after its windows close.
 const QUIT_LIMIT: Duration = Duration::from_secs(5);
@@ -21,9 +24,32 @@ fn main() {
     rune::prewarm_gpu();
     let app = rune::App::new(app::spec());
     let handle = app.handle();
+    let focus = handle.clone();
     // Headless runs skip `on_ready`, so they never reach the network or the keychain.
-    app.on_ready(move |_| {
-        let (answers, rooms, app) = (handle.clone(), handle.clone(), handle.clone());
+    app.on_window_focus(move |event| {
+        let focused = event.focused();
+        focus.update(move |s: &mut app::State, _| s.set_focused(focused));
+    })
+    .on_ready(move |_| {
+        if let Err(error) = rune_notify::register(&Identity::new(APP_ID, "Fluxo")) {
+            eprintln!("fluxo: can't set up notifications: {error}");
+        }
+        // On Linux, one posted before this is done is lost.
+        rune_notify::prepare();
+        let clicks = handle.clone();
+        rune_notify::on_click(move |click: Click| {
+            match click.activation_token() {
+                Some(token) => clicks.activate(token),
+                None => clicks.focus(),
+            }
+            clicks.update(move |s: &mut app::State, tx| s.open_notice(&click.id, tx));
+        });
+        let (answers, rooms, notices, app) = (
+            handle.clone(),
+            handle.clone(),
+            handle.clone(),
+            handle.clone(),
+        );
         let handle = handle.clone();
         app.update(move |s, tx| {
             let address = std::env::var("FLUXO_INSTANCE").unwrap_or_else(|_| INSTANCE.into());
@@ -38,12 +64,16 @@ fn main() {
             let write_report = Arc::new(move |channel: String, write, result| {
                 handle.update(move |s: &mut app::State, _| s.on_written(&channel, &write, result));
             });
+            let notice_report = Arc::new(move |attempt, notice| {
+                notices.update(move |s: &mut app::State, _| s.on_notice(attempt, notice));
+            });
             let service = Service::new(
                 address,
                 Credentials::system(),
                 report,
                 room_report,
                 write_report,
+                notice_report,
             );
             s.connect(service, tx);
         });
