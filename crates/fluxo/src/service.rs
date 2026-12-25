@@ -2,14 +2,16 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard,
         mpsc::{self, RecvTimeoutError, Sender, TryRecvError},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
-use fluxo_net::{End, Handoff, HandoffStatus, Instance, NetError, News, Pace, Secret};
+use fluxo_net::{
+    Ask, End, Handoff, HandoffStatus, Instance, NetError, News, Pace, RoomNews, Secret, Watch,
+};
 use rune::{credentials::Credentials, machine::Attempt};
 
 use crate::session::{Account, Answer, Problem};
@@ -24,14 +26,16 @@ const LOGIN_LIMIT: Duration = Duration::from_secs(6 * 60);
 const LOST: Duration = Duration::from_secs(15);
 
 type Report = Arc<dyn Fn(Attempt, Answer) + Send + Sync>;
+type RoomReport = Arc<dyn Fn(Attempt, RoomNews) + Send + Sync>;
 
 pub struct Service {
     work: Work,
     report: Report,
+    rooms: RoomReport,
     /// Dropping it cancels the login in progress.
     login: Option<Sender<()>>,
     /// Dropping it closes the live connection.
-    live: Option<Sender<()>>,
+    live: Option<Sender<Option<String>>>,
     /// Work that has to end before the app does.
     running: Vec<JoinHandle<()>>,
 }
@@ -42,19 +46,23 @@ struct Work {
     vault: Credentials,
     poll: Duration,
     lost: Duration,
+    /// Whoever reads the open channel. Dropping it closes the channel.
+    room: Arc<Mutex<Option<Sender<Ask>>>>,
 }
 
 impl Service {
-    pub fn new(address: String, vault: Credentials, report: Report) -> Self {
+    pub fn new(address: String, vault: Credentials, report: Report, rooms: RoomReport) -> Self {
         let work = Work {
             address,
             vault,
             poll: POLL,
             lost: LOST,
+            room: Arc::default(),
         };
         Self {
             work,
             report,
+            rooms,
             login: None,
             live: None,
             running: Vec::new(),
@@ -84,14 +92,40 @@ impl Service {
 
     pub fn follow(&mut self, attempt: Attempt, token: Secret) {
         let (work, report) = (self.work.clone(), self.report.clone());
-        let (keep, stop) = mpsc::channel();
+        let (keep, mut watch) = Watch::new();
         self.live = Some(keep);
         self.keep(spawn("live connection", move || {
             let show = |answer| report(attempt, answer);
-            if let Some(answer) = work.follow(&token, &stop, &show) {
+            if let Some(answer) = work.follow(&token, &mut watch, &show) {
                 show(answer);
             }
         }));
+    }
+
+    /// Says which community is open, so the server sends everything that happens in it.
+    pub fn watch(&self, community: Option<String>) {
+        if let Some(live) = &self.live {
+            // It fails when the connection ended for good.
+            let _ = live.send(community);
+        }
+    }
+
+    /// Reads a channel until another one opens or it closes.
+    pub fn open_room(&mut self, attempt: Attempt, channel: String, token: Secret) {
+        let (work, rooms) = (self.work.clone(), self.rooms.clone());
+        let (keep, asks) = mpsc::channel();
+        *self.work.room() = Some(keep);
+        spawn("channel", move || {
+            work.read_channel(&token, &channel, &asks, &mut |news| rooms(attempt, news));
+        });
+    }
+
+    pub fn close_room(&mut self) {
+        *self.work.room() = None;
+    }
+
+    pub fn ask_room(&self, ask: Ask) {
+        self.work.ask_room(ask);
     }
 
     pub fn sign_out(&mut self, token: Secret) {
@@ -120,6 +154,45 @@ impl Service {
 }
 
 impl Work {
+    fn room(&self) -> MutexGuard<'_, Option<Sender<Ask>>> {
+        self.room.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn ask_room(&self, ask: Ask) {
+        if let Some(room) = &*self.room() {
+            // It ends by itself only on a bug in the core, which it reports.
+            let _ = room.send(ask);
+        }
+    }
+
+    fn read_channel(
+        &self,
+        token: &Secret,
+        channel: &str,
+        asks: &mpsc::Receiver<Ask>,
+        tell: &mut dyn FnMut(RoomNews),
+    ) {
+        loop {
+            match Instance::discover(&self.address) {
+                Ok(instance) => {
+                    if let Err(bug) = instance.read_channel(token, channel, asks, tell) {
+                        tell(RoomNews::Failed(NetError::BadAnswer(bug.to_string())));
+                    }
+                    return;
+                }
+                Err(error) => tell(RoomNews::Failed(error)),
+            }
+            // Tries again when the person asks or the live connection comes back.
+            loop {
+                match asks.recv() {
+                    Ok(Ask::Refresh) => break,
+                    Ok(_) => {}
+                    Err(_) => return,
+                }
+            }
+        }
+    }
+
     fn restore(&self) -> Answer {
         let saved = match self.vault.read_account(VAULT, &self.address) {
             Ok(Some(saved)) => saved,
@@ -216,22 +289,17 @@ impl Work {
     }
 
     /// Returns `None` if it was told to stop.
-    fn follow(
-        &self,
-        token: &Secret,
-        stop: &mpsc::Receiver<()>,
-        show: &dyn Fn(Answer),
-    ) -> Option<Answer> {
+    fn follow(&self, token: &Secret, watch: &mut Watch, show: &dyn Fn(Answer)) -> Option<Answer> {
         loop {
             match Instance::discover(&self.address) {
                 Ok(instance) => {
-                    let mut tell = |news| {
-                        show(match news {
-                            News::Live(directory) => Answer::Live(directory),
-                            News::Down => Answer::Down,
-                        });
+                    let mut tell = |news| match news {
+                        News::Live(directory) => show(Answer::Live(directory)),
+                        News::Down => show(Answer::Down),
+                        News::Up => self.ask_room(Ask::Refresh),
+                        News::Event(frame) => self.ask_room(Ask::Frame(frame)),
                     };
-                    match instance.follow(token, Pace::default(), stop, &mut tell) {
+                    match instance.follow(token, Pace::default(), watch, &mut tell) {
                         Ok(End::Stopped) => return None,
                         Ok(End::Outdated) => return Some(Answer::Outdated),
                         // The login is only forgotten if the API agrees that it ended.
@@ -247,7 +315,7 @@ impl Work {
                 Err(error) => eprintln!("fluxo: can't find the live connection: {error}"),
             }
             show(Answer::Down);
-            if stop.recv_timeout(self.lost) == Err(RecvTimeoutError::Disconnected) {
+            if !watch.pause(self.lost) {
                 return None;
             }
         }

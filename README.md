@@ -1,6 +1,6 @@
 # Fluxo
 
-Um cliente multiplataforma para o [Fluxer](https://fluxer.com), não oficial. Em desenvolvimento: por enquanto ele entra na sua conta e mostra as comunidades, os canais e as mensagens diretas, ainda sem o conteúdo das conversas.
+Um cliente multiplataforma para o [Fluxer](https://fluxer.com), não oficial. Em desenvolvimento: por enquanto ele entra na sua conta e mostra as comunidades, os canais e as mensagens, que chegam ao vivo. Ainda não dá para escrever.
 
 | Pasta | O que tem |
 |---|---|
@@ -37,6 +37,13 @@ Para usar o app sem uma conta, abra a instância local em um terminal e o app em
 ```sh
 cargo run -p fluxo-mock
 FLUXO_INSTANCE=http://127.0.0.1:4780 cargo run -p fluxo
+```
+
+Para ver uma mensagem chegar ao vivo, entre no app e mande uma pela instância local:
+
+```sh
+curl http://127.0.0.1:4780/api/v1/channels/102/messages -H "Authorization: flx_mock_1" \
+  -d '{"content": "Oi, **Marina**", "author": {"id": "2", "username": "bia", "global_name": "Bia"}}'
 ```
 
 Licença: [AGPL-3.0-or-later](LICENSE).

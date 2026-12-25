@@ -59,6 +59,7 @@ pub fn gateway_receive_abi(handle: u64, frame: [u8], mut interval: [u64]) -> i64
         .Ok(.Resumed) => 6
         .Ok(.Event) => 7
         .Ok(.Directory) => 8
+        .Ok(.Synced) => 9
     }
 }
 
@@ -85,6 +86,16 @@ pub fn gateway_beat_abi(handle: u64, asked: bool, mut out: [u8]) -> i64 {
     write_whole(message, mut out)
 }
 
+/// Writes the message for when the open community goes from `last` to `open` to `out`. Returns its
+/// length as `fluxo_gateway_hail` does: 0 if there is nothing to say, -1 for text that isn't UTF-8.
+@export("fluxo_gateway_subscribe")
+pub fn gateway_subscribe_abi(last: [u8], open: [u8], mut out: [u8]) -> i64 {
+    let message = try { subscribe(std.bytes.to_str(last)?, std.bytes.to_str(open)?) } catch {
+        std.Malformed { .. } => return -1
+    }
+    write_whole(message, mut out)
+}
+
 /// Returns 0 to connect again, 1 if the token is no good or 2 if the app is too old.
 @export("fluxo_gateway_close")
 pub fn gateway_close_abi(handle: u64, code: u64) -> i64 {
@@ -103,6 +114,55 @@ pub fn gateway_directory_abi(handle: u64, mut out: [u8]) -> i64 {
         std.json.encode(arranged(g.directory))
     })
     write_whole(directory, mut out)
+}
+
+priv const ROOM: std.hot.BoxKey<Room> = std.hot.box_key<Room>()
+
+/// Makes the room of a channel that any thread can use, one at a time. Returns 0 if there is no
+/// space for it or `channel` isn't UTF-8. `fluxo_room_drop` frees it.
+@export("fluxo_room_new")
+pub fn room_new_abi(channel: [u8]) -> u64 {
+    let id = try { std.bytes.to_str(channel)? } catch { std.Malformed { .. } => return 0 }
+    match std.hot.try_box_new_shared_with_key<Room>(new_room(id), ROOM) {
+        .Ok(handle) => handle
+        .Err(_) => 0
+    }
+}
+
+@export("fluxo_room_drop")
+pub fn room_drop_abi(handle: u64) {
+    let _ = std.hot.try_box_drop<Room>(handle)
+}
+
+/// Puts in a page of up to `size` messages: the one before the oldest, or the newest.
+/// Returns 0, -1 for text that isn't UTF-8 or -2 for a bad page.
+@export("fluxo_room_page")
+pub fn room_page_abi(handle: u64, page: [u8], size: u64, older: bool) -> i64 {
+    let text = try { std.bytes.to_str(page)? } catch { std.Malformed { .. } => return -1 }
+    std.hot.with_box_mut<Room, i64>(handle, |mut room: Room| -> i64 {
+        try {
+            if older { put_older(mut room, text, size)? } else { put_newest(mut room, text, size)? }
+            0
+        } catch { std.json.Bad { .. } => -2 }
+    })
+}
+
+/// Handles a frame. Returns 1 if the room changed, 0 if it didn't, and errors as `fluxo_room_page` does.
+@export("fluxo_room_receive")
+pub fn room_receive_abi(handle: u64, frame: [u8]) -> i64 {
+    std.hot.with_box_mut<Room, i64>(handle, |mut room: Room| -> i64 {
+        try { if update_room(mut room, frame)? { 1 } else { 0 } } catch {
+            std.Malformed { .. } => -1
+            std.json.Bad { .. } => -2
+        }
+    })
+}
+
+/// Writes the room to `out` as JSON. Returns its length as `fluxo_gateway_hail` does.
+@export("fluxo_room_read")
+pub fn room_read_abi(handle: u64, mut out: [u8]) -> i64 {
+    let page = std.hot.with_box_mut<Room, str>(handle, |mut room: Room| -> str { std.json.encode(read_room(room)) })
+    write_whole(page, mut out)
 }
 
 priv fn write_whole(message: str, mut out: [u8]) -> i64 {

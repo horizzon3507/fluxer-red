@@ -14,7 +14,7 @@ use rune_kit::{
 
 use crate::{
     app::State,
-    login,
+    chat, login,
     session::{Account, Event},
 };
 
@@ -69,7 +69,7 @@ impl Home {
         self.pane.toggle();
     }
 
-    fn community<'a>(&self, directory: &'a Directory) -> Option<&'a Community> {
+    pub fn community<'a>(&self, directory: &'a Directory) -> Option<&'a Community> {
         let id = self.community.as_ref()?;
         directory.communities.iter().find(|c| c.id == *id)
     }
@@ -110,7 +110,8 @@ pub fn view(
                 .h_full()
                 .child(channels(account, directory, community, channel, online, k)),
         );
-    SplitView::new(main(account, community, channel, k))
+    let page = main(s, account, community, channel, k);
+    SplitView::new(page)
         .sidebar(&s.home.pane, |s: &mut State| &mut s.home.pane, side)
         .toolbar(Toolbar::new().title(title))
         .titlebar_inset(cx.titlebar_inset())
@@ -197,7 +198,10 @@ fn tile(
         .help(label)
         .focusable(true)
         .focus_ring(2.0, 2.0, k.c.border_focus)
-        .on_press(move |s: &mut State, _: &mut Tx| s.home.go_to(place.clone()))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            s.home.go_to(place.clone());
+            s.follow_home(tx);
+        })
         .child(text(letters.to_owned()).font(k.ty.ui_medium).color(ink))
 }
 
@@ -230,6 +234,7 @@ fn channels(
                 .on_select(move |s: &mut State, tx: &mut Tx| {
                     if !link {
                         s.home.open(place.clone(), id.clone());
+                        s.follow_home(tx);
                     } else if url.starts_with("https://") || url.starts_with("http://") {
                         let _ = tx.open_url(&url);
                     }
@@ -277,15 +282,38 @@ fn channels(
     .build(k)
 }
 
+/// Whether the app can show what is in this channel.
+pub fn can_open(channel: &Channel) -> bool {
+    !matches!(channel.kind, CATEGORY | VOICE | LINK)
+}
+
 fn main(
+    s: &State,
     account: &Account,
     community: Option<&Community>,
     channel: Option<&Channel>,
     k: &Kit,
 ) -> El {
+    if community.is_none_or(|c| c.available)
+        && let Some(channel) = channel
+        && let Some(chat) = &s.chat
+        && chat.channel == channel.id
+    {
+        let name = channel_name(channel, community.is_some());
+        let page = chat::view(chat, name, k);
+        if account.saved {
+            return page;
+        }
+        return col()
+            .key("saved-page")
+            .w_full()
+            .h_full()
+            .child(login::unsaved(k))
+            .child(page.grow(1.0).min_h(0.0));
+    }
     let message = match (community, channel) {
         (Some(c), _) if !c.available => "Esta comunidade está fora do ar. Ela volta sozinha.",
-        (_, Some(_)) => "O Fluxo ainda não mostra as mensagens.",
+        (_, Some(_)) => "O Fluxo ainda não toca canais de voz.",
         (Some(c), None) if c.channels.is_empty() => "Você não vê nenhum canal nesta comunidade.",
         (Some(_), None) => "Escolha um canal.",
         (None, None) => "Escolha uma conversa.",
@@ -318,7 +346,7 @@ fn place_name(community: Option<&Community>) -> &str {
     }
 }
 
-fn channel_name(channel: &Channel, in_community: bool) -> String {
+pub fn channel_name(channel: &Channel, in_community: bool) -> String {
     if !channel.name.is_empty() {
         let hash = in_community && !matches!(channel.kind, CATEGORY | VOICE | LINK);
         return format!("{}{}", if hash { "# " } else { "" }, channel.name);
@@ -339,7 +367,7 @@ fn channel_name(channel: &Channel, in_community: bool) -> String {
 }
 
 /// The first letters of up to two words.
-fn initials(name: &str) -> String {
+pub fn initials(name: &str) -> String {
     name.split_whitespace()
         .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()))
         .take(2)

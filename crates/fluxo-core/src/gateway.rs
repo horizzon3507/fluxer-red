@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::{CoreError, ffi};
+use crate::{CoreError, ffi, whole};
 
 /// Follows one session across connections. It does no I/O.
 #[derive(Debug)]
@@ -29,6 +29,8 @@ pub enum Step {
     Event,
     /// A community, a channel or a direct message changed.
     Directory,
+    /// A community came whole again. Its messages may have been missed until now.
+    Synced,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -96,6 +98,7 @@ impl Gateway {
             6 => Step::Resumed,
             7 => Step::Event,
             8 => Step::Directory,
+            9 => Step::Synced,
             -1 => return Err(CoreError::NotUtf8),
             _ => return Err(CoreError::BadEnvelope),
         })
@@ -105,6 +108,13 @@ impl Gateway {
     /// It has the token, so it must never reach a log.
     pub fn hail(&mut self, token: &str, os: &str) -> Result<String, CoreError> {
         whole(512, |out| self.0.hail(token, os, out))
+    }
+
+    /// The message for when the open community goes from `last` to `open`, if there is one to send.
+    pub fn subscribe(last: Option<&str>, open: Option<&str>) -> Result<Option<String>, CoreError> {
+        let (last, open) = (last.unwrap_or_default(), open.unwrap_or_default());
+        let message = whole(256, |out| ffi::subscribe(last, open, out))?;
+        Ok((!message.is_empty()).then_some(message))
     }
 
     pub fn directory(&mut self) -> Result<Directory, CoreError> {
@@ -129,22 +139,6 @@ impl Gateway {
             1 => Close::SignedOut,
             _ => Close::Outdated,
         })
-    }
-}
-
-/// Calls again with a bigger buffer if the text doesn't fit in the first.
-fn whole(
-    size: usize,
-    mut write: impl FnMut(&mut [u8]) -> Result<i64, CoreError>,
-) -> Result<String, CoreError> {
-    let mut out = vec![0; size];
-    loop {
-        let len = usize::try_from(write(&mut out)?).map_err(|_| CoreError::NotUtf8)?;
-        if len <= out.len() {
-            out.truncate(len);
-            return String::from_utf8(out).map_err(|_| CoreError::NotUtf8);
-        }
-        out.resize(len, 0);
     }
 }
 
@@ -195,6 +189,16 @@ mod tests {
         assert_eq!(gateway.receive(b""), Err(CoreError::BadEnvelope));
         assert_eq!(gateway.receive(b"[]"), Err(CoreError::BadEnvelope));
         assert!(gateway.receive(HELLO).is_ok());
+    }
+
+    #[test]
+    fn a_change_of_community_is_told_once() {
+        assert_eq!(Gateway::subscribe(None, None), Ok(None));
+        let first = Gateway::subscribe(None, Some("1")).unwrap().unwrap();
+        assert!(first.contains(r#""1":{"active":true"#));
+        let long = "9".repeat(300);
+        let moved = Gateway::subscribe(Some("1"), Some(&long)).unwrap().unwrap();
+        assert!(moved.contains(&long) && moved.contains(r#""1":{"active":false"#));
     }
 
     #[test]

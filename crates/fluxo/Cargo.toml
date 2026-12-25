@@ -12,6 +12,7 @@ tooling = ["rune/tooling"]
 
 [dependencies]
 fluxo-net.workspace = true
+jiff = "1"
 rune.workspace = true
 rune-kit.workspace = true
 

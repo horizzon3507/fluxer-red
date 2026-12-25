@@ -1,0 +1,528 @@
+/// Message text as Fluxer writes it: a smaller Markdown, plus mentions and custom emoji.
+/// Anything that doesn't close stays as it was typed.
+namespace fluxo_core
+
+/// Text that is drawn the same way from end to end.
+@derive(std.Json, Eq)
+pub struct Run {
+    pub text: str
+    /// `STRONG` and the others, added together.
+    pub style: u64
+    /// Empty for plain text, or "link", "user", "role", "channel", "emoji" or "everyone".
+    pub kind: str
+    /// The address of a link, or the ID of what the others name.
+    pub target: str
+}
+
+pub const STRONG: u64 = 1
+pub const EMPHASIS: u64 = 2
+pub const UNDERLINE: u64 = 4
+pub const STRIKE: u64 = 8
+pub const SPOILER: u64 = 16
+pub const CODE: u64 = 32
+
+/// Part of a message that takes whole lines.
+@derive(std.Json, Eq)
+pub struct Block {
+    /// "text", "heading", "small", "quote", "item" or "code".
+    pub kind: str
+    /// How big a heading is, from 1 to 3, or how deep an item is, from 0.
+    pub level: u64
+    /// The number of an item in a numbered list, or empty.
+    pub marker: str
+    pub runs: Vec<Run>
+}
+
+/// Styles inside styles stop here, and the rest is plain.
+priv const DEEPEST: u64 = 12
+
+pub fn parse_markdown(source: str) -> Vec<Block> {
+    let blocks: Vec<Block> = []
+    let at: u64 = 0
+    while at < source.len() {
+        let open = find_text(source, "```", at, source.len()) ?? source.len()
+        let close: Option<u64> = .None
+        if open < source.len() { close = find_text(source, "```", open + 3, source.len()) }
+        if close is Some(end) {
+            if end > open + 3 {
+                if fenced_spoiler(source, at, open) is Some(spoiler) {
+                    push_lines(mut blocks, source[at..spoiler.start])
+                    for block in parse_markdown(source[spoiler.start + 2..spoiler.end]) {
+                        let hidden = block.clone()
+                        for run in mut hidden.runs { run.style = run.style | SPOILER }
+                        blocks.push(move hidden)
+                    }
+                    at = spoiler.end + 2
+                    if at < source.len() && source.byte(at) == '\n' { at += 1 }
+                    continue
+                }
+                push_lines(mut blocks, source[at..open])
+                push_code(mut blocks, source[open + 3..end])
+                at = end + 3
+                // The fence's own line break isn't an empty line.
+                if at < source.len() && source.byte(at) == '\n' { at += 1 }
+                continue
+            }
+        }
+        push_lines(mut blocks, source[at..source.len()])
+        break
+    }
+    blocks
+}
+
+@derive(Copy)
+priv struct Between { priv start: u64, priv end: u64 }
+
+/// The marks of a spoiler that opens after `at` and has the code block at `fence` inside it.
+priv fn fenced_spoiler(source: str, at: u64, fence: u64) -> Option<Between> {
+    let open: Option<u64> = .None
+    let next = find_bars(source, at, fence)
+    while next is Some(found) {
+        open = if open is Some(_) { Option<u64>.None } else { Option.Some(found) }
+        next = find_bars(source, found + 2, fence)
+    }
+    let start = open ?? return .None
+    let end = find_bars(source, fence, source.len()) ?? return .None
+    .Some(Between { start: start, end: end })
+}
+
+/// The next `||` that isn't escaped or inside code.
+priv fn find_bars(source: str, from: u64, to: u64) -> Option<u64> {
+    let at = from
+    while at + 1 < to {
+        let c = source.byte(at)
+        if c == '|' && source.byte(at + 1) == '|' { return .Some(at) }
+        if c == '`' {
+            let ticks = count(source, '`', at, to)
+            at = if closing_ticks(source, at + ticks, to, ticks) is Some(end) { end + ticks } else { at + ticks }
+        } else { at += if c == '\\' { 2 } else { 1 } }
+    }
+    .None
+}
+
+/// The text alone, on one line, for a preview. `people` gives the names of mentions.
+pub fn plain_text(blocks: Vec<Block>, people: Vec<Person>) -> str {
+    let out = ""
+    for block in blocks {
+        if out != "" { out.push(" ") }
+        for run in block.runs {
+            if run.style & SPOILER != 0 { out.push("▒▒▒") } else if run.text != "" { out.push(run.text) } else {
+                // Only a mention has no text.
+                let name = "…"
+                for one in people {
+                    if run.kind == "user" && one.id == run.target { name = one.name.clone() }
+                }
+                out.push(if run.kind == "channel" { "#" } else { "@" })
+                out.push(name)
+            }
+        }
+    }
+    out.replace("\n", " ")
+}
+
+priv fn push_code(mut blocks: Vec<Block>, inside: str) {
+    let start: u64 = 0
+    // The first line is the language, unless it is all there is.
+    if find_text(inside, "\n", 0, inside.len()) is Some(line) {
+        if is_word(inside[0..line]) { start = line + 1 }
+    }
+    let end = inside.len()
+    while end > start && inside.byte(end - 1) == '\n' { end -= 1 }
+    let run = Run { text: inside[start..end].clone(), style: CODE, kind: "", target: "" }
+    blocks.push(Block { kind: "code", level: 0, marker: "", runs: [move run] })
+}
+
+priv fn push_lines(mut blocks: Vec<Block>, source: str) {
+    let end = source.len()
+    // A line break next to a code block only separates them.
+    if end > 0 && source.byte(end - 1) == '\n' { end -= 1 }
+    if end == 0 { return }
+    // Lines of the same paragraph or quote, waiting for one that isn't.
+    let waiting = ""
+    let kind = ""
+    let at: u64 = 0
+    while at <= end {
+        let stop = find_text(source, "\n", at, end) ?? end
+        let line = source[at..stop]
+        if line.starts_with(">>> ") {
+            flush(mut blocks, kind, waiting)
+            flush(mut blocks, "quote", source[at + 4..end])
+            return
+        }
+        let head = read_head(line)
+        if head.kind == "text" || head.kind == "quote" {
+            if kind == head.kind { waiting.push("\n") } else {
+                flush(mut blocks, kind, waiting)
+                waiting = ""
+                kind = head.kind.clone()
+            }
+            waiting.push(line[head.skip..line.len()])
+        } else {
+            flush(mut blocks, kind, waiting)
+            waiting = ""
+            kind = ""
+            blocks.push(Block {
+                kind: head.kind.clone()
+                level: head.level
+                marker: head.marker.clone()
+                runs: parse_runs(line[head.skip..line.len()])
+            })
+        }
+        at = stop + 1
+    }
+    flush(mut blocks, kind, waiting)
+}
+
+priv fn flush(mut blocks: Vec<Block>, kind: str, text: str) {
+    if kind == "" || (kind == "text" && text.trim() == "") { return }
+    blocks.push(Block { kind: kind.clone(), level: 0, marker: "", runs: parse_runs(text) })
+}
+
+/// What the start of a line says about it, and how much of it to leave out.
+priv struct Head { priv kind: str, priv level: u64, priv marker: str, priv skip: u64 }
+
+priv fn read_head(line: str) -> Head {
+    let plain = Head { kind: "text", level: 0, marker: "", skip: 0 }
+    if line.starts_with("> ") { return Head { kind: "quote", level: 0, marker: "", skip: 2 } }
+    if line == ">" { return Head { kind: "quote", level: 0, marker: "", skip: 1 } }
+    if line.starts_with("-# ") { return Head { kind: "small", level: 0, marker: "", skip: 3 } }
+    let hashes: u64 = 0
+    while hashes < line.len() && line.byte(hashes) == '#' { hashes += 1 }
+    if hashes >= 1 && hashes <= 3 && hashes + 1 < line.len() && line.byte(hashes) == ' ' {
+        return Head { kind: "heading", level: hashes, marker: "", skip: hashes + 1 }
+    }
+    let indent: u64 = 0
+    while indent < line.len() && line.byte(indent) == ' ' { indent += 1 }
+    let digits = indent
+    while digits < line.len() && is_digit(line.byte(digits)) { digits += 1 }
+    let level = std.num.min(indent / 2, 5)
+    if digits == indent && indent + 2 < line.len() {
+        let bullet = line.byte(indent)
+        if (bullet == '-' || bullet == '*') && line.byte(indent + 1) == ' ' {
+            return Head { kind: "item", level: level, marker: "", skip: indent + 2 }
+        }
+    }
+    if digits > indent && digits - indent <= 9 && digits + 2 < line.len() {
+        if line.byte(digits) == '.' && line.byte(digits + 1) == ' ' {
+            return Head { kind: "item", level: level, marker: line[indent..digits + 1].clone(), skip: digits + 2 }
+        }
+    }
+    plain
+}
+
+priv fn parse_runs(source: str) -> Vec<Run> {
+    let runs: Vec<Run> = []
+    inline(mut runs, source, 0, source.len(), 0, "", 0)
+    runs
+}
+
+/// Reads `source` from `from` to `to`. Everything gets `style`, and goes to `link` if there is one.
+priv fn inline(mut runs: Vec<Run>, source: str, from: u64, to: u64, style: u64, link: str, depth: u64) {
+    let at = from
+    // Where the plain text that hasn't been added yet starts.
+    let plain = from
+    while at < to {
+        let c = source.byte(at)
+        if c == '\\' && at + 1 < to && is_punctuation(source.byte(at + 1)) {
+            push_text(mut runs, move source[plain..at].clone(), style, link)
+            plain = at + 1
+            at += 2
+            continue
+        }
+        if c == '`' {
+            let ticks = count(source, '`', at, to)
+            if closing_ticks(source, at + ticks, to, ticks) is Some(end) {
+                push_text(mut runs, move source[plain..at].clone(), style, link)
+                push_text(mut runs, move source[at + ticks..end].clone(), style | CODE, link)
+                at = end + ticks
+                plain = at
+            } else { at += ticks }
+            continue
+        }
+        if link == "" {
+            if read_special(source, at, to) is Some(found) {
+                push_text(mut runs, move source[plain..at].clone(), style, "")
+                if found.label_end > found.label {
+                    inline(mut runs, source, found.label, found.label_end, style, found.run.target, depth + 1)
+                } else {
+                    let run = found.run.clone()
+                    run.style = style
+                    runs.push(move run)
+                }
+                at = found.end
+                plain = at
+                continue
+            }
+        }
+        let mark = if depth < DEEPEST { read_mark(source, at, to) } else { Delimiter { size: 0, style: 0 } }
+        if mark.size > 0 {
+            if closing_mark(source, at, to, mark.size) is Some(end) {
+                push_text(mut runs, move source[plain..at].clone(), style, link)
+                inline(mut runs, source, at + mark.size, end, style | mark.style, link, depth + 1)
+                at = end + mark.size
+                plain = at
+            } else { at += mark.size }
+            continue
+        }
+        at += 1
+    }
+    push_text(mut runs, move source[plain..to].clone(), style, link)
+}
+
+priv fn push_text(mut runs: Vec<Run>, move text: str, style: u64, link: str) {
+    if text == "" { return }
+    let kind = if link == "" { "" } else { "link" }
+    if runs.len() > 0 {
+        let last = runs.len() - 1
+        if runs[last].kind == kind && runs[last].style == style && runs[last].target == link {
+            runs[last].text.push(text)
+            return
+        }
+    }
+    runs.push(Run { text: move text, style: style, kind: kind.clone(), target: link.clone() })
+}
+
+@derive(Copy)
+priv struct Delimiter { priv size: u64, priv style: u64 }
+
+priv fn read_mark(source: str, at: u64, to: u64) -> Delimiter {
+    let c = source.byte(at)
+    let double = at + 1 < to && source.byte(at + 1) == c
+    if double {
+        if c == '*' { return Delimiter { size: 2, style: STRONG } }
+        if c == '_' { return Delimiter { size: 2, style: UNDERLINE } }
+        if c == '~' { return Delimiter { size: 2, style: STRIKE } }
+        if c == '|' { return Delimiter { size: 2, style: SPOILER } }
+    }
+    // An underscore inside a word is part of its name.
+    if c == '*' || (c == '_' && (at == 0 || !is_name(source.byte(at - 1)))) {
+        return Delimiter { size: 1, style: EMPHASIS }
+    }
+    Delimiter { size: 0, style: 0 }
+}
+
+/// Where the mark that starts at `open` closes. It skips code and marks inside.
+priv fn closing_mark(source: str, open: u64, to: u64, size: u64) -> Option<u64> {
+    let c = source.byte(open)
+    let start = open + size
+    if start >= to || (size == 1 && is_space(source.byte(start))) { return .None }
+    let at = start
+    while at < to {
+        let here = source.byte(at)
+        if here == '\\' {
+            at += 2
+            continue
+        }
+        if here == '`' {
+            let ticks = count(source, '`', at, to)
+            at = if closing_ticks(source, at + ticks, to, ticks) is Some(end) { end + ticks } else { at + ticks }
+            continue
+        }
+        if here != c {
+            at += 1
+            continue
+        }
+        let many = count(source, c, at, to)
+        if size == 1 {
+            // Two of them belong to a mark inside this one.
+            let ends = many % 2 == 1 && !is_space(source.byte(at - 1))
+            let last = at + many - 1
+            if ends && last > start && (c == '*' || last + 1 >= to || !is_name(source.byte(last + 1))) {
+                return .Some(last)
+            }
+        } else if many >= size && at + many - size > start {
+            // In `***a***`, the last two are ours.
+            return .Some(at + many - size)
+        }
+        at += many
+    }
+    .None
+}
+
+/// A mention, an emoji or a link.
+priv struct Special {
+    priv run: Run
+    /// The text of a link that has its own, which can have styles.
+    priv label: u64
+    priv label_end: u64
+    priv end: u64
+}
+
+priv fn read_special(source: str, at: u64, to: u64) -> Option<Special> {
+    let c = source.byte(at)
+    if c == '<' { return read_angle(source, at, to) }
+    if c == '[' { return read_link(source, at, to) }
+    if c == '@' {
+        for name in ["@everyone", "@here"] {
+            if has_at(source, name, at, to) { return special("everyone", move name.clone(), "", at + name.len()) }
+        }
+    }
+    // An underscore before it can be a mark.
+    if c == 'h' && (at == 0 || source.byte(at - 1) == '_' || !is_name(source.byte(at - 1))) {
+        let end = address_end(source, at, to)
+        if end > at { return special("link", move source[at..end].clone(), move source[at..end].clone(), end) }
+    }
+    .None
+}
+
+priv fn special(kind: str, move text: str, move target: str, end: u64) -> Option<Special> {
+    let run = Run { text: move text, style: 0, kind: kind.clone(), target: move target }
+    .Some(Special { run: move run, label: 0, label_end: 0, end: end })
+}
+
+/// `<@1>`, `<@!1>`, `<@&1>`, `<#1>`, `<:name:1>`, `<a:name:1>` and `<https://…>`.
+priv fn read_angle(source: str, at: u64, to: u64) -> Option<Special> {
+    let close = find_text(source, ">", at, to) ?? return .None
+    let inside = source[at + 1..close]
+    let end = close + 1
+    if inside.starts_with("@&") && is_id(inside[2..inside.len()]) {
+        return special("role", "", move inside[2..inside.len()].clone(), end)
+    }
+    if inside.starts_with("@!") && is_id(inside[2..inside.len()]) {
+        return special("user", "", move inside[2..inside.len()].clone(), end)
+    }
+    if inside.starts_with("@") && is_id(inside[1..inside.len()]) {
+        return special("user", "", move inside[1..inside.len()].clone(), end)
+    }
+    if inside.starts_with("#") && is_id(inside[1..inside.len()]) {
+        return special("channel", "", move inside[1..inside.len()].clone(), end)
+    }
+    // The brackets already say where the address ends.
+    if is_address(source, at + 1, close) && !has_space(inside) {
+        return special("link", move inside.clone(), move inside.clone(), end)
+    }
+    let skip: u64 = if inside.starts_with("a:") { 2 } else if inside.starts_with(":") { 1 } else { 0 }
+    if skip > 0 {
+        let colon = find_text(inside, ":", skip, inside.len()) ?? return .None
+        let id = inside[colon + 1..inside.len()]
+        if is_word(inside[skip..colon]) && colon > skip && is_id(id) {
+            return special("emoji", move inside[skip - 1..colon + 1].clone(), move id.clone(), end)
+        }
+    }
+    .None
+}
+
+/// `[text](https://…)`. The address can be in angle brackets.
+priv fn read_link(source: str, at: u64, to: u64) -> Option<Special> {
+    let middle = find_text(source, "](", at, to) ?? return .None
+    if middle == at + 1 { return .None }
+    let start = middle + 2
+    let angled = start < to && source.byte(start) == '<'
+    if angled { start += 1 }
+    // Parentheses in the address come in pairs.
+    let depth: u64 = 0
+    let end = start
+    while end < to {
+        let c = source.byte(end)
+        if is_space(c) || (angled && c == '>') || (c == ')' && depth == 0) { break }
+        if c == '(' { depth += 1 }
+        if c == ')' { depth -= 1 }
+        end += 1
+    }
+    let close = if angled { end + 1 } else { end }
+    if close >= to || source.byte(close) != ')' || !is_address(source, start, end) { return .None }
+    let run = Run { text: "", style: 0, kind: "link", target: source[start..end].clone() }
+    .Some(Special { run: move run, label: at + 1, label_end: middle, end: close + 1 })
+}
+
+priv fn is_address(source: str, at: u64, to: u64) -> bool {
+    let size: u64 = if has_at(source, "https://", at, to) { 8 } else if has_at(source, "http://", at, to) { 7 } else { 0 }
+    size > 0 && at + size < to
+}
+
+/// Where the address at `at` ends, without the punctuation of the sentence. `at` if there is none.
+priv fn address_end(source: str, at: u64, to: u64) -> u64 {
+    if !is_address(source, at, to) { return at }
+    let end = at
+    let open: u64 = 0
+    let closed: u64 = 0
+    while end < to && !is_space(source.byte(end)) && source.byte(end) != '<' && source.byte(end) != '>' {
+        // A spoiler can start or end right after it.
+        if has_at(source, "||", end, to) { break }
+        if source.byte(end) == '(' { open += 1 }
+        if source.byte(end) == ')' { closed += 1 }
+        end += 1
+    }
+    while end > at {
+        let c = source.byte(end - 1)
+        if c == ')' && closed > open { closed -= 1 } else if !ends_sentence(c) { break }
+        end -= 1
+    }
+    if is_address(source, at, end) { end } else { at }
+}
+
+priv fn ends_sentence(c: u8) -> bool {
+    c == '.' || c == ',' || c == ':' || c == ';' || c == '!' || c == '?' || c == '\'' || c == '"'
+}
+
+priv fn has_space(text: str) -> bool {
+    for i in 0..text.len() {
+        if is_space(text.byte(i)) || text.byte(i) == '<' { return true }
+    }
+    false
+}
+
+priv fn closing_ticks(source: str, from: u64, to: u64, ticks: u64) -> Option<u64> {
+    let at = from
+    while at < to {
+        if source.byte(at) != '`' {
+            at += 1
+            continue
+        }
+        let many = count(source, '`', at, to)
+        if many == ticks { return .Some(at) }
+        at += many
+    }
+    .None
+}
+
+/// How many `c` there are in a row.
+priv fn count(source: str, c: u8, at: u64, to: u64) -> u64 {
+    let end = at
+    while end < to && source.byte(end) == c { end += 1 }
+    end - at
+}
+
+priv fn find_text(source: str, text: str, from: u64, to: u64) -> Option<u64> {
+    let at = from
+    while at + text.len() <= to {
+        if has_at(source, text, at, to) { return .Some(at) }
+        at += 1
+    }
+    .None
+}
+
+priv fn has_at(source: str, text: str, at: u64, to: u64) -> bool {
+    if at + text.len() > to { return false }
+    for i in 0..text.len() {
+        if source.byte(at + i) != text.byte(i) { return false }
+    }
+    true
+}
+
+priv fn is_id(text: str) -> bool {
+    for i in 0..text.len() {
+        if !is_digit(text.byte(i)) { return false }
+    }
+    text != ""
+}
+
+/// The name of an emoji or of a code block's language.
+priv fn is_word(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !is_name(c) && c != '-' && c != '+' && c != '#' && c != '.' { return false }
+    }
+    true
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// Letters of other alphabets count, by any of their bytes.
+priv fn is_name(c: u8) -> bool {
+    is_digit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 128
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' }
+
+priv fn is_punctuation(c: u8) -> bool { c > ' ' && c < 127 && (c == '_' || !is_name(c)) }

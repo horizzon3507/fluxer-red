@@ -1,0 +1,91 @@
+namespace fluxo_core
+
+priv fn wire(id: str, content: str) -> str {
+    "{\"id\":\"$id\",\"channel_id\":\"7\",\"type\":0,\"author\":{\"id\":\"1\",\"username\":\"ana\"},\"content\":\"$content\",\"timestamp\":\"2026-08-31T09:14:02.000Z\",\"edited_timestamp\":null,\"mentions\":[],\"attachments\":[]}"
+}
+
+priv fn page(list: Vec<str>) -> str {
+    let all: Vec<str> = Vec.new()
+    for id in list { all.push(wire(id, id)) }
+    "[${std.text.join(all, ",")}]"
+}
+
+priv fn hear(mut room: Room, name: str, body: str) -> bool fails { std.Malformed, std.json.Bad } {
+    let frame = "{\"op\":0,\"s\":1,\"t\":\"$name\",\"d\":$body}"
+    update_room(mut room, std.bytes.of_str(frame))?
+}
+
+priv fn listed(room: Room) -> str {
+    let out = ""
+    for message in room.messages {
+        out.push(message.id)
+        out.push(" ")
+    }
+    out
+}
+
+test "pages join and stop at the start of the channel" {
+    let room = new_room("7")
+    assert !hear(mut room, "MESSAGE_CREATE", wire("99", "cedo"))?
+    put_newest(mut room, page(["12", "11"]), 2)?
+    assert room.more
+    put_older(mut room, page(["11", "10", "9"]), 2)?
+    assert listed(room) == "9 10 11 12 "
+    put_older(mut room, "[]", 2)?
+    assert !room.more
+}
+
+test "events add, change and remove messages" {
+    let room = new_room("7")
+    put_newest(mut room, page(["12", "10"]), 2)?
+    assert hear(mut room, "MESSAGE_CREATE", wire("13", "oi"))?
+    assert hear(mut room, "MESSAGE_CREATE", wire("13", "oi"))?
+    assert hear(mut room, "MESSAGE_CREATE", wire("11", "atrasada"))?
+    assert !hear(mut room, "MESSAGE_CREATE", wire("9", "de outra página"))?
+    assert listed(room) == "10 11 12 13 "
+    assert hear(mut room, "MESSAGE_UPDATE", wire("13", "**tchau**"))?
+    assert room.messages[3].blocks[0].runs[0].style == STRONG
+    assert !hear(mut room, "MESSAGE_UPDATE", wire("9", "x"))?
+    assert !hear(mut room, "MESSAGE_CREATE", wire("14", "x").replace("\"7\"", "\"8\""))?
+    assert hear(mut room, "MESSAGE_DELETE", "{\"id\":\"11\",\"channel_id\":\"7\"}")?
+    assert !hear(mut room, "MESSAGE_DELETE", "{\"id\":\"11\",\"channel_id\":\"7\"}")?
+    assert hear(mut room, "MESSAGE_DELETE_BULK", "{\"ids\":[\"10\",\"13\"],\"channel_id\":\"7\"}")?
+    assert listed(room) == "12 "
+}
+
+test "an emptied room still takes new messages and older ones" {
+    let room = new_room("7")
+    put_newest(mut room, page(["12", "11"]), 2)?
+    assert hear(mut room, "MESSAGE_DELETE_BULK", "{\"ids\":[\"11\",\"12\"],\"channel_id\":\"7\"}")?
+    assert room.more
+    assert hear(mut room, "MESSAGE_CREATE", wire("13", "oi"))?
+    put_older(mut room, page(["10"]), 2)?
+    assert listed(room) == "10 13 "
+}
+
+test "a new session fills what was missed or starts over" {
+    let room = new_room("7")
+    put_newest(mut room, page(["13", "11"]), 2)?
+    put_older(mut room, page(["10"]), 2)?
+    // 13 was deleted meanwhile, which only shows for the time the page covers.
+    put_newest(mut room, page(["14", "12"]), 2)?
+    assert listed(room) == "10 11 12 14 "
+    assert !room.more
+    put_newest(mut room, page(["30", "29"]), 2)?
+    assert listed(room) == "29 30 "
+    assert room.more
+}
+
+test "a reply follows what it answers until that is deleted" {
+    let room = new_room("7")
+    let answer = wire("12", "sim").replace("\"type\":0", "\"type\":19,\"referenced_message\":${wire("11", "**vem** <@5>")}")
+    put_newest(mut room, "[$answer]", 50)?
+    let text = if room.messages[0].reply is Some(of) { of.text.clone() } else { "" }
+    assert text == "vem @…"
+    assert hear(mut room, "MESSAGE_UPDATE", wire("11", "*vai*"))?
+    let edited = if room.messages[0].reply is Some(of) { of.text.clone() } else { "" }
+    assert edited == "vai"
+    assert hear(mut room, "MESSAGE_DELETE", "{\"id\":\"11\",\"channel_id\":\"7\"}")?
+    let id = if room.messages[0].reply is Some(of) { of.id.clone() } else { "?" }
+    assert id == ""
+}

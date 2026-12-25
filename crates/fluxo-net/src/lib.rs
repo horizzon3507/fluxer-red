@@ -5,12 +5,17 @@ mod gateway;
 mod handoff;
 mod http;
 mod instance;
+mod room;
 mod secret;
 
 pub use account::User;
-pub use fluxo_core::{Channel, Community, CoreError, Directory, Person};
-pub use gateway::{End, News, Pace};
+pub use fluxo_core::{
+    Block, BlockKind, Channel, Community, CoreError, Directory, Message, Page, Person, Reply, Run,
+    RunKind,
+};
+pub use gateway::{End, News, Pace, Watch};
 pub use handoff::{Handoff, HandoffStatus};
 pub use http::NetError;
 pub use instance::Instance;
+pub use room::{Ask, RoomNews};
 pub use secret::Secret;

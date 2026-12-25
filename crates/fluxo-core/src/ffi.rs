@@ -32,8 +32,27 @@ unsafe extern "C" {
         out_len: usize,
     ) -> i64;
     fn fluxo_gateway_beat(handle: u64, asked: bool, out: *mut u8, out_len: usize) -> i64;
+    fn fluxo_gateway_subscribe(
+        last: *const u8,
+        last_len: usize,
+        open: *const u8,
+        open_len: usize,
+        out: *mut u8,
+        out_len: usize,
+    ) -> i64;
     fn fluxo_gateway_directory(handle: u64, out: *mut u8, out_len: usize) -> i64;
     fn fluxo_gateway_close(handle: u64, code: u64) -> i64;
+    fn fluxo_room_new(channel: *const u8, channel_len: usize) -> u64;
+    fn fluxo_room_drop(handle: u64);
+    fn fluxo_room_page(
+        handle: u64,
+        page: *const u8,
+        page_len: usize,
+        size: u64,
+        older: bool,
+    ) -> i64;
+    fn fluxo_room_receive(handle: u64, frame: *const u8, frame_len: usize) -> i64;
+    fn fluxo_room_read(handle: u64, out: *mut u8, out_len: usize) -> i64;
     fn blood_last_trap_code() -> i32;
     fn blood_last_trap_msg() -> *const c_char;
 }
@@ -136,6 +155,50 @@ impl Drop for Handle {
     }
 }
 
+/// A `Room` that lives in Blood, under the same rules as `Handle`.
+#[derive(Debug)]
+pub(crate) struct RoomHandle(u64);
+
+impl RoomHandle {
+    pub fn new(channel: &str) -> Result<Self, CoreError> {
+        // SAFETY: as in `read_envelope`.
+        let handle = unsafe { fluxo_room_new(channel.as_ptr(), channel.len()) };
+        check_trap()?;
+        if handle == 0 {
+            return Err(CoreError::Full);
+        }
+        Ok(Self(handle))
+    }
+
+    pub fn page(&mut self, page: &str, size: u64, older: bool) -> Result<i64, CoreError> {
+        // SAFETY: as in `Handle::receive`.
+        let result = unsafe { fluxo_room_page(self.0, page.as_ptr(), page.len(), size, older) };
+        check_trap()?;
+        Ok(result)
+    }
+
+    pub fn receive(&mut self, frame: &str) -> Result<i64, CoreError> {
+        // SAFETY: as in `Handle::receive`.
+        let result = unsafe { fluxo_room_receive(self.0, frame.as_ptr(), frame.len()) };
+        check_trap()?;
+        Ok(result)
+    }
+
+    pub fn read(&mut self, out: &mut [u8]) -> Result<i64, CoreError> {
+        // SAFETY: as in `Handle::receive`.
+        let result = unsafe { fluxo_room_read(self.0, out.as_mut_ptr(), out.len()) };
+        check_trap()?;
+        Ok(result)
+    }
+}
+
+impl Drop for RoomHandle {
+    fn drop(&mut self) {
+        // SAFETY: as in `Handle`.
+        unsafe { fluxo_room_drop(self.0) };
+    }
+}
+
 /// A trap makes the call return zero, so this has to run right after each call, on its thread.
 fn check_trap() -> Result<(), CoreError> {
     // SAFETY: both functions only read this thread's trap record.
@@ -153,4 +216,21 @@ fn check_trap() -> Result<(), CoreError> {
             .into_owned()
     };
     Err(CoreError::Trap { code, message })
+}
+
+pub fn subscribe(last: &str, open: &str, out: &mut [u8]) -> Result<i64, CoreError> {
+    // SAFETY: each pointer goes with the length of the slice it comes from, and Blood only keeps
+    // them for the call.
+    let result = unsafe {
+        fluxo_gateway_subscribe(
+            last.as_ptr(),
+            last.len(),
+            open.as_ptr(),
+            open.len(),
+            out.as_mut_ptr(),
+            out.len(),
+        )
+    };
+    check_trap()?;
+    Ok(result)
 }

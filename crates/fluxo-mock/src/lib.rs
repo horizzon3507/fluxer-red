@@ -2,6 +2,7 @@
 //! app and has a page to approve or deny a login.
 
 mod gateway;
+mod messages;
 
 use std::{
     collections::HashSet,
@@ -32,6 +33,7 @@ struct State {
     refusal: Option<(u16, Value)>,
     refuses_discovery: bool,
     gateway: gateway::State,
+    messages: messages::State,
 }
 
 struct Handoff {
@@ -179,14 +181,21 @@ fn answer(mut request: Request, state: &mut State, address: &str) {
         .map(|h| h.value.to_string());
     let (status, body) = match &state.refusal {
         Some(refusal) if path.starts_with("/api/") => refusal.clone(),
-        _ => api(request.method(), path, token, &body, state, address),
+        _ => api(
+            request.method(),
+            (path, query),
+            token,
+            &body,
+            state,
+            address,
+        ),
     };
     send(request, status, "application/json", body.to_string());
 }
 
 fn api(
     method: &Method,
-    path: &str,
+    (path, query): (&str, &str),
     token: Option<String>,
     body: &Value,
     state: &mut State,
@@ -255,6 +264,9 @@ fn api(
                 (Method::Post, ["auth", "logout"]) => {
                     state.sessions.remove(&token);
                     (204, Value::Null)
+                }
+                (_, ["channels", channel, "messages", rest @ ..]) => {
+                    messages::api(method, channel, rest, query, body, state)
                 }
                 _ => not_found(),
             }

@@ -5,7 +5,7 @@ use std::{
 };
 
 use fluxo_mock::Mock;
-use fluxo_net::{End, Instance, News, Pace, Secret};
+use fluxo_net::{End, Instance, News, Pace, Secret, Watch};
 use serde_json::json;
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -13,20 +13,20 @@ const LIMIT: Duration = Duration::from_secs(10);
 struct Bench {
     mock: Mock,
     news: Receiver<News>,
-    stop: Option<Sender<()>>,
+    stop: Option<Sender<Option<String>>>,
     thread: Option<JoinHandle<End>>,
 }
 
 impl Bench {
     fn new(mock: Mock, token: String) -> Self {
         let instance = Instance::discover(mock.address()).unwrap();
-        let (stop, stopped) = channel();
+        let (stop, mut watch) = Watch::new();
         let (send, news) = channel();
         let thread = thread::spawn(move || {
             let pace = Pace(Duration::from_millis(5));
             let mut tell = |news| drop(send.send(news));
             instance
-                .follow(&Secret::new(token), pace, &stopped, &mut tell)
+                .follow(&Secret::new(token), pace, &mut watch, &mut tell)
                 .unwrap()
         });
         Self {
@@ -46,14 +46,19 @@ impl Bench {
     }
 
     fn next(&self) -> News {
-        self.news.recv_timeout(LIMIT).expect("news")
+        loop {
+            match self.news.recv_timeout(LIMIT).expect("news") {
+                News::Up | News::Event(_) => {}
+                news => return news,
+            }
+        }
     }
 
     /// The names in the next news, which has to be good.
     fn names(&self) -> Vec<String> {
         match self.next() {
             News::Live(list) => list.communities.into_iter().map(|c| c.name).collect(),
-            News::Down => panic!("the connection dropped"),
+            other => panic!("{other:?}"),
         }
     }
 
@@ -165,13 +170,72 @@ fn stopping_works_while_the_server_is_away() {
     let token = mock.sign_in();
     let instance = Instance::discover(mock.address()).unwrap();
     drop(mock);
-    let (stop, stopped) = channel();
+    let (stop, mut watch) = Watch::new();
     let pace = Pace(Duration::from_secs(60));
     let thread =
-        thread::spawn(move || instance.follow(&Secret::new(token), pace, &stopped, &mut |_| {}));
+        thread::spawn(move || instance.follow(&Secret::new(token), pace, &mut watch, &mut |_| {}));
     thread::sleep(Duration::from_millis(50));
     let start = Instant::now();
     drop(stop);
     assert_eq!(thread.join().unwrap().unwrap(), End::Stopped);
     assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn a_large_community_only_sends_everything_while_it_is_open() {
+    let bench = Bench::live();
+    let open = |id: Option<&str>| {
+        let stop = bench.stop.as_ref().unwrap();
+        stop.send(id.map(String::from)).unwrap();
+    };
+    // Every message until this one, which always comes because it isn't in a large community.
+    let until = |last: &str| {
+        bench.mock.say("200", last);
+        let mut said = Vec::new();
+        loop {
+            if let News::Event(frame) = bench.news.recv_timeout(LIMIT).expect("news") {
+                let frame: serde_json::Value = serde_json::from_str(&frame).unwrap();
+                let text = frame["d"]["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                if text == last {
+                    return said;
+                }
+                said.push(text);
+            }
+        }
+    };
+    let synced = || assert_eq!(bench.names().len(), 3);
+
+    bench.mock.say("102", "antes");
+    assert!(until("a").is_empty());
+
+    open(Some("10"));
+    synced();
+    bench.mock.say("102", "aberta");
+    assert_eq!(until("b"), ["aberta"]);
+
+    // A new session starts with nothing open.
+    bench.mock.forget_sessions();
+    bench.mock.cut(Some(4000));
+    assert_eq!(bench.next(), News::Down);
+    synced();
+    synced();
+    bench.mock.say("102", "de volta");
+    assert_eq!(until("c"), ["de volta"]);
+
+    open(Some("11"));
+    synced();
+    bench.mock.say("102", "depois");
+    assert!(until("d").is_empty());
+
+    // A session that resumes keeps what it had open, even if the app closed it meanwhile.
+    open(Some("10"));
+    synced();
+    bench.mock.cut(None);
+    assert_eq!(bench.next(), News::Down);
+    open(None);
+    synced();
+    bench.wait_for(|m| !m.has_open("10"));
 }

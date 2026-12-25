@@ -2,10 +2,12 @@
 
 mod ffi;
 mod gateway;
+mod room;
 
 use std::fmt;
 
 pub use gateway::{Channel, Close, Community, Directory, Gateway, Person, Step};
+pub use room::{Block, BlockKind, Message, Page, Reply, Room, Run, RunKind};
 
 /// The fields shared by all gateway frames.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +21,7 @@ pub struct Envelope {
 pub enum CoreError {
     NotUtf8,
     BadEnvelope,
-    /// The core has no room for another gateway.
+    /// The core has no space for another gateway or room.
     Full,
     /// The Blood code stopped on a runtime check. This is a bug in the core.
     Trap {
@@ -33,7 +35,7 @@ impl fmt::Display for CoreError {
         match self {
             Self::NotUtf8 => f.write_str("the frame isn't UTF-8"),
             Self::BadEnvelope => f.write_str("the frame isn't a JSON object with an opcode"),
-            Self::Full => f.write_str("the core has no room for another gateway"),
+            Self::Full => f.write_str("the core has no space left"),
             Self::Trap { code, message } => {
                 write!(f, "the Blood core stopped (code {code}): {message}")
             }
@@ -65,6 +67,22 @@ pub fn read_envelope(frame: &[u8]) -> Result<Envelope, CoreError> {
             seq: (has_seq == 1).then_some(seq),
             event: (!event.is_empty()).then_some(event),
         });
+    }
+}
+
+/// Calls again with a bigger buffer if the text doesn't fit in the first.
+fn whole(
+    size: usize,
+    mut write: impl FnMut(&mut [u8]) -> Result<i64, CoreError>,
+) -> Result<String, CoreError> {
+    let mut out = vec![0; size];
+    loop {
+        let len = usize::try_from(write(&mut out)?).map_err(|_| CoreError::NotUtf8)?;
+        if len <= out.len() {
+            out.truncate(len);
+            return String::from_utf8(out).map_err(|_| CoreError::NotUtf8);
+        }
+        out.resize(len, 0);
     }
 }
 

@@ -1,0 +1,424 @@
+//! The messages of the open channel.
+
+use fluxo_net::{
+    Ask, Block, BlockKind, Channel, Directory, Message, NetError, Page, Person, Reply, RoomNews,
+    Run, RunKind,
+};
+use rune::{El, GrowthSpec, ScrollSpec, Tx, col, machine::Attempt, row, text};
+use rune_kit::{Button, ButtonVariant, Kit};
+
+use crate::{app::State, login, message};
+
+/// How close to the first message the next page starts to load.
+const NEAR: usize = 8;
+
+/// What the app has of one channel.
+pub struct Chat {
+    pub attempt: Attempt,
+    pub channel: String,
+    pub page: Loaded,
+    older: Older,
+    /// The first row on the screen.
+    first_row: usize,
+    /// The end of the list is on the screen.
+    at_end: bool,
+    /// Messages with their spoilers open.
+    pub revealed: Vec<String>,
+}
+
+pub enum Loaded {
+    Waiting,
+    Ready {
+        page: Page,
+        /// The last refresh didn't work, so messages can be missing.
+        stale: bool,
+    },
+    Failed(Trouble),
+}
+
+/// The messages before the first one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Older {
+    Idle,
+    Asked,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trouble {
+    Offline,
+    /// The account can't read this channel.
+    Refused,
+    /// The account has to confirm its age first.
+    Restricted,
+    Server,
+}
+
+impl Chat {
+    pub fn new(attempt: Attempt, channel: String) -> Self {
+        Self {
+            attempt,
+            channel,
+            page: Loaded::Waiting,
+            older: Older::Idle,
+            first_row: 0,
+            at_end: true,
+            revealed: Vec::new(),
+        }
+    }
+
+    pub fn on(&mut self, news: RoomNews) {
+        match news {
+            RoomNews::Page(page) => self.page = Loaded::Ready { page, stale: false },
+            RoomNews::Older(page) => {
+                self.older = Older::Idle;
+                let stale = matches!(self.page, Loaded::Ready { stale: true, .. });
+                self.page = Loaded::Ready { page, stale };
+            }
+            RoomNews::Failed(error) => {
+                eprintln!("fluxo: can't read the channel: {error}");
+                match &mut self.page {
+                    Loaded::Ready { stale, .. } => *stale = true,
+                    page => *page = Loaded::Failed(trouble(&error)),
+                }
+            }
+            RoomNews::OlderFailed(error) => {
+                eprintln!("fluxo: can't read older messages: {error}");
+                self.older = Older::Failed;
+            }
+        }
+    }
+
+    /// The message to hold still while older ones come in above. The first one can't be it: it loses
+    /// its header when the message before it is from the same person or day.
+    pub fn reading_place(&self) -> Option<String> {
+        let message = self.page()?.messages.get(self.first_row.max(1))?;
+        Some(message.id.clone())
+    }
+
+    pub fn page(&self) -> Option<&Page> {
+        match &self.page {
+            Loaded::Ready { page, .. } => Some(page),
+            _ => None,
+        }
+    }
+}
+
+impl State {
+    fn ask_older(&mut self, again: bool) -> bool {
+        let Some(chat) = &mut self.chat else {
+            return false;
+        };
+        let ready = chat.older == Older::Idle || (again && chat.older == Older::Failed);
+        if !ready || !chat.page().is_some_and(|page| page.more) {
+            return false;
+        }
+        chat.older = Older::Asked;
+        self.ask(Ask::Older);
+        true
+    }
+
+    fn refresh_chat(&mut self) {
+        if let Some(chat) = &mut self.chat
+            && let Loaded::Failed(_) = chat.page
+        {
+            chat.page = Loaded::Waiting;
+        }
+        self.ask(Ask::Refresh);
+    }
+}
+
+fn trouble(error: &NetError) -> Trouble {
+    match error {
+        NetError::Unreachable(_) => Trouble::Offline,
+        NetError::Api { code, .. } if code == "NSFW_CONTENT_AGE_RESTRICTED" => Trouble::Restricted,
+        NetError::Api {
+            status: 403 | 404, ..
+        } => Trouble::Refused,
+        _ => Trouble::Server,
+    }
+}
+
+pub fn view(chat: &Chat, name: String, k: &Kit) -> El {
+    let page = match &chat.page {
+        Loaded::Waiting => {
+            return login::busy("Carregando as mensagens…", k)
+                .key("page")
+                .h_full();
+        }
+        Loaded::Failed(trouble) => return failed(*trouble, k),
+        Loaded::Ready { page, .. } => page,
+    };
+    let stale = matches!(chat.page, Loaded::Ready { stale: true, .. });
+    let kit = k.clone();
+    // The first row says what comes before the first message.
+    let list = col()
+        .key("messages")
+        .w_full()
+        .role("list")
+        .label("Mensagens")
+        .py(12.0)
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            page.messages.len() + 1,
+            // The shortest a row gets. A higher guess would build too few of them.
+            24.0,
+            |s: &State, i| match messages(s).get(i.wrapping_sub(1)) {
+                Some(message) => message.id.as_str().into(),
+                None => "top".into(),
+            },
+            move |s: &State, i| {
+                let list = messages(s);
+                let Some(message) = i.checked_sub(1).and_then(|i| list.get(i)) else {
+                    return top(s, &name, &kit);
+                };
+                let before = i.checked_sub(2).and_then(|i| list.get(i));
+                message::view(s, message, before, &kit)
+            },
+        )
+        .on_visible_rows(|s: &mut State, rows| {
+            if let Some(chat) = &mut s.chat {
+                chat.first_row = rows.start;
+            }
+            rows.start < NEAR && s.ask_older(false)
+        });
+    let mut view = col().key("page").w_full().h_full().child(
+        // Another channel is another list, which opens at its end.
+        col()
+            .key(format!("chat-{}", chat.channel))
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .scroll(ScrollSpec::stick_bottom())
+            .on_at_bottom(|s: &mut State, at_end| {
+                if let Some(chat) = &mut s.chat {
+                    chat.at_end = at_end;
+                }
+            })
+            .child(list),
+    );
+    if !chat.at_end {
+        let id = format!("chat-{}", chat.channel);
+        let jump = Button::new("Ir para as mais novas")
+            .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(id.clone()))
+            .build(k)
+            .key("jump");
+        // Below the list, where it covers no message.
+        view = view.child(
+            row()
+                .key("jump-place")
+                .w_full()
+                .justify_center()
+                .py(6.0)
+                .child(jump),
+        );
+    }
+    if stale {
+        view = view.child(
+            row()
+                .key("stale")
+                .w_full()
+                .items_center()
+                .gap(12.0)
+                .px(16.0)
+                .py(6.0)
+                .child(
+                    text("Não deu para buscar as mensagens mais novas.")
+                        .font(k.ty.ui)
+                        .color(k.c.text_muted)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .wrap(),
+                )
+                .child(again("refresh", |s| s.refresh_chat(), k)),
+        );
+    }
+    view
+}
+
+fn messages(s: &State) -> &[Message] {
+    let page = s.chat.as_ref().and_then(Chat::page);
+    page.map_or(&[], |page| &page.messages)
+}
+
+/// What is above the first message.
+fn top(s: &State, name: &str, k: &Kit) -> El {
+    let more = s.chat.as_ref().and_then(Chat::page).is_some_and(|p| p.more);
+    let place = col()
+        .w_full()
+        .items_center()
+        .px(16.0)
+        .py(16.0)
+        .no_scroll_anchor();
+    if s.chat.as_ref().is_some_and(|c| c.older == Older::Failed) {
+        return place
+            .gap(8.0)
+            .child(note("Não deu para buscar as mensagens anteriores.", k))
+            .child(again("older", |s| _ = s.ask_older(true), k));
+    }
+    if more {
+        return place.child(login::busy("Carregando mensagens anteriores…", k));
+    }
+    place.child(note(&format!("Este é o começo de {name}."), k))
+}
+
+fn note(words: &str, k: &Kit) -> El {
+    text(words.to_owned())
+        .key("note")
+        .font(k.ty.ui)
+        .color(k.c.text_muted)
+        .wrap()
+}
+
+fn again(key: &str, act: fn(&mut State), k: &Kit) -> El {
+    Button::new("Tentar de novo")
+        .variant(ButtonVariant::Ghost)
+        .on_press(move |s: &mut State, _: &mut Tx| act(s))
+        .build(k)
+        .key(key.to_owned())
+}
+
+fn failed(trouble: Trouble, k: &Kit) -> El {
+    let words = match trouble {
+        Trouble::Offline => "Não deu para falar com o Fluxer. Confira sua conexão.",
+        Trouble::Refused => "Você não pode ler as mensagens deste canal.",
+        Trouble::Restricted => {
+            "Este canal é para maiores de 18 anos. Confirme sua idade no Fluxer."
+        }
+        Trouble::Server => "O Fluxer respondeu com um erro.",
+    };
+    col()
+        .key("page")
+        .w_full()
+        .h_full()
+        .center()
+        .padding(24.0)
+        .gap(12.0)
+        .child(note(words, k))
+        .child(again("refresh", |s| s.refresh_chat(), k))
+}
+
+/// The channel an ID names, with its community, or `None` for one the account can't see.
+pub fn find_channel<'a>(
+    directory: &'a Directory,
+    id: &str,
+) -> Option<(Option<&'a str>, &'a Channel)> {
+    let mut places = directory
+        .communities
+        .iter()
+        .flat_map(|c| c.channels.iter().map(|channel| (Some(&*c.id), channel)))
+        .chain(directory.direct.iter().map(|channel| (None, channel)));
+    places.find(|(_, channel)| channel.id == id)
+}
+
+/// A plain message, for scenes and tests.
+pub fn sample(id: &str, words: &str) -> Message {
+    Message {
+        id: id.into(),
+        kind: 0,
+        author: person("2", "Bia"),
+        time: "2026-12-20T12:00:00.000Z".into(),
+        edited: false,
+        blocks: vec![block(BlockKind::Text, vec![run(words, 0)])],
+        reply: None,
+        files: vec![],
+        people: vec![],
+    }
+}
+
+/// One of everything a message can have.
+pub fn samples() -> Vec<Message> {
+    let mention = |kind, target: &str| Run {
+        kind,
+        target: target.into(),
+        ..run("", 0)
+    };
+    let site = Run {
+        kind: RunKind::Link,
+        target: "https://fluxer.com".into(),
+        ..run("o site do Fluxer", 0)
+    };
+    let mut first = sample("1", "");
+    first.blocks = vec![
+        block(BlockKind::Heading, vec![run("Novidades da semana", 0)]),
+        block(
+            BlockKind::Text,
+            vec![
+                run("Negrito", Run::STRONG),
+                run(", ", 0),
+                run("itálico", Run::EMPHASIS),
+                run(", ", 0),
+                run("sublinhado", Run::UNDERLINE),
+                run(", ", 0),
+                run("riscado", Run::STRIKE),
+                run(" e ", 0),
+                run("código", Run::CODE),
+                run(". Um ", 0),
+                run("segredo", Run::SPOILER),
+                run(", ", 0),
+                mention(RunKind::Channel, "102"),
+                run(", ", 0),
+                mention(RunKind::User, "3"),
+                run(" e ", 0),
+                site,
+                run(" 🎉", 0),
+            ],
+        ),
+        block(
+            BlockKind::Quote,
+            vec![run("Uma citação\nde duas linhas", 0)],
+        ),
+        block(BlockKind::Item, vec![run("Primeiro item", 0)]),
+        Block {
+            level: 1,
+            ..block(BlockKind::Item, vec![run("Item de dentro", 0)])
+        },
+        block(
+            BlockKind::Code,
+            vec![run("fn main() {\n    println!(\"oi\");\n}", Run::CODE)],
+        ),
+        block(BlockKind::Small, vec![run("Uma nota pequena", 0)]),
+    ];
+    first.people = vec![person("3", "Caio")];
+    let mut second = sample("2", "Mais uma, logo depois");
+    second.edited = true;
+    let mut third = sample("3", "Ficou ótimo");
+    third.author = person("3", "Caio");
+    third.time = "2026-12-21T15:30:00.000Z".into();
+    third.files = vec!["tela.png".into()];
+    third.reply = Some(Reply {
+        id: "2".into(),
+        author: person("2", "Bia"),
+        text: "Mais uma, logo depois".into(),
+    });
+    let mut fourth = sample("4", "");
+    fourth.kind = 7;
+    fourth.time = third.time.clone();
+    fourth.blocks.clear();
+    vec![first, second, third, fourth]
+}
+
+fn person(id: &str, name: &str) -> Person {
+    Person {
+        id: id.into(),
+        name: name.into(),
+    }
+}
+
+fn block(kind: BlockKind, runs: Vec<Run>) -> Block {
+    Block {
+        kind,
+        level: 0,
+        marker: String::new(),
+        runs,
+    }
+}
+
+fn run(words: &str, style: u64) -> Run {
+    Run {
+        text: words.into(),
+        style,
+        kind: RunKind::Plain,
+        target: String::new(),
+    }
+}
