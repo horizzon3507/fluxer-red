@@ -22,6 +22,7 @@ pub struct Mock {
 #[derive(Default)]
 struct State {
     handoffs: Vec<Handoff>,
+    codes_made: usize,
     /// Tokens that are signed in.
     sessions: HashSet<String>,
     tokens_made: usize,
@@ -185,7 +186,8 @@ fn api(
             }}),
         ),
         (Method::Post, ["api", "v1", "auth", "handoff", "initiate"]) => {
-            let code = format!("MOCKAB{:06}", state.handoffs.len() + 1);
+            state.codes_made += 1;
+            let code = format!("MOCKAB{:06}", state.codes_made);
             state.handoffs.push(Handoff {
                 code: code.clone(),
                 status: "pending",
