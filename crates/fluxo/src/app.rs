@@ -310,6 +310,31 @@ mod tests {
     }
 
     #[test]
+    fn a_press_opens_the_list_of_a_narrow_window_however_long_the_pointer_rests() {
+        for rest in [0, 10, 60] {
+            let mut state = State::new();
+            signed_in(&mut state, "Marina", true, Link::Live(directory()));
+            let mut rt = runtime(state);
+            let shown = |rt: &Runtime<State>| {
+                rt.presented("rail")
+                    .is_some_and(|([x, _, w, _], _)| x + w > 1.0)
+            };
+            let (x, y) = rt.find("sidebar-toggle").unwrap();
+            rt.pointer_move(x, y);
+            for _ in 0..rest {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(!shown(&rt), "{rest}");
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            for _ in 0..60 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(shown(&rt), "{rest}");
+        }
+    }
+
+    #[test]
     fn a_channel_that_goes_away_closes() {
         let mut rt = at_home();
         press(&mut rt, "community-10");

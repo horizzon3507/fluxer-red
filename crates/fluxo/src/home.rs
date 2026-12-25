@@ -1,6 +1,6 @@
 //! The communities, their channels and the direct messages.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use fluxo_net::{Channel, Community, Directory};
 use rune::{Cx, El, ScrollSpec, Tx, col, row, text};
@@ -17,6 +17,9 @@ use crate::{
     login,
     session::{Account, Event},
 };
+
+/// A list that opened under a resting pointer would close with the press meant to open it.
+const NO_HOVER: Duration = Duration::from_secs(24 * 60 * 60);
 
 const CATEGORY: u64 = 4;
 const VOICE: u64 = 2;
@@ -113,7 +116,7 @@ pub fn view(
         .titlebar_inset(cx.titlebar_inset())
         .main_min_width(260.0)
         .sidebar_toggle(SidebarToggle::new().labels("Mostrar a lista", "Esconder a lista"))
-        .sidebar_peek(SidebarPeek::new())
+        .sidebar_peek(SidebarPeek::new().toggle_delay(NO_HOVER))
         .reduced_motion(cx.is_reduced_motion())
         .region_labels("Comunidades e canais", "Detalhes")
         .grip_labels("Mudar a largura da lista", "Mudar a largura dos detalhes")
