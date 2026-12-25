@@ -14,6 +14,8 @@ pub struct Channel {
     pub position: i64
     /// The newest message, or empty.
     pub last: str
+    /// Where a link channel goes, or empty.
+    pub url: str
     /// The other people in a direct message.
     pub people: Vec<Person>
 }
@@ -37,6 +39,7 @@ priv struct WireChannel {
     priv parent_id: Option<str>
     priv position: Option<i64>
     priv last_message_id: Option<str>
+    priv url: Option<str>
     priv recipients: Option<Vec<WireUser>>
 }
 
@@ -79,6 +82,7 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
         parent: (wire.parent_id ?? "").clone()
         position: wire.position ?? 0
         last: (wire.last_message_id ?? "").clone()
+        url: (wire.url ?? "").clone()
         people: move people
     }
     if at is Some(i) { list[i] = move channel } else { list.push(move channel) }

@@ -50,6 +50,8 @@ pub struct Channel {
     pub name: String,
     /// The category it is in, or empty.
     pub parent: String,
+    /// Where a link channel goes, or empty.
+    pub url: String,
     /// The other people in a direct message.
     pub people: Vec<Person>,
 }

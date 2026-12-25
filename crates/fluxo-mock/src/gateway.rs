@@ -77,7 +77,7 @@ impl Default for State {
                         channel("104", 2, "Sala de voz", Some("101"), 0),
                         channel("105", 4, "Projetos", None, 2),
                         channel("106", 0, "bots", Some("105"), 0),
-                        channel("107", 998, "Site do Fluxer", Some("105"), 1),
+                        json!({ "id": "107", "type": 998, "name": "Site do Fluxer", "parent_id": "105", "position": 1, "url": "https://fluxer.com" }),
                     ]),
                 ),
                 guild(
