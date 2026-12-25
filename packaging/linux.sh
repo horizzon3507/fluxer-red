@@ -10,7 +10,7 @@ rune bundle -p fluxo --icon crates/fluxo/assets/fluxo.svg \
 
 # Rune dates the files from 1970, and KDE leaves an app with that date out of its menu.
 tar=$(ls "$work"/out/fluxo-linux-*.tar.gz)
-tar -xzmf "$tar" -C "$work"
+tar -xzpmf "$tar" -C "$work"
 tar -czf "$tar" --owner=0 --group=0 -C "$work" "$(basename "$tar" .tar.gz)"
 
 # Rune leaves out what the app needs, and most of it is only looked for once the app is open.
