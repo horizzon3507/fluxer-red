@@ -1,4 +1,4 @@
-//! Sends, edits and deletes messages.
+//! Sends, edits and deletes messages, and reacts to them.
 
 use serde_json::{Value, json};
 use ureq::http::Method;
@@ -14,6 +14,15 @@ pub struct Draft {
     /// The message it answers.
     pub reply: Option<String>,
     pub files: Vec<Attachment>,
+}
+
+/// What a reaction is made with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Emoji {
+    /// The emoji itself, or the name of a custom one.
+    pub name: String,
+    /// Of a custom emoji, or empty.
+    pub id: String,
 }
 
 /// Each returns what happened as a frame of the live connection, for whoever reads the channel. So
@@ -77,6 +86,42 @@ impl Instance {
         Ok(frame("MESSAGE_DELETE", &gone))
     }
 
+    /// Adds a reaction of the account with the ID `me`, or takes it away.
+    pub fn react(
+        &self,
+        token: &Secret,
+        me: &str,
+        channel: &str,
+        id: &str,
+        emoji: &Emoji,
+        on: bool,
+    ) -> Result<String, NetError> {
+        let name = match emoji.id.as_str() {
+            "" => emoji.name.clone(),
+            id => format!("{}:{id}", emoji.name),
+        };
+        let name = escape(&name);
+        let url = self.url(&format!(
+            "/channels/{channel}/messages/{id}/reactions/{name}/@me"
+        ));
+        let (method, event) = if on {
+            (Method::PUT, "MESSAGE_REACTION_ADD")
+        } else {
+            (Method::DELETE, "MESSAGE_REACTION_REMOVE")
+        };
+        self.http.empty(method, &url, Some(token), None)?;
+        let mut data = json!({
+            "user_id": me,
+            "channel_id": channel,
+            "message_id": id,
+            "emoji": { "name": emoji.name },
+        });
+        if !emoji.id.is_empty() {
+            data["emoji"]["id"] = json!(emoji.id);
+        }
+        Ok(frame(event, &data))
+    }
+
     /// Marks the channel read up to a message. The live connection tells every session about it.
     pub fn mark_read(&self, token: &Secret, channel: &str, id: &str) -> Result<(), NetError> {
         let url = self.url(&format!("/channels/{channel}/messages/{id}/ack"));
@@ -84,6 +129,19 @@ impl Instance {
         self.http
             .empty(Method::POST, &url, Some(token), Some(&body))
     }
+}
+
+/// Text as one part of the path of an address.
+fn escape(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            out.push(byte.into());
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 fn frame(event: &str, data: &Value) -> String {

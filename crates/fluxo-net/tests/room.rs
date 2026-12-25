@@ -26,7 +26,7 @@ impl Bench {
         let thread = thread::spawn(move || {
             let mut tell = |news| drop(send.send(news));
             instance
-                .read_channel(&token, id, &asked, &mut tell)
+                .read_channel(&token, "1", id, &asked, &mut tell)
                 .unwrap();
         });
         Self {

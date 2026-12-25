@@ -40,11 +40,12 @@ pub enum RoomNews {
 }
 
 impl Instance {
-    /// Keeps the messages of a channel and reports to `tell`, until the other end of `asks` is
+    /// Keeps the messages of a channel, for the account with the ID `me`, and reports to `tell`, until the other end of `asks` is
     /// dropped. It blocks, so give it a thread.
     pub fn read_channel(
         &self,
         token: &Secret,
+        me: &str,
         channel: &str,
         asks: &Receiver<Ask>,
         tell: &mut dyn FnMut(RoomNews),
@@ -56,7 +57,7 @@ impl Instance {
             asks,
             waiting: Vec::new(),
         };
-        let mut room = Room::new(channel)?;
+        let mut room = Room::new(channel, me)?;
         let mut next = Some(Ask::Refresh);
         while let Some(ask) = next {
             match ask {
