@@ -147,7 +147,13 @@ impl Mock {
 
     /// Sends an event to every session, connected or not.
     pub fn dispatch(&self, event: &str, body: Value) {
-        for session in self.state().gateway.sessions.values_mut() {
+        self.state().gateway.dispatch(event, &body);
+    }
+}
+
+impl State {
+    pub fn dispatch(&mut self, event: &str, body: &Value) {
+        for session in self.sessions.values_mut() {
             session.push(event, body.clone());
         }
     }

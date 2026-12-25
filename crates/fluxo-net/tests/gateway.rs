@@ -46,14 +46,19 @@ impl Bench {
     }
 
     fn next(&self) -> News {
-        self.news.recv_timeout(LIMIT).expect("news")
+        loop {
+            match self.news.recv_timeout(LIMIT).expect("news") {
+                News::Up | News::Event(_) => {}
+                news => return news,
+            }
+        }
     }
 
     /// The names in the next news, which has to be good.
     fn names(&self) -> Vec<String> {
         match self.next() {
             News::Live(list) => list.communities.into_iter().map(|c| c.name).collect(),
-            News::Down => panic!("the connection dropped"),
+            other => panic!("{other:?}"),
         }
     }
 

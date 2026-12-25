@@ -82,6 +82,18 @@ impl Http {
         })
     }
 
+    /// The body as it came, for the core to read.
+    pub fn text(
+        &self,
+        method: Method,
+        url: &str,
+        token: Option<&Secret>,
+    ) -> Result<String, NetError> {
+        let mut answer = self.send(method, url, token, None)?;
+        String::from_utf8(read(&mut answer)?)
+            .map_err(|_| NetError::BadAnswer("the answer isn't UTF-8".into()))
+    }
+
     pub fn empty(
         &self,
         method: Method,

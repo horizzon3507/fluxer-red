@@ -1,0 +1,215 @@
+//! The messages of each channel. Sending, editing and deleting over HTTP also tell the gateway.
+
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+use tiny_http::Method;
+
+use crate::Mock;
+
+/// 2026-12-20, a bit after 12:00 UTC, in seconds.
+const START: u64 = 1_797_768_000;
+
+pub(crate) struct State {
+    /// Oldest first.
+    channels: HashMap<String, Vec<Value>>,
+    made: u64,
+    /// How many times pages were asked for.
+    reads: usize,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        let mut state = Self {
+            channels: HashMap::new(),
+            made: 0,
+            reads: 0,
+        };
+        let (bia, caio) = (person("2", "bia", "Bia"), person("3", "caio", "Caio"));
+        for i in 0..118 {
+            let author = if i % 7 < 4 { &bia } else { &caio };
+            let text = match i % 9 {
+                4 => format!(
+                    "Mensagem {} com um texto bem mais comprido, que passa de uma linha quando a \
+                     janela fica estreita, para a lista ter linhas de alturas diferentes.",
+                    i + 1
+                ),
+                _ => format!("Mensagem {}", i + 1),
+            };
+            state.add("102", author, &text);
+        }
+        state.add("102", &caio, SAMPLE);
+        let last = state.channels["102"][118].clone();
+        let mut reply = state.new("102", &bia, "Ficou *ótimo* 🎉");
+        reply["type"] = json!(19);
+        reply["referenced_message"] = last;
+        reply["attachments"] = json!([{ "id": "1", "filename": "tela.png" }]);
+        state.put("102", reply);
+        state.add("200", &bia, "Oi, <@1>! Tudo bem?");
+        state.add("200", &crate::user(), "Tudo! E você?");
+        let mut join = state.new("201", &caio, "");
+        join["type"] = json!(1);
+        join["mentions"] = json!([person("4", "davi", "Davi")]);
+        state.put("201", join);
+        state.add("201", &caio, "Bem-vindo, Davi");
+        state
+    }
+}
+
+const SAMPLE: &str = "# Novidades da semana\n\
+**Negrito**, *itálico*, __sublinhado__, ~~riscado~~ e `código`.\n\
+> Uma citação\n\
+> de duas linhas\n\
+- Primeiro item\n  - Item de dentro\n1. Item numerado\n\
+```rust\nfn main() {\n    println!(\"oi\");\n}\n```\n\
+Um ||segredo||, o canal <#103>, a <@2> e o emoji <:fluxer:9>.\n\
+Veja [o site do **Fluxer**](https://fluxer.com) ou https://fluxer.com/docs.\n\
+-# Uma nota pequena";
+
+fn person(id: &str, username: &str, name: &str) -> Value {
+    json!({ "id": id, "username": username, "global_name": name })
+}
+
+impl State {
+    fn new(&mut self, channel: &str, author: &Value, content: &str) -> Value {
+        self.made += 1;
+        let people = [
+            crate::user(),
+            person("2", "bia", "Bia"),
+            person("3", "caio", "Caio"),
+        ];
+        let named = |p: &Value| content.contains(&format!("<@{}>", p["id"].as_str().unwrap()));
+        json!({
+            "id": (1000 + self.made).to_string(),
+            "channel_id": channel,
+            "author": author,
+            "type": 0,
+            "flags": 0,
+            "content": content,
+            "timestamp": timestamp(START + self.made * 1500),
+            "edited_timestamp": null,
+            "mentions": people.iter().filter(|p| named(p)).collect::<Vec<_>>(),
+            "attachments": [],
+        })
+    }
+
+    fn put(&mut self, channel: &str, message: Value) {
+        self.channels
+            .entry(channel.to_owned())
+            .or_default()
+            .push(message);
+    }
+
+    fn add(&mut self, channel: &str, author: &Value, content: &str) -> Value {
+        let message = self.new(channel, author, content);
+        self.put(channel, message.clone());
+        message
+    }
+}
+
+fn timestamp(seconds: u64) -> String {
+    let (day, rest) = (20 + (seconds - (START - 43_200)) / 86_400, seconds % 86_400);
+    format!(
+        "2026-12-{day:02}T{:02}:{:02}:{:02}.000Z",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60
+    )
+}
+
+impl Mock {
+    /// Someone else sends a message. Returns its ID.
+    pub fn say(&self, channel: &str, content: &str) -> String {
+        let state = &mut *self.state();
+        let message = state
+            .messages
+            .add(channel, &person("2", "bia", "Bia"), content);
+        state.gateway.dispatch("MESSAGE_CREATE", &message);
+        message["id"].as_str().unwrap().to_owned()
+    }
+
+    /// Changes a message and tells the gateway, unless `silent`.
+    pub fn edit(&self, channel: &str, id: &str, content: &str, silent: bool) {
+        let state = &mut *self.state();
+        let list = state.messages.channels.entry(channel.into()).or_default();
+        if let Some(message) = list.iter_mut().find(|m| m["id"] == id) {
+            message["content"] = json!(content);
+            message["edited_timestamp"] = message["timestamp"].clone();
+            if !silent {
+                state.gateway.dispatch("MESSAGE_UPDATE", message);
+            }
+        }
+    }
+
+    pub fn delete(&self, channel: &str, id: &str) {
+        delete(&mut self.state(), channel, id);
+    }
+
+    /// How many pages of messages were asked for.
+    pub fn reads(&self) -> usize {
+        self.state().messages.reads
+    }
+}
+
+fn delete(state: &mut crate::State, channel: &str, id: &str) {
+    let list = state.messages.channels.entry(channel.into()).or_default();
+    list.retain(|m| m["id"] != id);
+    let gone = json!({ "id": id, "channel_id": channel });
+    state.gateway.dispatch("MESSAGE_DELETE", &gone);
+}
+
+pub(crate) fn api(
+    method: &Method,
+    channel: &str,
+    rest: &[&str],
+    query: &str,
+    body: &Value,
+    state: &mut crate::State,
+) -> (u16, Value) {
+    match (method, rest) {
+        (Method::Get, []) => {
+            state.messages.reads += 1;
+            let number = |name: &str| {
+                let mut pairs = query.split('&').filter_map(|pair| pair.split_once('='));
+                pairs.find(|(key, _)| *key == name)?.1.parse::<u64>().ok()
+            };
+            let before = number("before").unwrap_or(u64::MAX);
+            let id = |m: &Value| m["id"].as_str().unwrap().parse::<u64>().unwrap();
+            let list = state.messages.channels.get(channel);
+            let page: Vec<&Value> = list
+                .into_iter()
+                .flatten()
+                .rev()
+                .filter(|m| id(m) < before)
+                .take(number("limit").unwrap_or(50) as usize)
+                .collect();
+            (200, json!(page))
+        }
+        // `author` isn't in the real API. It lets a test speak for someone else.
+        (Method::Post, []) => {
+            let author = match &body["author"] {
+                Value::Null => crate::user(),
+                author => author.clone(),
+            };
+            let content = body["content"].as_str().unwrap_or_default();
+            let message = state.messages.add(channel, &author, content);
+            state.gateway.dispatch("MESSAGE_CREATE", &message);
+            (200, message)
+        }
+        (Method::Patch, [id]) => {
+            let list = state.messages.channels.entry(channel.into()).or_default();
+            let Some(message) = list.iter_mut().find(|m| m["id"] == *id) else {
+                return crate::not_found();
+            };
+            message["content"] = body["content"].clone();
+            message["edited_timestamp"] = message["timestamp"].clone();
+            state.gateway.dispatch("MESSAGE_UPDATE", message);
+            (200, message.clone())
+        }
+        (Method::Delete, [id]) => {
+            delete(state, channel, id);
+            (204, Value::Null)
+        }
+        _ => crate::not_found(),
+    }
+}

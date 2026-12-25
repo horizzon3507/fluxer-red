@@ -34,6 +34,10 @@ const RATE_LIMITED: u16 = 4008;
 pub enum News {
     /// Connected, with every place as it is now.
     Live(Directory),
+    /// The connection is up, for the first time or again. Events may have been missed.
+    Up,
+    /// A frame with an event, for whoever follows a channel.
+    Event(String),
     /// The connection dropped, and another one is on the way.
     Down,
 }
@@ -172,7 +176,8 @@ fn connection(
                 Err(error) => return Ok(dropped(error)),
             };
             match gateway.receive(frame.as_bytes()) {
-                Ok(Step::Idle | Step::Event) => {}
+                Ok(Step::Idle) => {}
+                Ok(Step::Event) => tell(News::Event(frame.to_string())),
                 Ok(Step::Hello(every)) => {
                     // Zero would never stop sending.
                     let every = every.max(Duration::from_millis(20));
@@ -187,8 +192,14 @@ fn connection(
                         due = Instant::now() + every;
                     }
                 }
-                Ok(Step::Ready | Step::Resumed | Step::Directory) => {
+                Ok(Step::Ready | Step::Resumed) => {
                     tell(News::Live(gateway.directory()?));
+                    tell(News::Up);
+                }
+                Ok(Step::Directory) => {
+                    tell(News::Live(gateway.directory()?));
+                    // A new message can also move its conversation up.
+                    tell(News::Event(frame.to_string()));
                 }
                 Ok(Step::Reconnect) => {
                     return Ok(Outcome::Dropped {

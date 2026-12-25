@@ -22,6 +22,19 @@ impl Instance {
             .json(Method::GET, &self.url("/users/@me"), Some(token), None)
     }
 
+    /// Up to `limit` messages of a channel, newest first, as the API writes them.
+    pub(crate) fn messages(
+        &self,
+        token: &Secret,
+        channel: &str,
+        limit: u64,
+        before: Option<&str>,
+    ) -> Result<String, NetError> {
+        let before = before.map(|id| format!("&before={id}")).unwrap_or_default();
+        let path = format!("/channels/{channel}/messages?limit={limit}{before}");
+        self.http.text(Method::GET, &self.url(&path), Some(token))
+    }
+
     /// Ends the session this token belongs to.
     pub fn sign_out(&self, token: &Secret) -> Result<(), NetError> {
         self.http
