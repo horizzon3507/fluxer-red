@@ -746,7 +746,7 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
     let width = grid_w + 62.;
     let mut sections = col().w(grid_w).gap(8.).shrink_by(0.);
     let mut rail = col().w(46.).items_center().py(8.).gap(8.).fill(k.c.bg_base);
-    let jump = |key: &'static str, label: &'static str, glyph: El| {
+    let jump = |key: &'static str, target: String, label: &'static str, glyph: El| {
         col()
             .key(format!("jump-{key}"))
             .role("button")
@@ -759,7 +759,7 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
             .radius(6.)
             .hover_fill(k.c.surface_hover)
             .child(glyph)
-            .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_into_view(key))
+            .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_into_view(target.clone()))
     };
     let heading = |key: &'static str, label: &str| {
         text(label.to_owned())
@@ -800,12 +800,17 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
                 .on_press(move |s: &mut State, _: &mut Tx| s.react(&id, emoji.clone())),
         );
     }
-    if !server.is_empty() {
+    if let Some(first) = server.first() {
         let guild = s.directory().and_then(|d| s.home.community(d));
         let tile = guild
             .and_then(|g| avatars::tile_icon(s, g, false))
             .unwrap_or_else(|| icon(&crate::glyphs::USERS, 20.).color(k.c.text_muted));
-        rail = rail.child(jump("server-emojis", "Servidor", tile));
+        rail = rail.child(jump(
+            "server-emojis",
+            format!("react-server-{}", first.id),
+            "Servidor",
+            tile,
+        ));
         sections = sections
             .child(heading(
                 "server-emojis",
@@ -821,9 +826,10 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
                     .children(server.iter().map(|e| server_choice(s, &message.id, e, k))),
             );
     }
-    if !standard.is_empty() {
+    if let Some(&first) = standard.first() {
         rail = rail.child(jump(
             "standard-emojis",
+            choice_key(first),
             "Emojis",
             icon(&SMILEY, 22.).color(k.c.text_muted),
         ));
