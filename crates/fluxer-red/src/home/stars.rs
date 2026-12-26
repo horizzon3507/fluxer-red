@@ -41,6 +41,10 @@ struct Picker {
 }
 
 impl Stars {
+    pub fn picking(&self) -> bool {
+        self.picker.is_some()
+    }
+
     fn action_label(&self, id: &str) -> &'static str {
         if self.contains(id) {
             "Remover dos Canais favoritos"
@@ -878,7 +882,10 @@ fn picker_dialog(s: &State, p: &Picker, d: &Directory, k: &Kit, layer: &mut Vec<
         .fit()
         .open(true)
         .close_label("Fechar")
-        .on_close(|s: &mut State| s.home.stars.picker = None)
+        .on_close(|s: &mut State| {
+            s.home.stars.picker = None;
+            s.mark_read();
+        })
         .child(body)
         .build(k, layer);
     layer.extend(popups);

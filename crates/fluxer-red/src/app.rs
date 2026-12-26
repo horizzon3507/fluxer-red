@@ -1127,6 +1127,11 @@ mod tests {
         press(&mut rt, "add-channel");
         press(&mut rt, "pick-102");
         assert_eq!(open(&rt).as_deref(), Some("102"));
+        rt.update(|s, _| {
+            s.chat = Some(sample_chat(chat::samples()));
+            s.set_focused(true);
+        });
+        assert!(!rt.state.sees("102"));
         press(&mut rt, "pick-102");
         assert_eq!(open(&rt), None);
     }
