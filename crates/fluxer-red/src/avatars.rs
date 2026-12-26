@@ -79,15 +79,21 @@ impl Avatars {
     }
 
     fn trim(&mut self) {
-        while self.all.len() > MAX_COUNT || self.bytes() > MAX_BYTES {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
-            };
-            if matches!(self.all.get(&oldest), Some(Slot::Loading)) {
-                self.order.push_back(oldest);
+        loop {
+            let over_bytes = self.bytes() > MAX_BYTES;
+            if !over_bytes && self.all.len() <= MAX_COUNT {
                 break;
             }
-            self.all.remove(&oldest);
+            let Some(index) = self.order.iter().position(|key| match self.all.get(key) {
+                Some(Slot::Loading) => false,
+                Some(Slot::Ready(..)) => true,
+                _ => !over_bytes,
+            }) else {
+                break;
+            };
+            if let Some(oldest) = self.order.remove(index) {
+                self.all.remove(&oldest);
+            }
         }
     }
 
