@@ -191,7 +191,7 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
         .padding(2.5)
         .min_h(0.)
         .radius(6.)
-        .fill(k.c.bg_base)
+        .fill(background(k))
         .border(2.5, accent)
         .scroll(ScrollSpec::default())
         .modal(true, State::close_profile)
@@ -206,7 +206,7 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
             } else {
                 Side::Left
             };
-            layer.push(panel.anchored(target.clone(), side, Align::Start, 8.));
+            layer.push(panel.anchored(target.clone(), side, Align::Start, 0.));
             return;
         }
     }
@@ -219,6 +219,10 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
             .center()
             .child(panel),
     );
+}
+
+fn background(k: &Kit) -> Color {
+    Color::srgb(if k.dark { 0x0c0b0e } else { 0xfbfbfc })
 }
 
 fn font(k: &Kit, size: f32, weight: f32, line: f32) -> TextStyle {
@@ -255,7 +259,7 @@ fn identity(
             row()
                 .px(4.)
                 .radius(4.)
-                .fill(k.c.bg_accent)
+                .fill(Color::srgb(0x413cdd))
                 .child(text("BOT").font(k.ty.small_medium).color(k.c.white)),
         );
     }
@@ -282,7 +286,7 @@ fn identity(
                 .child(icon(&MORE, 16.).color(k.c.text_faint)),
         );
     }
-    let mut identity = col().w_full().child(title);
+    let mut identity = col().w_full().gap(4.).child(title);
     if let Some(username) = username {
         let tag = loaded
             .and_then(|p| p.user.discriminator.as_deref())
@@ -328,14 +332,14 @@ fn membership(s: &State, card: &ProfileCard, profile: &Profile, k: &Kit) -> Opti
     } else {
         row().items_center()
     }
-    .gap(8.);
+    .gap(0.);
     if let Some(created) = created {
         let mark = col()
             .w(16.)
             .h(16.)
             .shrink_by(0.)
             .radius(8.)
-            .fill(k.c.bg_accent)
+            .fill(Color::srgb(0x413cdd))
             .child(icon(&FLUXER, 16.).color(k.c.white));
         dates = dates.child(date_row("Fluxer", Some(mark), created, k));
     }
@@ -381,7 +385,7 @@ fn details(
         .key("profile-body")
         .w_full()
         .px(16.)
-        .pt(12.)
+        .pt(14.)
         .gap(8.)
         .child(identity(card, loaded, name, is_self, k));
     if !bio.is_empty() {
@@ -389,12 +393,33 @@ fn details(
             text(bio.to_owned())
                 .key("profile-bio")
                 .font(k.ty.ui)
-                .color(k.c.text_muted)
+                .color(k.c.text_base)
                 .wrap(),
         );
     }
     if let Some(meta) = loaded.and_then(|profile| membership(s, card, profile, k)) {
         body = body.child(meta);
+    }
+    if let Some(member) = loaded.and_then(|p| p.guild_member.as_ref()) {
+        let roles = match member.roles.len() {
+            0 => text("Este usuário não tem cargos nesta comunidade.")
+                .font(font(k, 12., 400., 16.).italic())
+                .color(k.c.text_faint),
+            n => text(if n == 1 {
+                "1 cargo".to_owned()
+            } else {
+                format!("{n} cargos")
+            })
+            .font(k.ty.small)
+            .color(k.c.text_muted),
+        };
+        body = body.child(
+            col()
+                .key("profile-roles")
+                .gap(4.)
+                .child(text("Cargos").font(k.ty.ui_medium).color(k.c.text_base))
+                .child(roles.wrap()),
+        );
     }
     if card.more && !is_self {
         if mutual_count > 0 {
@@ -432,7 +457,7 @@ fn action(card: &ProfileCard, is_self: bool, k: &Kit) -> El {
     let (key, label, glyph) = if is_self {
         ("profile-edit", "Editar perfil", &PENCIL)
     } else {
-        ("profile-dm", "Mensagem", &CHAT)
+        ("profile-dm", "Enviar mensagem", &CHAT)
     };
     row()
         .key(key)
@@ -446,8 +471,8 @@ fn action(card: &ProfileCard, is_self: bool, k: &Kit) -> El {
         .center()
         .gap(6.)
         .radius(8.)
-        .fill(k.c.bg_accent)
-        .hover(Color::srgb(0x514bce))
+        .fill(Color::srgb(0x413cdd))
+        .hover(Color::srgb(0x3530bb))
         .on_press(move |s: &mut State, tx: &mut Tx| {
             s.close_profile();
             if is_self {
@@ -470,7 +495,7 @@ static FLUXER: Icon = Icon {
 static CHAT: Icon = Icon {
     name: "profile-message",
     view: 16.,
-    body: r#"<path fill="none" stroke="currentColor" stroke-width="1.2" d="M2 8a6 6 0 1 1 6 6H2Z"/>"#,
+    body: r#"<path fill="currentColor" d="M2 8a6 6 0 1 1 6 6H2Z"/>"#,
 };
 static PENCIL: Icon = Icon {
     name: "profile-pencil",
@@ -501,13 +526,13 @@ fn header(s: &State, card: &ProfileCard, name: &str, accent: Color, k: &Kit) -> 
         .w(88.)
         .h(88.)
         .radius(44.)
-        .fill(k.c.bg_base)
+        .fill(background(k))
         .center()
         .child(avatars::face(s, card.avatar_asset(), name, 80., k));
     if let Some(status) = card.seed.status.as_deref() {
         let dot = col().w(16.).h(16.).radius(8.).center();
         let (label, mark) = match status {
-            "online" => ("Online", dot.fill(k.c.success.icon)),
+            "online" => ("Online", dot.fill(Color::srgb(0x1aaf6e))),
             "idle" => (
                 "Ausente",
                 dot.fill(Color::srgb(0xf0b232)).child(
@@ -515,13 +540,13 @@ fn header(s: &State, card: &ProfileCard, name: &str, accent: Color, k: &Kit) -> 
                         .w(11.)
                         .h(11.)
                         .radius(6.)
-                        .fill(k.c.bg_base),
+                        .fill(background(k)),
                 ),
             ),
             "dnd" => (
                 "Não perturbe",
                 dot.fill(k.c.danger.icon)
-                    .child(el().w(10.).h(3.).radius(2.).fill(k.c.bg_base)),
+                    .child(el().w(10.).h(3.).radius(2.).fill(background(k))),
             ),
             _ => ("Offline", dot.border(4., k.c.text_faint)),
         };
@@ -535,7 +560,7 @@ fn header(s: &State, card: &ProfileCard, name: &str, accent: Color, k: &Kit) -> 
                 .h(24.)
                 .radius(12.)
                 .center()
-                .fill(k.c.bg_base)
+                .fill(background(k))
                 .child(mark),
         );
     }
@@ -591,7 +616,7 @@ fn date_row(label: &str, mark: Option<El>, ts: Timestamp, k: &Kit) -> El {
     };
     let value = format!("{} de {}. de {}", d.day(), month, d.year());
     let mut line = row()
-        .pr(1.)
+        .pr(8.)
         .w_full()
         .shrink_by(1.)
         .items_center()
@@ -606,7 +631,7 @@ fn date_row(label: &str, mark: Option<El>, ts: Timestamp, k: &Kit) -> El {
             .w(0.)
             .grow(1.)
             .font(k.ty.ui)
-            .color(k.c.text_muted)
+            .color(k.c.text_base)
             .min_w(0.)
             .wrap(),
     )
@@ -625,29 +650,30 @@ pub fn sample(s: &mut State) {
                 hash: "ava-bia".into(),
             }),
             status: Some("idle".into()),
-            color: 0x61AFEF,
-            focus_return: None,
+            color: 0x6457cc,
+            focus_return: Some("person-2".into()),
         },
         more: false,
         phase: Phase::Ready(Box::new(Profile {
             user: ProfileUser {
                 id: "2".into(),
                 username: "bia".into(),
+                discriminator: Some("1201".into()),
                 global_name: Some("Bia".into()),
                 avatar: Some("ava-bia".into()),
-                accent_color: Some(0x61AFEF),
+                accent_color: Some(0x6457cc),
                 ..ProfileUser::default()
             },
             user_profile: Some(ProfileDetails {
                 bio: Some("Design, café e tipografia.".into()),
-                pronouns: Some("ela/dela".into()),
-                accent_color: Some(0x61AFEF),
+                pronouns: None,
+                accent_color: Some(0x6457cc),
                 banner: None,
             }),
             guild_member: Some(GuildMemberProfile {
                 nick: Some("Bia (Design)".into()),
                 avatar: None,
-                roles: vec!["91".into()],
+                roles: vec![],
                 joined_at: Some("2025-03-14T12:00:00Z".into()),
             }),
             guild_member_profile: None,
@@ -741,6 +767,7 @@ mod tests {
     #[test]
     fn banner_prefers_the_member_image_then_falls_back_to_the_user() {
         let mut rt = scene("profile");
+        assert!(rt.find("profile-roles").is_some());
         let card = rt.state.profile.as_mut().unwrap();
         let Phase::Ready(profile) = &mut card.phase else {
             unreachable!()
