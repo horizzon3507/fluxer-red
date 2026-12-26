@@ -37,11 +37,20 @@ pub struct InviteModal {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SharePhase {
     Loading,
-    Ready(String),
+    Ready(String, Option<u64>),
     Failed(String),
 }
 
+#[derive(PartialEq, Eq)]
+enum Delivery {
+    Sending,
+    Sent,
+    Failed,
+}
+
 pub struct ShareInviteModal {
+    pub request: i128,
+    deliveries: std::collections::HashMap<String, (String, Delivery)>,
     channel_id: String,
     search: TextEdit,
     pub community_name: String,
@@ -128,14 +137,22 @@ impl State {
 
     pub fn open_share_invite(&mut self, community_name: String, channel_id: String) {
         self.copied.reset();
+        let request = jiff::Timestamp::now().as_nanosecond();
         self.social.share = Some(ShareInviteModal {
+            request,
+            deliveries: Default::default(),
             channel_id: channel_id.clone(),
             search: TextEdit::default(),
             community_name,
             phase: SharePhase::Loading,
         });
         if let (Some(service), Session::SignedIn { account, .. }) = (&self.service, &self.session) {
-            service.create_invite(account.user.id.clone(), account.token.clone(), channel_id);
+            service.create_invite(
+                account.user.id.clone(),
+                account.token.clone(),
+                channel_id,
+                request,
+            );
         }
     }
 
@@ -339,15 +356,71 @@ impl State {
         }
     }
 
-    pub fn on_invite_created(&mut self, requester: &str, result: Result<String, NetError>) {
+    fn send_invite(&mut self, recipient: &str) {
+        let Some(modal) = self.social.share.as_mut() else {
+            return;
+        };
+        let SharePhase::Ready(url, _) = &modal.phase else {
+            return;
+        };
+        let (nonce, state) = modal
+            .deliveries
+            .entry(recipient.to_owned())
+            .or_insert_with(|| {
+                (
+                    jiff::Timestamp::now().as_nanosecond().to_string(),
+                    Delivery::Failed,
+                )
+            });
+        if *state != Delivery::Failed {
+            return;
+        }
+        if let (Some(service), Session::SignedIn { account, .. }) = (&self.service, &self.session) {
+            *state = Delivery::Sending;
+            let draft = fluxer_red_net::Draft {
+                nonce: nonce.clone(),
+                text: url.clone(),
+                reply: None,
+                files: vec![],
+            };
+            service.send_invite(
+                account.user.id.clone(),
+                account.token.clone(),
+                modal.request,
+                recipient.to_owned(),
+                draft,
+            );
+        }
+    }
+
+    pub fn on_invite_sent(&mut self, requester: &str, request: i128, recipient: &str, ok: bool) {
+        if self.signed_in_id() == Some(requester)
+            && let Some(modal) = self.social.share.as_mut()
+            && modal.request == request
+            && let Some((_, state)) = modal.deliveries.get_mut(recipient)
+            && *state == Delivery::Sending
+        {
+            *state = if ok { Delivery::Sent } else { Delivery::Failed };
+        }
+    }
+
+    pub fn on_invite_created(
+        &mut self,
+        requester: &str,
+        request: i128,
+        result: Result<(String, Option<u64>), NetError>,
+    ) {
         if self.signed_in_id() != Some(requester) {
             return;
         }
         let Some(modal) = &mut self.social.share else {
             return;
         };
+        if modal.request != request {
+            return;
+        }
         modal.phase = match result {
-            Ok(url) => SharePhase::Ready(url),
+            Ok((url, age)) => SharePhase::Ready(url, age),
             Err(_) => SharePhase::Failed("Não foi possível gerar o convite.".into()),
         };
     }
@@ -1093,7 +1166,7 @@ fn preview_dialog(s: &State, info: &InviteInfo, k: &Kit, height: f32) -> Dialog 
         .items_center()
         .padding(32.)
         .gap(10.)
-        .fill(k.c.bg_base.mix(brand(), 0.09))
+        .fill(k.c.bg_base.alpha(0.86))
         .child(avatars::face(s, None, name, 80., k))
         .child(
             text("Você foi convidado(a) para entrar")
@@ -1144,6 +1217,13 @@ fn preview_dialog(s: &State, info: &InviteInfo, k: &Kit, height: f32) -> Dialog 
                 .padding(12.)
                 .radius(16.)
                 .fill(brand())
+                .clip_rounded(16.)
+                .children((0..12).map(|i| {
+                    icon(&icons::FOOD, 260.)
+                        .absolute((i % 4) as f32 * 260., (i / 4) as f32 * 260.)
+                        .color(Color::srgb(0xffffff).alpha(0.06))
+                        .a11y_hidden()
+                }))
                 .child(
                     row().w_full().justify_end().child(
                         control("Fechar", k)
@@ -1167,7 +1247,7 @@ fn preview_dialog(s: &State, info: &InviteInfo, k: &Kit, height: f32) -> Dialog 
         )
 }
 
-fn invite_recipients(s: &State, modal: &ShareInviteModal, link: &str, k: &Kit, height: f32) -> El {
+fn invite_recipients(s: &State, modal: &ShareInviteModal, k: &Kit, height: f32) -> El {
     let mut content = col().w_full().gap(16.);
     if let Some((_, channel)) = s
         .directory()
@@ -1196,7 +1276,12 @@ fn invite_recipients(s: &State, modal: &ShareInviteModal, link: &str, k: &Kit, h
         .filter(|r| r.kind == Relationship::FRIEND && r.user.name.to_lowercase().contains(&query))
     {
         let user = rel.id.clone();
-        let url = link.to_owned();
+        let (label, disabled) = match modal.deliveries.get(&user).map(|(_, state)| state) {
+            Some(Delivery::Sending) => ("Enviando…", true),
+            Some(Delivery::Sent) => ("Enviado", true),
+            Some(Delivery::Failed) => ("Tentar de novo", false),
+            None => ("Convidar", false),
+        };
         found = true;
         list = list.child(
             row()
@@ -1221,13 +1306,14 @@ fn invite_recipients(s: &State, modal: &ShareInviteModal, link: &str, k: &Kit, h
                         .truncate(),
                 )
                 .child(
-                    primary("Copiar e abrir DM", k)
+                    control(label, k)
                         .key(format!("invite-dm-{user}"))
-                        .on_press(move |s: &mut State, tx: &mut Tx| {
-                            tx.copy(url.clone());
-                            s.close_share_invite();
-                            s.start_dm(user.clone(), tx);
-                        }),
+                        .h(32.)
+                        .px(12.)
+                        .disabled(disabled)
+                        .border(1., k.c.border_focus)
+                        .child(text(label).font(k.ty.ui_medium).color(k.c.border_focus))
+                        .on_press(move |s: &mut State| s.send_invite(&user)),
                 ),
         );
     }
@@ -1346,6 +1432,12 @@ pub fn overlays(s: &State, k: &Kit, height: f32, layer: &mut Vec<El>) {
             )
             .build_overlay(k, layer);
     }
+    if s.social.invite.is_none() && s.social.share.is_none() {
+        return;
+    }
+    let mut modal_kit = k.clone();
+    modal_kit.c.scrim = Color::srgb(0).alpha(0.82);
+    let k = &modal_kit;
     if let Some(modal) = &s.social.invite {
         let field = TextArea::new(&modal.input)
             .label("Código ou link de convite")
@@ -1471,40 +1563,52 @@ pub fn overlays(s: &State, k: &Kit, height: f32, layer: &mut Vec<El>) {
                         .wrap(),
                 );
             }
-            SharePhase::Ready(url) => {
+            SharePhase::Ready(url, age) => {
                 let link = url.clone();
-                body = body
-                    .child(invite_recipients(s, modal, url, k, height))
-                    .child(
-                        input_shell(k)
-                            .fill(field_color(k))
-                            .key("share-invite-link")
-                            .child(
-                                text(url.clone())
-                                    .font(k.ty.ui)
-                                    .color(k.c.text_base)
-                                    .grow(1.)
-                                    .min_w(0.)
-                                    .truncate(),
+                body = body.child(invite_recipients(s, modal, k, height)).child(
+                    input_shell(k)
+                        .fill(field_color(k))
+                        .key("share-invite-link")
+                        .child(
+                            text(url.clone())
+                                .font(k.ty.ui)
+                                .color(k.c.text_base)
+                                .grow(1.)
+                                .min_w(0.)
+                                .truncate(),
+                        )
+                        .child(
+                            primary(
+                                if s.copied.is_copied() {
+                                    "Copiado"
+                                } else {
+                                    "Copiar"
+                                },
+                                k,
                             )
-                            .child(
-                                primary(
-                                    if s.copied.is_copied() {
-                                        "Copiado"
-                                    } else {
-                                        "Copiar"
-                                    },
-                                    k,
-                                )
-                                .key("share-invite-copy")
-                                .on_press(
-                                    move |s: &mut State, tx: &mut Tx| {
-                                        tx.copy(link.clone());
-                                        s.copied.trigger_tx(CopyButton::DEFAULT_DURATION, tx);
-                                    },
-                                ),
+                            .key("share-invite-copy")
+                            .on_press(
+                                move |s: &mut State, tx: &mut Tx| {
+                                    tx.copy(link.clone());
+                                    s.copied.trigger_tx(CopyButton::DEFAULT_DURATION, tx);
+                                },
                             ),
+                        ),
+                );
+                if let Some(seconds) = age {
+                    let expiry = match *seconds {
+                        0 => "Este link de convite nunca expira.".into(),
+                        604800 => "Seu link de convite expira em 7 dias.".into(),
+                        n => format!("Seu link de convite expira em {n} s."),
+                    };
+                    body = body.child(
+                        text(expiry)
+                            .font(k.ty.small)
+                            .color(k.c.text_muted)
+                            .wrap()
+                            .key("invite-expiry"),
                     );
+                }
             }
         }
         invite_dialog(
@@ -1720,7 +1824,11 @@ mod tests {
         assert!(rt.find("share-invite-loading").is_some());
 
         rt.update(|s, _| {
-            s.on_invite_created("1", Ok("https://fluxer.com/invite/fluxer-mock".into()));
+            s.on_invite_created(
+                "1",
+                s.social.share.as_ref().unwrap().request,
+                Ok(("https://fluxer.com/invite/fluxer-mock".into(), Some(604800))),
+            );
         });
         for _ in 0..30 {
             rt.frame(1.0 / 60.0);
@@ -1736,7 +1844,7 @@ mod tests {
     }
 
     #[test]
-    fn share_search_filters_friends_and_opens_dm_without_sending() {
+    fn share_search_filters_friends_and_stays_open_after_inviting() {
         let mut rt = scene("share-invite");
         assert!(rt.find("invite-dm-2").is_some());
         assert!(rt.find("invite-dm-3").is_none());
@@ -1746,8 +1854,9 @@ mod tests {
         rt.update(|s, _| s.social.share.as_mut().unwrap().search = TextEdit::new("BIA"));
         rt.frame(1. / 60.);
         press(&mut rt, "invite-dm-2");
-        assert!(rt.state.social.share.is_none());
-        assert_eq!(rt.state.chat.as_ref().unwrap().channel, "200");
+        assert!(rt.find("invite-expiry").is_some());
+        assert!(rt.state.social.share.is_some());
+        assert_eq!(rt.state.chat.as_ref().unwrap().channel, "102");
     }
 
     #[test]

@@ -537,7 +537,11 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
                 s.open_share_invite("Fluxer em Português".into(), "102".into());
-                s.on_invite_created("1", Ok("https://fluxer.gg/fluxer-br".into()));
+                s.on_invite_created(
+                    "1",
+                    s.social.share.as_ref().unwrap().request,
+                    Ok(("https://fluxer.gg/fluxer-br".into(), Some(604800))),
+                );
             }),
             ("invite", |s| {
                 in_channel(s);

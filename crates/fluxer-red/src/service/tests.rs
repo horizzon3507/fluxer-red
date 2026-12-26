@@ -687,3 +687,36 @@ fn a_change_to_the_account_reaches_the_server_and_comes_back() {
         }
     }
 }
+
+#[test]
+fn invite_delivery_creates_a_dm_and_reports_the_recipient() {
+    let bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    bench
+        .service
+        .create_invite("1".into(), token.clone(), "102".into(), 42);
+    let FileNews::InviteCreated {
+        request: 42,
+        result: Ok((url, Some(604800))),
+        ..
+    } = bench.files.recv_timeout(Duration::from_secs(5)).unwrap()
+    else {
+        panic!("expected an invite valid for seven days");
+    };
+    assert!(url.ends_with("/invite/fluxer-mock"));
+    bench.service.send_invite(
+        "1".into(),
+        token,
+        42,
+        "2".into(),
+        Draft {
+            nonce: "123".into(),
+            text: url,
+            files: vec![],
+            reply: None,
+        },
+    );
+    assert!(
+        matches!(bench.files.recv_timeout(Duration::from_secs(5)).unwrap(),FileNews::InviteSent{request:42,recipient,ok:true,..} if recipient=="2")
+    );
+}

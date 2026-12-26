@@ -31,3 +31,10 @@ pub static SLEEP: Icon = Icon {
     view: 24.,
     body: r#"<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 13h7l-7 8h7M13 4h7l-7 8h7"/>"#,
 };
+
+// Steve Schoger, I Like Food (CC BY 4.0), rendered as a white mask.
+pub static FOOD: Icon = Icon {
+    name: "social-food",
+    view: 260.,
+    body: include_str!("../../assets/i-like-food.svg"),
+};
