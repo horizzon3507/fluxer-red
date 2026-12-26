@@ -73,6 +73,9 @@ pub struct Channel {
     pub kind: u64,
     /// Empty when the server never named it. A direct message is named by its people.
     pub name: String,
+    /// The optional topic shown in the channel header.
+    #[serde(default)]
+    pub topic: String,
     /// The category it is in, or empty.
     pub parent: String,
     /// Where a link channel goes, or empty.

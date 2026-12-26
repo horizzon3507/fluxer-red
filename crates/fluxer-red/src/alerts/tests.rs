@@ -15,6 +15,7 @@ fn channel(id: &str, last: &str, seen: &str) -> Channel {
         name: "Bia".into(),
         parent: String::new(),
         url: String::new(),
+        topic: String::new(),
         people: Vec::new(),
         last: last.into(),
         seen: seen.into(),

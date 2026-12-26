@@ -1826,6 +1826,8 @@ mod tests {
     fn profile_card_can_start_a_dm_and_closes_itself() {
         let mut rt = scene("profile");
         assert!(rt.find("profile-dm").is_some());
+        assert!(rt.find("profile-relationship").is_none());
+        press(&mut rt, "profile-name");
         assert!(rt.find("profile-relationship").is_some());
 
         press(&mut rt, "profile-dm");

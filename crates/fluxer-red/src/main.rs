@@ -79,6 +79,11 @@ fn main() {
         Store::load();
     }
     let app = rune::App::new(app::spec())
+        // Keep macOS window controls out of the first community rail button.
+        .chrome(rune::Chrome {
+            full_size_content: false,
+            ..rune::Chrome::DEFAULT
+        })
         .app_id(APP_ID)
         .color_scheme(Store::loaded().now.theme.scheme());
     let handle = app.handle();
