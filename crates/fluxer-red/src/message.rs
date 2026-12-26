@@ -238,15 +238,17 @@ fn build(
                 ),
         );
     }
-    let blocks = message.blocks.iter().enumerate();
-    words = words.children(blocks.map(|(i, b)| {
-        let body = block(s, message, b, k).key(format!("block-{i}"));
-        if i > 0 && b.kind == BlockKind::Text {
-            col().pt(5.).child(body)
-        } else {
-            body
-        }
-    }));
+    if !embeds::only_media_link(s, message) {
+        let blocks = message.blocks.iter().enumerate();
+        words = words.children(blocks.map(|(i, b)| {
+            let body = block(s, message, b, k).key(format!("block-{i}"));
+            if i > 0 && b.kind == BlockKind::Text {
+                col().pt(5.).child(body)
+            } else {
+                body
+            }
+        }));
+    }
     for file in &message.files {
         words = words.child(pictures::view(s, message, file, k));
     }

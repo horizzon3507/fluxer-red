@@ -125,7 +125,7 @@ impl State {
                 }
             }
             for embed in &m.embeds {
-                if let Some(media) = &embed.image
+                if let Some(media) = crate::embeds::standalone(embed).or(embed.image.as_ref())
                     && !media.url.is_empty()
                 {
                     let [w, _] = crate::embeds::fit_media(media, 400.0, 260.0);
@@ -140,7 +140,8 @@ impl State {
                         width,
                     ));
                 }
-                if let Some(thumb) = &embed.thumbnail
+                if crate::embeds::standalone(embed).is_none()
+                    && let Some(thumb) = &embed.thumbnail
                     && !thumb.url.is_empty()
                 {
                     wants.push((

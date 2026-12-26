@@ -133,8 +133,34 @@ fn format_relative(delta: i64) -> String {
     }
 }
 
+pub fn standalone(embed: &Embed) -> Option<&EmbedMedia> {
+    if !embed.title.is_empty()
+        || !embed.description.is_empty()
+        || !embed.author.is_empty()
+        || !embed.footer.is_empty()
+        || !embed.fields.is_empty()
+    {
+        return None;
+    }
+    embed.image.as_ref().or(embed.thumbnail.as_ref())
+}
+
+pub fn only_media_link(s: &State, message: &fluxer_red_net::Message) -> bool {
+    let source = message.source.trim();
+    (source.starts_with("https://") || source.starts_with("http://"))
+        && !source.contains(char::is_whitespace)
+        && !message.embeds.is_empty()
+        && message
+            .embeds
+            .iter()
+            .all(|e| standalone(e).is_some_and(|m| s.pictures.image(&media_key(&m.url)).is_some()))
+}
+
 /// Renders one embed card.
 pub fn embed_view(s: &State, embed: &Embed, index: usize, k: &Kit) -> El {
+    if let Some(media) = standalone(embed) {
+        return embed_image(s, media, k).key(format!("embed-{index}"));
+    }
     let stripe = if embed.color != 0 && embed.color <= 0xFF_FFFF {
         Color::srgb(embed.color as u32)
     } else {
@@ -310,7 +336,7 @@ fn embed_image(s: &State, media: &EmbedMedia, k: &Kit) -> El {
             size: 0,
             external: true,
         };
-        frame
+        let mut frame = frame
             .role("button")
             .label("Ampliar imagem do embed")
             .focusable(true)
@@ -321,7 +347,27 @@ fn embed_image(s: &State, media: &EmbedMedia, k: &Kit) -> El {
                     .radius(k.radius.sm)
                     .pixels_fit(img.pixels(), SurfaceFit::Fit),
             )
-            .on_press(move |s: &mut State, _: &mut Tx| s.open_lightbox(item.clone()))
+            .on_press(move |s: &mut State, _: &mut Tx| s.open_lightbox(item.clone()));
+        if img.is_animated() {
+            frame = frame.child(
+                col()
+                    .pin(Some(8.), Some(8.), None, None)
+                    .w(32.)
+                    .h(20.)
+                    .center()
+                    .radius(4.)
+                    .fill(Color::BLACK.alpha(0.8))
+                    .child(
+                        text("GIF")
+                            .font(rune::TextStyle {
+                                size: 12.,
+                                ..k.ty.ui_medium
+                            })
+                            .color(Color::WHITE),
+                    ),
+            );
+        }
+        frame
     } else {
         frame
     }
@@ -512,6 +558,32 @@ pub fn sample_scene(s: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_gif_hides_only_a_bare_link_with_a_loaded_preview() {
+        let mut state = State::new();
+        let url = "https://example.org/ola.gif";
+        let mut message = crate::chat::sample("1", url);
+        message.embeds.push(Embed {
+            thumbnail: Some(EmbedMedia {
+                url: url.into(),
+                width: 120,
+                height: 120,
+            }),
+            ..Default::default()
+        });
+        assert!(!only_media_link(&state, &message));
+        state.pictures.put(
+            media_key(url),
+            crate::avatars::sample_image([0; 3], [255; 3]),
+        );
+        assert!(only_media_link(&state, &message));
+        message.source.push_str(" oi");
+        assert!(!only_media_link(&state, &message));
+        message.source = url.into();
+        message.embeds[0].title = "Título".into();
+        assert!(!only_media_link(&state, &message));
+    }
 
     #[test]
     fn formatted_timestamps_cover_every_style_in_portuguese() {

@@ -459,6 +459,8 @@ fn focused(rt: &Runtime<State>) -> Option<String> {
 #[test]
 fn a_reaction_is_chosen_with_the_keyboard() {
     let mut rt = start("chat");
+    rt.set_viewport((360., 720.), 2.);
+    settle(&mut rt);
     rt.update(|s, _| {
         if let crate::session::Session::SignedIn {
             link: crate::session::Link::Live(dir),

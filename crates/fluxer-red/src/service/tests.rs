@@ -725,3 +725,11 @@ fn invite_delivery_creates_a_dm_and_reports_the_recipient() {
         matches!(bench.files.try_recv().unwrap(),FileNews::InviteSent{request:42,recipient,ok:true,..} if recipient=="2")
     );
 }
+
+#[test]
+fn inline_gif_retains_both_frames() {
+    let bytes = include_bytes!("formats/motion.gif");
+    let image = decode_motion(bytes.to_vec(), 4096 * 4096).unwrap();
+    assert!(image.is_animated());
+    assert_eq!(image.frame_count(), 2);
+}
