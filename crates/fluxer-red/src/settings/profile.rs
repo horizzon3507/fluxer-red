@@ -270,14 +270,14 @@ pub fn status_dot(status: &str, k: &Kit) -> El {
     let filled = |color: Color| dot.fill(color);
     match status {
         "idle" => filled(k.c.warning.icon),
-        "dnd" => filled(k.c.danger.icon),
+        "dnd" => filled(crate::theme::badge_red()),
         "invisible" | "offline" => row()
             .w(8.0)
             .h(8.0)
             .radius(4.0)
             .shrink_by(0.0)
             .border(1.5, k.c.text_muted),
-        _ => filled(k.c.success.icon),
+        _ => filled(crate::theme::online(k)),
     }
     .a11y_hidden()
 }

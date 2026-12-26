@@ -674,6 +674,7 @@ mod tests {
                     kind: 1,
                     parent: String::new(),
                     url: String::new(),
+                    topic: String::new(),
                     last: String::new(),
                     seen: String::new(),
                     unread: false,

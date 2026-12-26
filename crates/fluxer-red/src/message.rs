@@ -659,7 +659,18 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
     let mut links = Vec::new();
     let mut strikes = Vec::new();
     let mut hiding = false;
+    let mut mention_gaps = Vec::new();
+    let mut after_channel = false;
     for run in runs {
+        // Leave room for the mention background outside its clickable range.
+        if (run.kind == RunKind::Channel && words.ends_with(' '))
+            || (after_channel
+                && run.kind == RunKind::Plain
+                && run.text.starts_with(|ch: char| ch.is_ascii_punctuation()))
+        {
+            mention_gaps.push(words.len());
+        }
+        after_channel = run.kind == RunKind::Channel && (revealed || !run.is(Run::SPOILER));
         let start = words.len();
         if run.is(Run::SPOILER) && !revealed {
             // Styles inside a spoiler split it, but it is still one.
@@ -738,14 +749,11 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
             }
             RunKind::User | RunKind::Role | RunKind::Everyone | RunKind::Channel => {
                 let accent = if k.dark {
-                    k.c.text_accent
+                    rune::Color::srgb(0x6ccff9)
                 } else {
-                    rune::Color::srgb(0x0088bb)
+                    rune::Color::srgb(0x099ddc)
                 };
-                style = style
-                    .color(accent)
-                    .weight(600.0)
-                    .bg(k.c.text_accent.alpha(0.18), 3.);
+                style = style.color(accent).weight(600.0).bg(accent.alpha(0.20), 3.);
                 if place.is_some_and(|(_, channel)| home::can_open(channel)) {
                     links.push(Link::new(range, Press::GoTo(&run.target).write()));
                 }
@@ -763,6 +771,14 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
         .strikes(strikes);
     if full {
         out = out.w_full();
+    }
+    // Inline boxes leave the original message intact when selecting and copying.
+    for at in mention_gaps {
+        out = out.inline(
+            at,
+            rune::InlineBox::new(k.text_size(4.), 1.),
+            rune::el().a11y_hidden(),
+        );
     }
     for link in links {
         out = out.link(link);
