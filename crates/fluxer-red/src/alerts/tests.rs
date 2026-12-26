@@ -21,6 +21,7 @@ fn channel(id: &str, last: &str, seen: &str) -> Channel {
         unread: compare(last, seen).is_gt(),
         mentions: 0,
         can_write: true,
+        can_mention_everyone: false,
         can_delete: false,
         can_pin: false,
     }

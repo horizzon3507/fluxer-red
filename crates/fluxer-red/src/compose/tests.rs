@@ -466,7 +466,7 @@ fn a_reaction_is_chosen_with_the_keyboard() {
     press(&mut rt, "react");
     key(&mut rt, Key::Enter, false);
     assert!(!rt.state.desk.reactions.choosing("3"));
-    assert!(rt.state.desk.reactions.is_busy("3", "👍"));
+    assert!(rt.state.desk.reactions.is_busy("3", "😀"));
 }
 
 #[test]
@@ -675,13 +675,13 @@ fn a_reaction_shows_immediately_and_rolls_back_on_refusal() {
     assert!(rt.find("problem").is_some());
 
     // Adding a new reaction via picker appears immediately and disappears on refusal.
-    assert_eq!(reaction(&rt, "👍"), None);
+    assert_eq!(reaction(&rt, "😀"), None);
     press(&mut rt, "more-3");
     press(&mut rt, "react");
     key(&mut rt, Key::Enter, false);
-    assert_eq!(reaction(&rt, "👍"), Some((1, true)));
-    reacted(&mut rt, "👍", Err(offline()));
-    assert_eq!(reaction(&rt, "👍"), None);
+    assert_eq!(reaction(&rt, "😀"), Some((1, true)));
+    reacted(&mut rt, "😀", Err(offline()));
+    assert_eq!(reaction(&rt, "😀"), None);
 
     // Removing own reaction decrements immediately and restores on refusal.
     assert_eq!(reaction(&rt, "🎉"), Some((12, true)));
@@ -835,16 +835,16 @@ fn picker_searches_standard_and_server_emojis_and_accepts_any_unicode() {
     );
 
     // Any Unicode emoji typed in the search field can be used directly.
-    rt.update(|s, _| super::reactions::open_picker_with_query(s, "3", "🦖"));
+    rt.update(|s, _| super::reactions::open_picker_with_query(s, "3", "🦖🦖"));
     settle(&mut rt);
     assert!(rt.find("react-custom-unicode").is_some());
     press(&mut rt, "react-custom-unicode");
-    assert!(rt.state.desk.reactions.is_busy("3", "🦖"));
+    assert!(rt.state.desk.reactions.is_busy("3", "🦖🦖"));
     let msg = rt.state.message("3").unwrap();
     assert!(
         msg.reactions
             .iter()
-            .any(|r| r.name == "🦖" && r.id.is_empty() && r.mine)
+            .any(|r| r.name == "🦖🦖" && r.id.is_empty() && r.mine)
     );
 }
 
@@ -991,10 +991,10 @@ fn suggestions_share_space_with_attached_cards_at_minimum_height() {
 }
 
 #[test]
-fn plus_opens_file_and_image_actions_until_escape() {
+fn plus_opens_a_single_file_action_until_escape() {
     let mut rt = start("chat");
     press(&mut rt, "attach");
-    assert!(rt.find("upload-file").is_some() && rt.find("upload-image").is_some());
+    assert!(rt.find("upload-file").is_some() && rt.find("upload-image").is_none());
     key(&mut rt, Key::Escape, false);
     assert!(rt.find("upload-file").is_none());
 }
@@ -1004,4 +1004,39 @@ fn the_reaction_row_opens_the_same_picker_as_the_menu() {
     let mut rt = start("chat");
     press(&mut rt, "add-reaction-3");
     assert!(rt.find("reaction-search").is_some());
+}
+
+#[test]
+fn official_catalog_includes_aliases_tones_and_each_category() {
+    let choices = &*emoji::CHOICES;
+    assert_eq!(choices.iter().filter(|e| !e.tone).count(), 1940);
+    assert_eq!(choices[0].glyph, "😀");
+    for &(key, _, _) in &emoji::GROUPS[1..] {
+        assert!(choices.iter().any(|e| e.group == key));
+    }
+    assert!(
+        choices
+            .iter()
+            .any(|e| e.glyph == "👍" && e.aliases.contains(":+1:"))
+    );
+    assert!(choices.iter().any(|e| e.glyph == "👍🏻" && e.tone));
+}
+
+#[test]
+fn broadcast_mentions_require_channel_permission() {
+    let mut rt = start("chat");
+    write(&mut rt, "@every");
+    assert!(rt.find("autocomplete").is_none());
+    rt.update(|s, _| {
+        if let crate::session::Session::SignedIn {
+            link: crate::session::Link::Live(dir),
+            ..
+        } = &mut s.session
+        {
+            dir.communities[0].channels[2].can_mention_everyone = true;
+        }
+    });
+    settle(&mut rt);
+    press(&mut rt, "ac-0");
+    assert_eq!(field(&rt), "@everyone ");
 }

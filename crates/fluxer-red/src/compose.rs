@@ -1,6 +1,7 @@
 //! Writing: the field below the messages, what is on its way, and the actions of a message.
 
 mod attach;
+mod emoji;
 mod reactions;
 mod sending;
 mod typing;
@@ -13,7 +14,7 @@ use fluxer_red_net::{
 };
 use jiff::Timestamp;
 pub use reactions::{
-    open_reactors as sample_reactors, sample as sample_reactions, view as reactions,
+    emoji_panel, open_reactors as sample_reactors, sample as sample_reactions, view as reactions,
 };
 use rune::{Color, El, Icon, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{
@@ -737,7 +738,7 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
     } else {
         "Enviar"
     };
-    let suggestions = crate::autocomplete::view(s, k);
+    let suggestions = crate::autocomplete::view(s, k, !compose.files.is_empty());
     out = out.children(attach::view(compose, s.desk.over, suggestions.is_none(), k));
     out = out.children(suggestions);
     let ready = compose.is_ready();
@@ -966,26 +967,7 @@ pub fn actions(s: &State, message: &Message, k: &Kit) -> El {
 pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
     if s.desk.attachment_menu && s.can_write() && s.compose_ref().is_some_and(|c| c.edit.is_none())
     {
-        let mut menu = Menu::new("attachments")
-            .open(true)
-            .on_close(|s: &mut State| s.desk.attachment_menu = false);
-        for (label, key, glyph, images) in [
-            ("Enviar arquivo", "upload-file", &attach::FILE_FILL, false),
-            (
-                "Anexar imagens",
-                "upload-image",
-                &crate::glyphs::IMAGE_SQUARE,
-                true,
-            ),
-        ] {
-            menu = menu.item(MenuItem::new(label).key(key).icon(glyph).on_select_tx(
-                move |s: &mut State, tx: &mut Tx| {
-                    s.desk.attachment_menu = false;
-                    State::choose_files(tx, images);
-                },
-            ));
-        }
-        menu.build_overlay(k, layer);
+        attach::menu(k, layer);
     }
     if s.desk.emoji_menu && s.can_write() {
         let mut menu = Menu::new("compose-emojis")
