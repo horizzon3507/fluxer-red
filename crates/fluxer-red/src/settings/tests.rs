@@ -44,6 +44,18 @@ fn desktop_search_finds_the_section_for_an_option_and_resets_on_close() {
 }
 
 #[test]
+fn profile_type_opens_the_community_nickname_editor() {
+    let mut rt = scene("settings-profile", (1440., 900.));
+    press(&mut rt, "profile-type-trigger");
+    press(&mut rt, "profile-type-option-10");
+    assert_eq!(rt.state.settings.open, Some(Tab::Community));
+    assert_eq!(rt.state.settings.form.place.as_deref(), Some("10"));
+    assert!(rt.find("nick").is_some());
+    press(&mut rt, "settings-tabs-2");
+    assert_eq!(rt.state.settings.open, Some(Tab::Profile));
+}
+
+#[test]
 fn compact_navigation_reaches_all_sections_without_horizontal_scrolling() {
     let mut rt = scene("settings-profile", (360., 480.));
     assert!(rt.find("settings-sidebar").is_none());
@@ -68,7 +80,10 @@ fn every_choice_applies_from_the_window() {
     let mut rt = scene("chat", (1080.0, 720.0));
     press(&mut rt, BUTTON);
     assert_eq!(rt.state.settings.open, Some(Tab::Look));
+    press(&mut rt, "open-themes");
+    assert_eq!(rt.state.settings.open, Some(Tab::Themes));
     press(&mut rt, "theme-1");
+    press(&mut rt, "settings-tabs-0");
     press(&mut rt, "font-2");
     press(&mut rt, "density-1");
     let prefs = rt.state.prefs.now;
@@ -103,6 +118,7 @@ fn a_new_look_draws_the_messages_already_on_the_screen_again() {
 fn the_window_fits_the_smallest_app() {
     for name in [
         "settings",
+        "settings-themes",
         "settings-notices",
         "settings-profile",
         "settings-community",
@@ -147,7 +163,7 @@ fn a_status_shows_at_once_and_goes_back_if_refused() {
 #[test]
 fn saving_sends_only_what_changed_and_keeps_the_rest_of_it() {
     let mut rt = scene("settings-profile", (1080.0, 720.0));
-    assert_eq!(save(&mut rt), []);
+    assert!(rt.find("save").is_none());
     press(&mut rt, "pronouns");
     rt.key(KeyEvent::from(Key::End));
     write(&mut rt, "/elas");
@@ -171,7 +187,7 @@ fn saving_sends_only_what_changed_and_keeps_the_rest_of_it() {
         s.on_own(own);
     });
     settle(&mut rt);
-    assert_eq!(save(&mut rt), []);
+    assert!(rt.find("save").is_none());
     let Session::SignedIn { account, .. } = &rt.state.session else {
         panic!("signed in");
     };

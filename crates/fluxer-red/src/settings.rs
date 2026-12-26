@@ -25,14 +25,22 @@ pub enum Tab {
     Notices,
     Profile,
     Community,
+    Themes,
 }
 
 impl Tab {
-    const ALL: [Self; 4] = [Self::Look, Self::Notices, Self::Profile, Self::Community];
+    const ALL: [Self; 5] = [
+        Self::Look,
+        Self::Notices,
+        Self::Profile,
+        Self::Community,
+        Self::Themes,
+    ];
 
     fn glyph(self) -> &'static Icon {
         match self {
-            Self::Look => &PALETTE,
+            Self::Look => &BRUSH,
+            Self::Themes => &SWATCHES,
             Self::Notices => &crate::glyphs::BELL,
             Self::Profile => &USER,
             Self::Community => &crate::glyphs::USERS,
@@ -42,6 +50,7 @@ impl Tab {
     fn name(self) -> &'static str {
         match self {
             Self::Look => "Aparência",
+            Self::Themes => "Temas",
             Self::Notices => "Notificações",
             Self::Profile => "Perfil",
             Self::Community => "Comunidade",
@@ -59,7 +68,12 @@ pub struct Settings {
 
 impl State {
     pub fn open_settings(&mut self) {
-        self.open_tab(self.settings.open.unwrap_or_default());
+        let initial = if self.own.is_some() {
+            Tab::Profile
+        } else {
+            Tab::Look
+        };
+        self.open_tab(self.settings.open.unwrap_or(initial));
     }
 
     pub fn open_tab(&mut self, tab: Tab) {
@@ -103,11 +117,31 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
     let Some(tab) = s.settings.open else {
         return;
     };
+    let mut settings_kit = k.clone();
+    settings_kit.c.bg_base = if k.dark {
+        Color::srgb(0x292730)
+    } else {
+        Color::srgb(0xfafafa)
+    };
+    settings_kit.c.surface_base = settings_kit.c.bg_base;
+    settings_kit.c.layer_03 = if k.dark {
+        Color::srgb(0x403e47)
+    } else {
+        Color::srgb(0xe3e3e6)
+    };
+    if !k.dark {
+        settings_kit.c.page = settings_kit.c.bg_base;
+    }
+    let k = &settings_kit;
     let mut popups = Vec::new();
     let page = match tab {
         Tab::Look => look(s, k),
+        Tab::Themes => col()
+            .gap(16.)
+            .child(heading("Tema base", k))
+            .child(themes(s.prefs.now.theme, k)),
         Tab::Notices => notices(s, k),
-        Tab::Profile => profile::page(s, k, cx.window_width()),
+        Tab::Profile => profile::page(s, k, cx.window_width(), &mut popups),
         Tab::Community => profile::community(s, k, &mut popups),
     };
     let width = cx.window_width();
@@ -121,14 +155,14 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
     let pad_y = if mobile {
         0.
     } else {
-        (height * 0.015).clamp(8., 16.)
+        (height * 0.03125).clamp(12., 32.)
     };
     let sidebar_w = if mobile {
         0.
     } else {
         (width * 0.24).clamp(252., 320.)
     };
-    let panel_w = (width - 2. * pad_x).min(1400.);
+    let panel_w = (width - 2. * pad_x).min(1208.);
     let content_w = panel_w - sidebar_w;
     let gutter = match width {
         ..768. => 16.,
@@ -161,6 +195,7 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
         );
     }
     let header = row()
+        .fill(if k.dark { k.c.page } else { k.c.layer_02 })
         .w_full()
         .h(60.)
         .px(16.)
@@ -194,7 +229,7 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
             .flat()
             .label("Seções")
             .icon_size(20.)
-            .segment_size(64., 36.)
+            .segment_size(52., 36.)
             .width(None);
         for (i, (name, _)) in tabs.iter().enumerate() {
             nav = nav
@@ -222,6 +257,9 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
             .scroll(ScrollSpec::default())
             .child(body),
     );
+    if tab == Tab::Profile {
+        content = content.children(profile::save_bar(s, k));
+    }
     if mobile {
         content = content
             .child(divider(k))
@@ -231,7 +269,7 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
     Dialog::new("settings")
         .open(true)
         .label("Configurações")
-        .scrim(col().fill(k.c.scrim))
+        .scrim(col().fill(Color::srgb(0x000000).alpha(0.84)))
         .layer_box(col().center())
         .content_key("settings-panel")
         .focus_return(BUTTON)
@@ -245,12 +283,17 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
 static USER: Icon = Icon {
     name: "settings-user",
     view: 256.,
-    body: r#"<g fill="currentColor"><path d="M172,120a44,44,0,1,1-44-44A44.05,44.05,0,0,1,172,120Zm60,8A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88.09,88.09,0,0,0-91.47-87.93C77.43,41.89,39.87,81.12,40,128.25a87.65,87.65,0,0,0,22.24,58.16A79.71,79.71,0,0,1,84,165.1a4,4,0,0,1,4.83.32,59.83,59.83,0,0,0,78.28,0,4,4,0,0,1,4.83-.32,79.71,79.71,0,0,1,21.79,21.31A87.62,87.62,0,0,0,216,128Z"></path></g>"#,
+    body: r#"<g fill="currentColor"><path d="M230.93,220a8,8,0,0,1-6.93,4H32a8,8,0,0,1-6.92-12c15.23-26.33,38.7-45.21,66.09-54.16a72,72,0,1,1,73.66,0c27.39,8.95,50.86,27.83,66.09,54.16A8,8,0,0,1,230.93,220Z"></path></g>"#,
 };
-static PALETTE: Icon = Icon {
-    name: "settings-palette",
+static BRUSH: Icon = Icon {
+    name: "settings-brush",
     view: 256.,
-    body: r#"<g fill="currentColor"><path d="M200.77,53.89A103.27,103.27,0,0,0,128,24h-1.07A104,104,0,0,0,24,128c0,43,26.58,79.06,69.36,94.17A32,32,0,0,0,136,192a16,16,0,0,1,16-16h46.21a31.81,31.81,0,0,0,31.2-24.88,104.43,104.43,0,0,0,2.59-24A103.28,103.28,0,0,0,200.77,53.89ZM84,168a12,12,0,1,1,12-12A12,12,0,0,1,84,168Zm0-56a12,12,0,1,1,12-12A12,12,0,0,1,84,112Zm44-24a12,12,0,1,1,12-12A12,12,0,0,1,128,88Zm44,24a12,12,0,1,1,12-12A12,12,0,0,1,172,112Z"></path></g>"#,
+    body: r#"<g fill="currentColor"><path d="M232,32a8,8,0,0,0-8-8c-44.08,0-89.31,49.71-114.43,82.63A60,60,0,0,0,32,164c0,30.88-19.54,44.73-20.47,45.37A8,8,0,0,0,16,224H92a60,60,0,0,0,57.37-77.57C182.3,121.31,232,76.08,232,32ZM124.42,113.55q5.14-6.66,10.09-12.55A76.23,76.23,0,0,1,155,121.49q-5.9,4.94-12.55,10.09A60.54,60.54,0,0,0,124.42,113.55Zm42.7-2.68a92.57,92.57,0,0,0-22-22c31.78-34.53,55.75-45,69.9-47.91C212.17,55.12,201.65,79.09,167.12,110.87Z"></path></g>"#,
+};
+static SWATCHES: Icon = Icon {
+    name: "settings-swatches",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M240,155.91a16,16,0,0,0-1-5.22L219.94,98.48A16,16,0,0,0,199.49,89l-67.81,24.57,12.08-69A16,16,0,0,0,130.84,26L76.17,16.25a15.94,15.94,0,0,0-18.47,13l-25,143.12A43.82,43.82,0,0,0,75.78,224H224a16,16,0,0,0,16-16ZM76,196a16,16,0,1,1,16-16A16,16,0,0,1,76,196Zm42.72-8.38,9.78-55.92L204.92,104,224,156.11,116.78,195A44.89,44.89,0,0,0,118.72,187.62ZM224,208H127.74L224,173.11Z"></path></g>"#,
 };
 static CLOSE: Icon = Icon {
     name: "settings-close",
@@ -265,8 +308,10 @@ static CHECK: Icon = Icon {
 
 fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
     let search = TextInput::new(&s.settings.search)
-        .label("Buscar configurações")
-        .placeholder("Buscar configurações")
+        .label("Pesquisar configurações")
+        .placeholder("Pesquisar configurações…")
+        .leading_icon(&crate::glyphs::MAGNIFYING_GLASS)
+        .height(34.)
         .width(None)
         .on_edit(|s: &mut State| &mut s.settings.search)
         .build(k)
@@ -277,37 +322,44 @@ fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
         .shrink_by(0.)
         .px(12.)
         .pt(16.)
-        .fill(k.c.layer_01)
+        .fill(k.c.bg_base)
         .scroll(ScrollSpec::default())
-        .child(col().w_full().pb(22.).child(search));
+        .child(col().w_full().pb(10.).child(search));
     let query = s.settings.search.text.trim().to_lowercase();
-    let mut found = false;
-    for (category, tabs) in [
+    let mut found =
+        "perfil editar seu perfil status nome pronomes sobre biografia".contains(&query);
+    if found {
+        nav = nav.child(profile::shortcut(s, current == Tab::Profile, k));
+    }
+    let groups = [
         (
-            "Configurações do usuário",
-            [
-                (Tab::Profile, "status nome pronomes sobre"),
-                (Tab::Community, "apelido canal silenciar notificações"),
-            ],
+            "Sua conta",
+            [(Tab::Community, "apelido canal silenciar notificações")].as_slice(),
         ),
         (
             "Configurações do aplicativo",
             [
-                (Tab::Look, "tema fonte mensagens espaço"),
-                (Tab::Notices, "avisos mensagens notificações"),
-            ],
+                (Tab::Look, "fonte mensagens espaço modo de exibição"),
+                (Tab::Themes, "tema base escuro claro sistema"),
+                (
+                    Tab::Notices,
+                    "avisos mensagens notificações prévia computador",
+                ),
+            ]
+            .as_slice(),
         ),
-    ] {
-        let mut group = col().w_full().gap(3.).pb(8.).child(
+    ];
+    for (category, tabs) in groups {
+        let mut group = col().w_full().gap(6.).pb(14.).child(
             text(category)
                 .font(k.ty.small_medium)
-                .color(k.c.text_faint)
+                .color(k.c.text_muted)
                 .px(10.)
                 .py(4.)
                 .wrap(),
         );
         let mut visible = false;
-        for (tab, keywords) in tabs {
+        for &(tab, keywords) in tabs {
             if !tab.name().to_lowercase().contains(&query) && !keywords.contains(&query) {
                 continue;
             }
@@ -322,8 +374,9 @@ fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
                 .key(format!("settings-tabs-{}", tab as usize))
                 .focus_ring(2., -2., k.c.border_focus)
                 .w_full()
-                .px(11.)
-                .py(6.)
+                .px(10.)
+                .min_h(34.)
+                .py(7.)
                 .radius(8.)
                 .items_center()
                 .gap(8.)
@@ -401,7 +454,7 @@ fn themes(now: Theme, k: &Kit) -> El {
     let dark = Color::srgb(0x1e1d23);
     for (index, theme) in Theme::ALL.into_iter().enumerate() {
         let (name, fill) = match theme {
-            Theme::System => ("Do sistema", dark),
+            Theme::System => ("Sistema", dark),
             Theme::Light => ("Claro", light),
             Theme::Dark => ("Escuro", dark),
         };
@@ -459,19 +512,27 @@ fn look(s: &State, k: &Kit) -> El {
     col()
         .w_full()
         .gap(24.0)
+        .child(profile::message_preview(s, k))
         .child(
-            col()
-                .gap(16.)
-                .child(heading("Tema", k))
-                .child(themes(prefs.theme, k)),
+            col().gap(16.).child(heading("Tema", k)).child(
+                rune_kit::headless::Button::new(
+                    hint("Você pode escolher um tema escuro ou claro em “Temas”.", k)
+                        .color(k.c.text_accent)
+                        .key("open-themes")
+                        .focus_ring(2., -2., k.c.border_focus),
+                )
+                .label("Temas")
+                .on_press(|s: &mut State, _: &mut Tx| s.open_tab(Tab::Themes))
+                .build(),
+            ),
         )
         .child(divider(k))
         .child(heading("Mensagens", k))
         .child(field(
-            "Tamanho da fonte",
+            "Tamanho da fonte do chat",
             choice(
                 "font",
-                "Tamanho da fonte",
+                "Tamanho da fonte do chat",
                 &FontSize::ALL,
                 prefs.font,
                 |font| match font {
@@ -486,15 +547,15 @@ fn look(s: &State, k: &Kit) -> El {
             k,
         ))
         .child(field(
-            "Espaço entre as mensagens",
+            "Modo de exibição de mensagens",
             choice(
                 "density",
-                "Espaço entre as mensagens",
+                "Modo de exibição de mensagens",
                 &Density::ALL,
                 prefs.density,
                 |density| match density {
                     Density::Cozy => "Confortável",
-                    Density::Compact => "Compacto",
+                    Density::Compact => "Denso",
                 },
                 |s, density, tx| s.change_prefs(|p| p.density = density, tx),
                 k,
@@ -507,8 +568,8 @@ fn notices(s: &State, k: &Kit) -> El {
     let prefs = s.prefs.now;
     let mut page = col().w_full().gap(20.0).child(switch(
         "notify",
-        "Avisar de mensagens novas",
-        "Vale só neste computador.",
+        "Ativar notificações no computador",
+        "Usa a central de notificações do sistema operacional. Para controles por canal/comunidade, abra Comunidade nas configurações.",
         prefs.notify,
         |s, tx| s.change_prefs(|p| p.notify ^= true, tx),
         k,
@@ -516,8 +577,8 @@ fn notices(s: &State, k: &Kit) -> El {
     if prefs.notify {
         page = page.child(switch(
             "preview",
-            "Mostrar o texto da mensagem",
-            "Sem isso, a notificação diz só de quem é e de onde vem.",
+            "Prévia da mensagem",
+            "Mostrar o conteúdo das mensagens nas notificações do computador.",
             prefs.preview,
             |s, tx| s.change_prefs(|p| p.preview ^= true, tx),
             k,

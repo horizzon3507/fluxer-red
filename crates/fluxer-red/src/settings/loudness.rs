@@ -202,7 +202,7 @@ pub fn view(s: &State, own: &Own, place: &str, k: &Kit, layer: &mut Vec<El>) -> 
             .map(|c| SelectOption::new(c.id.clone(), home::channel_name(c, community.is_some()))),
     );
     let scope = Select::options("scope-select", options)
-        .label("Avisos de")
+        .label("Canal ou categoria")
         .current(Some(channel.map_or(WHOLE, |c| c.id.as_str())))
         .appearance(SelectAppearance::Field)
         .fill()
@@ -220,7 +220,7 @@ pub fn view(s: &State, own: &Own, place: &str, k: &Kit, layer: &mut Vec<El>) -> 
     let muted = is_muted(&volume);
     let mut mutes = vec![SelectOption::new(ON, "Não")];
     mutes.extend(TIMES.map(|(minutes, name)| SelectOption::new(minutes.to_string(), name)));
-    mutes.push(SelectOption::new(FOREVER, "Até eu ligar de novo"));
+    mutes.push(SelectOption::new(FOREVER, "Até eu ativar novamente"));
     let now = match (muted, volume.until.is_empty()) {
         (false, _) => Some(ON),
         (true, true) => Some(FOREVER),
@@ -242,19 +242,19 @@ pub fn view(s: &State, own: &Own, place: &str, k: &Kit, layer: &mut Vec<El>) -> 
     let mut page = col()
         .w_full()
         .gap(18.0)
-        .child(field("Avisos de", scope, k))
+        .child(field("Canal ou categoria", scope, k))
         .child(field("Silenciar", mute, k));
     if community.is_some() {
         page = page.child(field(
-            "Avisar de",
+            "Nível de notificação",
             choice(
                 "level",
-                "Avisar de",
+                "Nível de notificação",
                 &LEVELS,
                 volume.level,
                 |level| match level {
-                    0 => "Tudo",
-                    1 => "Menções",
+                    0 => "Todas as mensagens",
+                    1 => "Apenas menções",
                     2 => "Nada",
                     _ => "Padrão",
                 },
@@ -265,14 +265,17 @@ pub fn view(s: &State, own: &Own, place: &str, k: &Kit, layer: &mut Vec<El>) -> 
         ));
     }
     let mut words = String::from(if s.is_live() {
-        "Vale também no cliente oficial."
+        ""
     } else {
         "Reconectando ao Fluxer… Dá para mudar quando a conexão voltar."
     });
     if channel.is_some() && is_muted(&rules.volume) {
         let _ = write!(words, " {whole} já está em silêncio.");
     }
-    Some(page.child(hint(&words, k).key("loudness-note")))
+    if !words.is_empty() {
+        page = page.child(hint(words.trim(), k).key("loudness-note"));
+    }
+    Some(page)
 }
 
 fn until(s: &State, volume: &Volume) -> String {

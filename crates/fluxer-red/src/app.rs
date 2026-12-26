@@ -605,6 +605,10 @@ pub fn spec() -> AppSpec<State> {
                 s.chat = Some(sample_chat(chat::samples()));
                 s.settings.open = Some(Tab::Look);
             }),
+            ("settings-themes", |s| {
+                in_channel(s);
+                s.settings.open = Some(Tab::Themes);
+            }),
             ("settings-notices", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
