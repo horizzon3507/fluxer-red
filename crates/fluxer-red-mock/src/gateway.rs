@@ -159,7 +159,7 @@ impl Default for State {
             ]),
             settings: Vec::new(),
             user: crate::user(),
-            user_settings: json!({ "status": "online", "custom_status": null, "theme": "dark" }),
+            user_settings: json!({ "synced_preferences": "", "status": "online", "custom_status": null, "theme": "dark" }),
             shown_status: None,
             members: [
                 ("1", "Marina", "online"),

@@ -87,6 +87,8 @@ pub enum Answer {
     Live(Directory),
     Members(Members),
     Own(Box<Own>),
+    RefreshFavorites,
+    FavoriteChannels(Result<fluxer_red_net::FavoriteChannels, NetError>),
     /// The server took a change to the account, or not.
     Changed(Change, Result<(), NetError>),
     Down,
@@ -189,6 +191,8 @@ impl Session {
             // These only come once signed in.
             Answer::Live(_)
             | Answer::Members(_)
+            | Answer::RefreshFavorites
+            | Answer::FavoriteChannels(_)
             | Answer::Own(_)
             | Answer::Changed(..)
             | Answer::Down

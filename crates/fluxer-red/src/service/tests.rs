@@ -221,6 +221,39 @@ fn shutting_down_waits_for_the_logout() {
 }
 
 #[test]
+fn shutdown_applies_remaining_favorite_edits_in_order() {
+    use fluxer_red_net::{FavoriteChannel, FavoriteEdit};
+    let mut bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    let add = |id: &str| {
+        FavoriteEdit::Add(FavoriteChannel {
+            id: id.into(),
+            guild: "10".into(),
+            ..Default::default()
+        })
+    };
+    bench
+        .service
+        .favorite_channels(Attempt(1), token.clone(), Some(add("102")));
+    let flush = bench.service.finish_favorites(
+        token.clone(),
+        [FavoriteEdit::Remove("102".into()), add("104")].into(),
+    );
+    let (done, wait) = channel();
+    bench.service.shut_down(move || {
+        flush();
+        done.send(()).unwrap();
+    });
+    wait.recv_timeout(Duration::from_secs(10)).unwrap();
+    let saved = Instance::discover(bench.mock.address())
+        .unwrap()
+        .favorite_channels(&token, None)
+        .unwrap();
+    assert_eq!(saved.channels.len(), 1);
+    assert_eq!(saved.channels[0].id, "104");
+}
+
+#[test]
 fn shutting_down_withdraws_a_pending_code() {
     let mut bench = Bench::new();
     bench.login_until_code();
@@ -271,6 +304,9 @@ fn friend_presence_reaches_the_ui_on_ready_and_on_changes() {
         let friend = crate::social::relationship_of(directory, "2").unwrap();
         assert_eq!(friend.status, status);
         assert_eq!(friend.user.name, "bia");
+        if status == "online" {
+            assert_eq!(bench.next(), Answer::RefreshFavorites);
+        }
     }
 }
 
@@ -289,6 +325,7 @@ fn accepting_group_dm_friends_uses_their_last_presence_without_another_update() 
     let Answer::Live(initial) = bench.next() else {
         panic!("expected a live directory");
     };
+    assert_eq!(bench.next(), Answer::RefreshFavorites);
     assert!(
         crate::social::relationship_of(&initial, "3")
             .unwrap()
@@ -320,6 +357,7 @@ fn the_live_connection_ends_with_the_login() {
     let token = Secret::new(bench.mock.sign_in());
     bench.service.follow(Attempt(1), token.clone());
     assert!(matches!(bench.next(), Answer::Live(d) if d.communities.len() == 3));
+    assert_eq!(bench.next(), Answer::RefreshFavorites);
     bench.service.sign_out(token);
     bench.wait_for(|mock| mock.seen().goodbyes == 1 && mock.sessions() == 0);
     assert!(
@@ -340,6 +378,7 @@ fn a_login_revoked_while_connected_is_forgotten() {
     };
     bench.service.follow(Attempt(3), account.token);
     assert!(matches!(bench.next(), Answer::Live(_)));
+    assert_eq!(bench.next(), Answer::RefreshFavorites);
     bench.mock.revoke_all();
     bench.mock.cut(Some(4004));
     assert_eq!(bench.next(), Answer::Failed(Problem::Revoked));
@@ -352,6 +391,7 @@ fn a_refusal_the_api_does_not_confirm_keeps_the_login() {
     let token = Secret::new(bench.mock.sign_in());
     bench.service.follow(Attempt(1), token);
     assert!(matches!(bench.next(), Answer::Live(_)));
+    assert_eq!(bench.next(), Answer::RefreshFavorites);
     bench.mock.cut(Some(4004));
     assert_eq!(bench.next(), Answer::Down);
     assert!(matches!(bench.next(), Answer::Live(_)));

@@ -1,6 +1,7 @@
 //! Talks to a Fluxer instance over HTTP and its gateway. Every call blocks, so call it off the UI thread.
 
 mod account;
+mod favorite_channels;
 mod files;
 mod gateway;
 mod handoff;
@@ -18,6 +19,7 @@ mod transfer;
 mod write;
 
 pub use account::User;
+pub use favorite_channels::{FavoriteCategory, FavoriteChannel, FavoriteChannels, FavoriteEdit};
 pub use files::Attachment;
 pub use fluxer_red_core::{
     Block, BlockKind, Channel, Community, CoreError, CustomStatus, Directory, Embed, EmbedField,
