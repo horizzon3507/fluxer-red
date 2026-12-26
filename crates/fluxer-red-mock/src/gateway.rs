@@ -31,6 +31,8 @@ pub(crate) struct State {
     sessions_made: usize,
     guilds: Vec<Value>,
     direct: Vec<Value>,
+    relationships: Vec<Value>,
+    presences: Vec<Value>,
     /// Communities with so many members that a session only gets everything from the ones it opened.
     large: HashSet<String>,
     /// The last message read in each channel and the mentions after it.
@@ -147,6 +149,8 @@ impl Default for State {
                     ],
                 }),
             ],
+            relationships: Vec::new(),
+            presences: Vec::new(),
             large: HashSet::from(["10".into()]),
             reads: HashMap::from([
                 ("102".into(), ("1120".into(), 0)),
@@ -175,6 +179,12 @@ impl Default for State {
 }
 
 impl Mock {
+    pub fn set_ready_friends(&self, relationships: Vec<Value>, presences: Vec<Value>) {
+        let gateway = &mut self.state().gateway;
+        gateway.relationships = relationships;
+        gateway.presences = presences;
+    }
+
     pub fn seen(&self) -> Seen {
         self.state().gateway.seen
     }
@@ -623,6 +633,8 @@ fn hear(message: &Value, state: &mut crate::State, session: &mut Option<(String,
                     "user_settings": gateway.user_settings,
                     "guilds": gateway.guilds,
                     "private_channels": gateway.direct,
+                    "relationships": gateway.relationships,
+                    "presences": gateway.presences,
                     "read_states": gateway.reads.iter().map(|(id, (last, mentions))| json!({
                         "id": id, "last_message_id": last, "mention_count": mentions, "version": "0",
                     })).collect::<Vec<_>>(),
