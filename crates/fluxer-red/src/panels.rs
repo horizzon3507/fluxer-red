@@ -277,7 +277,7 @@ mod tests {
             ("favorites", 600., 8.),
             ("search", 420., 0.),
         ] {
-            for window in [360., 1080.] {
+            for (window, escape) in [(360., true), (360., false), (1080., false)] {
                 let mut state = State::new();
                 let (_, set) = spec
                     .scenes
@@ -289,12 +289,13 @@ mod tests {
                     rune::Runtime::new(state, spec.view, (window, 640.), rune::Env::new(true, 1.));
                 rt.frame(0.);
                 let [x, y, w, h] = rt.presented(name).unwrap().0;
-                assert_eq!(w, f32::min(width, window - 2. * edge));
+                let gutter = if name == "search" { 32. } else { 2. * edge };
+                assert_eq!(w, f32::min(width, window - gutter));
                 assert_eq!(x + w, window - edge);
                 assert!(y >= 48. && y + h <= 640.);
-                if window > 400. {
-                    rt.pointer_down(10., 100.);
-                    rt.pointer_up(10., 100.);
+                if !escape {
+                    rt.pointer_down(4., 100.);
+                    rt.pointer_up(4., 100.);
                 } else {
                     rt.key(rune::KeyEvent {
                         key: rune::Key::Escape,

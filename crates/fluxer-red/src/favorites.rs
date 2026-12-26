@@ -51,7 +51,9 @@ impl State {
         before: Option<String>,
         change: Option<(String, String, bool)>,
     ) {
-        self.favorites.close();
+        self.favorites.request += 1;
+        self.favorites.page = None;
+        self.favorites.error = None;
         self.favorites.open = true;
         self.favorites.feed.tab = Tab::Saved;
         self.favorites.older = before.is_some();
@@ -288,4 +290,21 @@ pub fn sample_scene(s: &mut State) {
         .collect(),
         before: None,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn filters_survive_refresh_until_dismissal() {
+        let mut state = State::new();
+        state.favorites.filter.text = "projeto".into();
+        state.favorites.only_files = true;
+        state.load_favorites(Some("123".into()), None);
+        assert_eq!(state.favorites.filter.text, "projeto");
+        assert!(state.favorites.only_files);
+        state.favorites.close();
+        assert!(state.favorites.filter.text.is_empty());
+        assert!(!state.favorites.only_files);
+    }
 }
