@@ -325,13 +325,14 @@ fn a_status_ends_at_its_time() {
 }
 
 #[test]
-fn exact_control_names_find_their_settings_tab() {
+fn control_names_and_keywords_find_their_settings_tab() {
     for (query, tab) in [
         ("Tamanho da fonte do chat", Tab::Look),
         ("Ativar notificações no computador", Tab::Notices),
         ("Nível de notificação", Tab::Community),
         ("Status personalizado", Tab::Profile),
         ("Tema base", Tab::Themes),
+        ("silenciar notificações", Tab::Community),
     ] {
         let mut rt = scene("settings-profile", (1080., 720.));
         press(&mut rt, "settings-search");

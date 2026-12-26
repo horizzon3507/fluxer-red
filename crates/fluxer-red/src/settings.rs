@@ -338,24 +338,32 @@ fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
         .scroll(ScrollSpec::default())
         .child(col().w_full().pb(10.).child(search));
     let query = s.settings.search.text.trim().to_lowercase();
-    let mut found =
-        "tipo de perfil | editar seu perfil | personalização do perfil | status personalizado | nome de exibição | pronomes | sobre | biografia".contains(&query);
+    let matches = |tab: Tab, keywords: &str| {
+        let name = tab.name().to_lowercase();
+        query
+            .split_whitespace()
+            .all(|word| name.contains(word) || keywords.contains(word))
+    };
+    let mut found = matches(
+        Tab::Profile,
+        "tipo de perfil editar seu perfil personalização do perfil status personalizado nome de exibição pronomes sobre biografia",
+    );
     if found {
         nav = nav.child(profile::shortcut(s, current == Tab::Profile, k));
     }
     let groups = [
         (
             "Sua conta",
-            [(Tab::Community, "apelido na comunidade | canal ou categoria | silenciar | notificações | nível de notificação | todas as mensagens | apenas menções | nada")].as_slice(),
+            [(Tab::Community, "apelido na comunidade canal ou categoria silenciar notificações nível de notificação todas as mensagens apenas menções nada")].as_slice(),
         ),
         (
             "Configurações do aplicativo",
             [
-                (Tab::Look, "tamanho da fonte do chat | modo de exibição de mensagens | espaço | tema | confortável | denso"),
+                (Tab::Look, "tamanho da fonte do chat modo de exibição de mensagens espaço tema confortável denso"),
                 (Tab::Themes, "tema base escuro claro sistema"),
                 (
                     Tab::Notices,
-                    "avisos | geral | mensagens | ativar notificações no computador | prévia da mensagem",
+                    "avisos geral mensagens ativar notificações no computador prévia da mensagem",
                 ),
             ]
             .as_slice(),
@@ -372,7 +380,7 @@ fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
         );
         let mut visible = false;
         for &(tab, keywords) in tabs {
-            if !tab.name().to_lowercase().contains(&query) && !keywords.contains(&query) {
+            if !matches(tab, keywords) {
                 continue;
             }
             visible = true;
