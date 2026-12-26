@@ -419,6 +419,29 @@ pub fn overlay(s: &State, k: &Kit, w: f32, h: f32, layer: &mut Vec<El>) {
         .build_overlay(&theme, layer);
 }
 
+fn insert_link(field: &mut TextEdit, url: &str) {
+    let start = field.anchor.min(field.focus);
+    let end = field.anchor.max(field.focus);
+    let mut link = String::new();
+    if field.text[..start].ends_with(|c: char| !c.is_whitespace()) {
+        link.push(' ');
+    }
+    link.push_str(url);
+    if field.text[end..].starts_with(|c: char| !c.is_whitespace()) {
+        link.push(' ');
+    }
+    field.insert_user(&link);
+}
+
+#[test]
+fn link_replaces_selection_without_joining_adjacent_words() {
+    let mut field = TextEdit::new("Olá!todos");
+    field.anchor = "Olá!".len();
+    field.focus = "Olá".len();
+    insert_link(&mut field, "https://example.org/gif");
+    assert_eq!(field.text, "Olá https://example.org/gif todos");
+}
+
 fn visible_gifs(p: &Picker) -> Vec<&Gif> {
     let query = p.query.text.to_lowercase();
     p.gifs()
@@ -500,7 +523,7 @@ fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
                     let url = url.clone();
                     tile = tile.on_press_with(Mods::SHIFT, move |s: &mut State| {
                         if let Some(c) = s.compose() {
-                            c.text.insert_user(&url);
+                            insert_link(&mut c.text, &url);
                         }
                     });
                 }
