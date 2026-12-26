@@ -53,6 +53,7 @@ pub struct Social {
     pub friends_open: bool,
     pub tab: FriendsTab,
     search: TextEdit,
+    pub quick: Option<TextEdit>,
     menu: Option<String>,
     pub add_input: TextEdit,
     pub notice: Option<(String, bool)>,
@@ -67,6 +68,7 @@ impl Social {
         self.friends_open = false;
         self.tab = FriendsTab::Online;
         self.search.clear();
+        self.quick = None;
         self.menu = None;
         self.add_input.clear();
         self.notice = None;
@@ -104,6 +106,12 @@ impl State {
         self.social.notice = None;
         self.follow_home(tx);
         self.show_avatars();
+    }
+
+    pub fn select_all_friends(&mut self, tx: &mut Tx) {
+        self.social.tab = FriendsTab::All;
+        self.social.search.clear();
+        tx.focus_when_shown("friends-search", true);
     }
 
     pub fn open_invite_modal(&mut self, tx: &mut Tx) {
@@ -486,23 +494,35 @@ fn header(s: &State, directory: &Directory, k: &Kit, width: f32) -> El {
         button = button.child(text(label).font(k.ty.body_medium).color(color));
 
         if tab == FriendsTab::Pending && count > 0 {
-            button = button.child(
-                row()
-                    .min_w(16.)
-                    .px(4.)
-                    .radius(8.)
-                    .justify_center()
-                    .fill(k.c.danger.icon)
-                    .child(
-                        text(count.to_string())
-                            .font(k.ty.small_medium)
-                            .color(Color::srgb(0xffffff)),
-                    ),
-            );
+            button = button.child(pending_badge(count, k));
         }
         tabs = tabs.child(button);
     }
     bar.child(tabs)
+}
+
+pub fn pending_badge(n: u64, k: &Kit) -> El {
+    row()
+        .min_w(20.)
+        .h(22.)
+        .px(4.)
+        .items_center()
+        .radius(5.)
+        .justify_center()
+        .fill(Color::srgb(0xe53337))
+        .child(
+            text(crate::alerts::count(n))
+                .font(k.ty.small_medium)
+                .color(Color::srgb(0xffffff)),
+        )
+}
+
+fn field_color(k: &Kit) -> Color {
+    if k.dark {
+        k.c.layer_02
+    } else {
+        Color::srgb(0xffffff)
+    }
 }
 
 fn input_shell(k: &Kit) -> El {
@@ -513,7 +533,7 @@ fn input_shell(k: &Kit) -> El {
         .gap(4.)
         .items_center()
         .radius(8.)
-        .fill(k.c.page)
+        .fill(field_color(k))
         .border(1., k.c.border_base)
 }
 
@@ -567,6 +587,12 @@ fn add_friend(s: &State, k: &Kit) -> El {
                 .child(field)
                 .child(
                     primary("Enviar solicitação", k)
+                        .disabled(s.social.add_input.text.trim().is_empty())
+                        .opacity(if s.social.add_input.text.trim().is_empty() {
+                            0.5
+                        } else {
+                            1.
+                        })
                         .key("send-friend-request")
                         .on_press(|s: &mut State| s.send_friend_request()),
                 ),
@@ -704,7 +730,7 @@ fn friends_list(s: &State, directory: &Directory, k: &Kit, width: f32) -> El {
     page = page.child(
         row().w_full().px(16.).py(12.).child(
             input_shell(k)
-                .fill(k.c.layer_02)
+                .fill(field_color(k))
                 .child(icon(&crate::glyphs::MAGNIFYING_GLASS, 20.).color(k.c.text_faint))
                 .child(
                     TextArea::new(&s.social.search)
@@ -798,6 +824,32 @@ fn is_online(status: &str) -> bool {
     matches!(status, "online" | "idle" | "dnd")
 }
 
+pub fn with_status(face: El, rel: Option<&Relationship>, size: f32, bg: Color, k: &Kit) -> El {
+    let mut avatar = row().size(size, size).shrink_by(0.).child(face);
+    if let Some(friend) = rel.filter(|r| r.kind == Relationship::FRIEND) {
+        let status = if is_online(&friend.status) {
+            &friend.status
+        } else {
+            "offline"
+        };
+        avatar = avatar.child(
+            row()
+                .absolute(size - 13., size - 13.)
+                .size(16., 16.)
+                .radius(8.)
+                .items_center()
+                .justify_center()
+                .fill(bg)
+                .child(
+                    crate::settings::profile::status_dot(status, k)
+                        .size(10., 10.)
+                        .radius(5.),
+                ),
+        );
+    }
+    avatar
+}
+
 fn person_identity(s: &State, rel: &Relationship, subtitle: &str, k: &Kit) -> El {
     let display = if rel.user.name.is_empty() {
         rel.id.as_str()
@@ -815,31 +867,13 @@ fn person_identity(s: &State, rel: &Relationship, subtitle: &str, k: &Kit) -> El
         color: 0,
         focus_return: Some(format!("friend-profile-{}", rel.id)),
     };
-    let mut avatar = row()
-        .size(36., 36.)
-        .shrink_by(0.)
-        .child(avatars::face(s, asset, display, 36., k));
-    if rel.kind == Relationship::FRIEND {
-        let status = if is_online(&rel.status) {
-            &rel.status
-        } else {
-            "offline"
-        };
-        avatar = avatar.child(
-            row()
-                .absolute(23., 23.)
-                .size(16., 16.)
-                .radius(8.)
-                .items_center()
-                .justify_center()
-                .fill(k.c.bg_base)
-                .child(
-                    crate::settings::profile::status_dot(status, k)
-                        .size(10., 10.)
-                        .radius(5.),
-                ),
-        );
-    }
+    let avatar = with_status(
+        avatars::face(s, asset, display, 36., k),
+        Some(rel),
+        36.,
+        k.c.bg_base,
+        k,
+    );
     let mut name_font = k.ty.body_medium;
     name_font.line_height = k.ty.ui.line_height;
     let mut subtitle_font = k.ty.small;
@@ -954,7 +988,11 @@ fn pending_row(s: &State, rel: &Relationship, k: &Kit) -> El {
             .fill(if incoming {
                 k.c.layer_03
             } else {
-                k.c.layer_02.mix(k.c.danger.icon, 0.14)
+                if k.dark {
+                    k.c.layer_02.mix(k.c.danger.icon, 0.14)
+                } else {
+                    Color::srgb(0xffdbdc)
+                }
             })
             .on_press(move |s: &mut State| s.remove_friend(cancel_id.clone()))
             .key(format!("decline-{}", rel.id)),
@@ -1206,7 +1244,7 @@ fn invite_recipients(s: &State, modal: &ShareInviteModal, link: &str, k: &Kit, h
     content
         .child(
             input_shell(k)
-                .fill(k.c.layer_02)
+                .fill(field_color(k))
                 .child(icon(&crate::glyphs::MAGNIFYING_GLASS, 20.).color(k.c.text_muted))
                 .child(
                     TextArea::new(&modal.search)
@@ -1233,6 +1271,60 @@ fn invite_recipients(s: &State, modal: &ShareInviteModal, link: &str, k: &Kit, h
 }
 
 pub fn overlays(s: &State, k: &Kit, height: f32, layer: &mut Vec<El>) {
+    if let Some(search) = &s.social.quick {
+        let query = search.text.trim().to_lowercase();
+        let mut matches = col().w_full().max_h(320.).scroll(ScrollSpec::default());
+        if let Some(dir) = s.directory() {
+            for (c, in_guild) in dir.direct.iter().map(|c| (c, false)).chain(
+                dir.communities
+                    .iter()
+                    .flat_map(|g| &g.channels)
+                    .map(|c| (c, true)),
+            ) {
+                if !crate::home::can_open(c) {
+                    continue;
+                }
+                let name = crate::home::channel_name(c, in_guild);
+                if !name.to_lowercase().contains(&query) {
+                    continue;
+                }
+                let id = c.id.clone();
+                matches = matches.child(
+                    control(&name, k)
+                        .key(format!("jump-{id}"))
+                        .w_full()
+                        .h(36.)
+                        .child(text(name).font(k.ty.ui).color(k.c.text_base).truncate())
+                        .on_press(move |s: &mut State, tx: &mut Tx| {
+                            s.social.quick = None;
+                            s.go_to_channel(&id, tx);
+                        }),
+                );
+            }
+        }
+        invite_dialog(
+            "quick-dialog",
+            "Navegação rápida",
+            col()
+                .gap(8.)
+                .w_full()
+                .child(
+                    TextArea::new(search)
+                        .label("Pesquisar conversas e canais")
+                        .placeholder("Pesquisar conversas e canais")
+                        .width(None)
+                        .auto_grow(1, 1)
+                        .on_edit_opt(|s: &mut State| s.social.quick.as_mut())
+                        .build(k)
+                        .key("quick-search"),
+                )
+                .child(matches),
+            |s| s.social.quick = None,
+            k,
+        )
+        .build(k, layer);
+    }
+
     if s.social.friends_open
         && let Some(id) = s.social.menu.clone()
     {
@@ -1381,7 +1473,7 @@ pub fn overlays(s: &State, k: &Kit, height: f32, layer: &mut Vec<El>) {
                     .child(invite_recipients(s, modal, url, k, height))
                     .child(
                         input_shell(k)
-                            .fill(k.c.layer_02)
+                            .fill(field_color(k))
                             .key("share-invite-link")
                             .child(
                                 text(url.clone())
@@ -1546,6 +1638,19 @@ mod tests {
         rt.key(KeyEvent::from(Key::Escape));
         rt.frame(1. / 60.);
         assert!(rt.state.social.menu.is_none());
+    }
+
+    #[test]
+    fn dm_shortcuts_find_friends_and_existing_chats() {
+        let mut rt = scene("friends");
+        press(&mut rt, "new-dm");
+        assert_eq!(rt.state.social.tab, FriendsTab::All);
+        assert!(rt.find("dm-2").is_some());
+        press(&mut rt, "place");
+        assert!(rt.find("quick-search").is_some());
+        press(&mut rt, "jump-200");
+        assert!(rt.state.social.quick.is_none());
+        assert!(!rt.state.social.friends_open);
     }
 
     #[test]
