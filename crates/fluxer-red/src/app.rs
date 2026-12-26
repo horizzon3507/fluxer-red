@@ -850,6 +850,7 @@ fn directory() -> Directory {
             Relationship {
                 id: "2".into(),
                 kind: Relationship::FRIEND,
+                status: "online".into(),
                 user: Person {
                     id: "2".into(),
                     name: "Bia".into(),
@@ -859,6 +860,7 @@ fn directory() -> Directory {
             Relationship {
                 id: "3".into(),
                 kind: Relationship::INCOMING,
+                status: String::new(),
                 user: Person {
                     id: "3".into(),
                     name: "caio".into(),
@@ -868,6 +870,7 @@ fn directory() -> Directory {
             Relationship {
                 id: "4".into(),
                 kind: Relationship::OUTGOING,
+                status: String::new(),
                 user: Person {
                     id: "4".into(),
                     name: "Davi".into(),
@@ -1001,6 +1004,23 @@ mod tests {
     }
 
     #[test]
+    fn collapsed_categories_keep_mentions_but_hide_read_threads() {
+        let mut state = State::new();
+        let mut places = directory();
+        places.communities[0].channels[4].mentions = 1;
+        signed_in(&mut state, "Marina", true, Link::Live(places));
+        state.home.open(Some("10".into()), "102".into());
+        let mut rt = Runtime::new(state, view, (1080., 720.), Env::new(true, 1.));
+        settle(&mut rt);
+        press(&mut rt, "category-101");
+        assert!(rt.find("channel-102").is_some());
+        assert!(rt.find("channel-103").is_some());
+        assert!(rt.find("channel-106").is_none());
+        press(&mut rt, "category-101");
+        assert!(rt.find("channel-106").is_some());
+    }
+
+    #[test]
     fn each_community_remembers_its_channel() {
         let mut rt = at_home();
         press(&mut rt, "channel-200");
@@ -1074,6 +1094,7 @@ mod tests {
     fn signing_out_forgets_the_open_places() {
         let mut rt = at_home();
         press(&mut rt, "community-10");
+        press(&mut rt, "settings-open");
         press(&mut rt, "sign-out");
         assert_eq!(rt.state.session, Session::SignedOut { problem: None });
         signed_in(&mut rt.state, "Bia", true, Link::Live(directory()));
@@ -1091,6 +1112,8 @@ mod tests {
                 return;
             }
             rt.key(KeyEvent::from(Key::Tab));
+            rt.frame(1.0 / 60.0);
+            rt.key(KeyEvent::from(Key::Down));
             rt.frame(1.0 / 60.0);
             rt.key(KeyEvent::from(Key::Down));
             rt.frame(1.0 / 60.0);
@@ -1299,6 +1322,7 @@ mod tests {
         assert_eq!(channel(&rt), None);
         rt.update(|s, tx| s.go_to_channel("200", tx));
         assert_eq!(channel(&rt).as_deref(), Some("200"));
+        press(&mut rt, "settings-open");
         press(&mut rt, "sign-out");
         assert_eq!(channel(&rt), None);
     }
@@ -1372,6 +1396,7 @@ mod tests {
         let mut rt = reading(1);
         rt.update(|s, tx| s.go_to_channel("200", tx));
         assert!(rt.state.recent.contains("102"));
+        press(&mut rt, "settings-open");
         press(&mut rt, "sign-out");
         assert_eq!(rt.state.recent.len(), 0);
     }
