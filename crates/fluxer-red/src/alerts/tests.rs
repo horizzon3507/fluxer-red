@@ -236,6 +236,20 @@ fn the_preferences_hide_the_text_or_the_whole_notice() {
 }
 
 #[test]
+fn what_comes_behind_quick_navigation_is_not_read_until_it_closes() {
+    let mut rt = reading("98", "98");
+    tell(&mut rt, page(&["98"]));
+    rt.update(|s, _| {
+        s.social.quick = Some(Default::default());
+        live(s, vec![channel("200", "99", "98")]);
+    });
+    tell(&mut rt, page(&["98", "99"]));
+    assert_ne!(marked(&rt), Some("99"));
+    rt.update(|s, _| s.close_quick_navigation());
+    assert_eq!(marked(&rt), Some("99"));
+}
+
+#[test]
 fn what_comes_behind_the_settings_is_not_read_until_they_close() {
     let mut rt = reading("98", "98");
     tell(&mut rt, page(&["98"]));

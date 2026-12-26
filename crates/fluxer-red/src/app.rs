@@ -355,7 +355,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::favorites::overlay(s, &k, &mut layer);
         settings::overlay(s, &k, &mut layer);
         profile::overlays(s, &k, cx, &mut layer);
-        social::overlays(s, &k, &mut layer);
+        social::overlays(s, &k, cx.window_height(), &mut layer);
         return rune_kit::root(page, layer);
     }
     // Fluxer defaults to dark before login, even on a light desktop.
@@ -529,6 +529,21 @@ pub fn spec() -> AppSpec<State> {
             ("friends", |s| {
                 signed_in(s, "Marina", true, Link::Live(directory()));
                 s.social.friends_open = true;
+            }),
+            ("friends-add", |s| {
+                signed_in(s, "Marina", true, Link::Live(directory()));
+                s.social.friends_open = true;
+                s.social.tab = social::FriendsTab::Add;
+            }),
+            ("share-invite", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                s.open_share_invite("Fluxer em Português".into(), "102".into());
+                s.on_invite_created(
+                    "1",
+                    s.social.share.as_ref().unwrap().request,
+                    Ok(("https://fluxer.gg/fluxer-br".into(), Some(604800))),
+                );
             }),
             ("invite", |s| {
                 in_channel(s);

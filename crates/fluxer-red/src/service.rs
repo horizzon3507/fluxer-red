@@ -130,7 +130,14 @@ pub enum FileNews {
     /// Shareable invite URL created for a channel.
     InviteCreated {
         requester: String,
-        result: Result<String, NetError>,
+        request: i128,
+        result: Result<(String, Option<u64>), NetError>,
+    },
+    InviteSent {
+        requester: String,
+        request: i128,
+        recipient: String,
+        ok: bool,
     },
 }
 
@@ -429,15 +436,42 @@ impl Service {
         });
     }
 
+    pub fn send_invite(
+        &mut self,
+        requester: String,
+        token: Secret,
+        request: i128,
+        recipient: String,
+        draft: Draft,
+    ) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        self.keep(spawn("send invite", move || {
+            let result = work.call(|server| {
+                let dm = server.open_dm(&token, &recipient)?;
+                server.send(&token, &dm, &draft, &Transfer::default(), || {})
+            });
+            files(FileNews::InviteSent {
+                requester,
+                request,
+                recipient,
+                ok: result.is_ok(),
+            });
+        }));
+    }
+
     /// Creates a shareable server invite URL for `channel`.
-    pub fn create_invite(&self, requester: String, token: Secret, channel: String) {
+    pub fn create_invite(&self, requester: String, token: Secret, channel: String, request: i128) {
         let (work, files) = (self.work.clone(), self.files.clone());
         spawn("create invite", move || {
             let result = work.call(|server| {
-                let code = server.create_invite(&token, &channel)?;
-                Ok(server.invite_url(&code))
+                let (code, age) = server.create_invite_with_age(&token, &channel)?;
+                Ok((server.invite_url(&code), age))
             });
-            files(FileNews::InviteCreated { requester, result });
+            files(FileNews::InviteCreated {
+                requester,
+                request,
+                result,
+            });
         });
     }
 

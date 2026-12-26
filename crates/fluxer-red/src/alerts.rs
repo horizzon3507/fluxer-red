@@ -80,6 +80,7 @@ impl State {
         self.alerts.focused
             && !self.people_cover()
             && self.settings.open.is_none()
+            && self.social.quick.is_none()
             && !friends_visible
             && self.chat.as_ref().is_some_and(|chat| {
                 chat.channel == channel
