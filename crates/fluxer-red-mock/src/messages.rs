@@ -63,6 +63,9 @@ impl State {
                 let Some(ids) = body["message_ids"].as_array() else {
                     return crate::not_found();
                 };
+                if ids.len() > 100 {
+                    return (400, json!({}));
+                }
                 self.dismissed
                     .extend(ids.iter().filter_map(Value::as_str).map(String::from));
             }

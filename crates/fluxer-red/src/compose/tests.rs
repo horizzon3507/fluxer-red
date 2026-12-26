@@ -318,6 +318,8 @@ fn names(files: &[Attachment]) -> Vec<&str> {
 fn a_file_goes_without_words_and_comes_back_when_it_fails() {
     let mut rt = start("chat");
     read(&mut rt, &["a.png", "b.txt"], None);
+    rt.update(|s, _| s.prefs.now.show_send_button = true);
+    settle(&mut rt);
     press(&mut rt, "send");
     assert_eq!(
         names(&compose(&rt).queue[0].draft.files),
@@ -358,6 +360,8 @@ fn a_message_has_at_most_ten_files() {
     assert_eq!(compose(&rt).files.len(), 10);
     assert_eq!(compose(&rt).trouble, Some(Trouble::TooMany));
 
+    rt.update(|s, _| s.prefs.now.show_send_button = true);
+    settle(&mut rt);
     press(&mut rt, "send");
     finish(&mut rt, Err(offline()));
     read(&mut rt, &["d"], None);
@@ -418,6 +422,8 @@ fn a_cancelled_message_goes_back_to_the_field_and_the_next_one_goes() {
 fn a_message_cancelled_during_an_edit_waits_for_it() {
     let mut rt = start("chat-mine");
     read(&mut rt, &["a.png"], None);
+    rt.update(|s, _| s.prefs.now.show_send_button = true);
+    settle(&mut rt);
     press(&mut rt, "send");
     press(&mut rt, FIELD);
     key(&mut rt, Key::Up, false);
@@ -453,20 +459,37 @@ fn focused(rt: &Runtime<State>) -> Option<String> {
 #[test]
 fn a_reaction_is_chosen_with_the_keyboard() {
     let mut rt = start("chat");
+    rt.update(|s, _| {
+        if let crate::session::Session::SignedIn {
+            link: crate::session::Link::Live(dir),
+            ..
+        } = &mut s.session
+        {
+            for guild in &mut dir.communities {
+                guild.emojis.clear();
+            }
+        }
+    });
     press(&mut rt, "more-3");
     press(&mut rt, "react");
     assert!(rt.state.desk.reactions.choosing("3"));
+    key(&mut rt, Key::Down, false);
     assert_eq!(focused(&rt).as_deref(), Some("react-0"));
     key(&mut rt, Key::Right, false);
     assert_eq!(focused(&rt).as_deref(), Some("react-1"));
-    key(&mut rt, Key::Escape, false);
+    key(&mut rt, Key::Enter, false);
+    assert!(rt.state.desk.reactions.is_busy("3", "😃"));
     assert!(!rt.state.desk.reactions.choosing("3"));
 
-    press(&mut rt, "more-3");
+    press(&mut rt, "more-2");
     press(&mut rt, "react");
     key(&mut rt, Key::Enter, false);
+    assert!(!rt.state.desk.reactions.choosing("2"));
+    assert!(rt.state.desk.reactions.is_busy("2", "😃"));
+    press(&mut rt, "more-3");
+    press(&mut rt, "react");
+    key(&mut rt, Key::Escape, false);
     assert!(!rt.state.desk.reactions.choosing("3"));
-    assert!(rt.state.desk.reactions.is_busy("3", "👍"));
 }
 
 #[test]
@@ -678,13 +701,15 @@ fn a_reaction_shows_immediately_and_rolls_back_on_refusal() {
     assert!(rt.find("problem").is_some());
 
     // Adding a new reaction via picker appears immediately and disappears on refusal.
-    assert_eq!(reaction(&rt, "👍"), None);
+    assert_eq!(reaction(&rt, "😀"), None);
     press(&mut rt, "more-3");
     press(&mut rt, "react");
+    rt.paste("grinning face");
+    settle(&mut rt);
     key(&mut rt, Key::Enter, false);
-    assert_eq!(reaction(&rt, "👍"), Some((1, true)));
-    reacted(&mut rt, "👍", Err(offline()));
-    assert_eq!(reaction(&rt, "👍"), None);
+    assert_eq!(reaction(&rt, "😀"), Some((1, true)));
+    reacted(&mut rt, "😀", Err(offline()));
+    assert_eq!(reaction(&rt, "😀"), None);
 
     // Removing own reaction decrements immediately and restores on refusal.
     assert_eq!(reaction(&rt, "🎉"), Some((12, true)));
@@ -838,16 +863,16 @@ fn picker_searches_standard_and_server_emojis_and_accepts_any_unicode() {
     );
 
     // Any Unicode emoji typed in the search field can be used directly.
-    rt.update(|s, _| super::reactions::open_picker_with_query(s, "3", "🦖"));
+    rt.update(|s, _| super::reactions::open_picker_with_query(s, "3", "🦖🦖"));
     settle(&mut rt);
     assert!(rt.find("react-custom-unicode").is_some());
     press(&mut rt, "react-custom-unicode");
-    assert!(rt.state.desk.reactions.is_busy("3", "🦖"));
+    assert!(rt.state.desk.reactions.is_busy("3", "🦖🦖"));
     let msg = rt.state.message("3").unwrap();
     assert!(
         msg.reactions
             .iter()
-            .any(|r| r.name == "🦖" && r.id.is_empty() && r.mine)
+            .any(|r| r.name == "🦖🦖" && r.id.is_empty() && r.mine)
     );
 }
 
@@ -934,12 +959,77 @@ fn reactors_dialog_shows_who_reacted_and_gates_removal_by_moderator_permission()
 }
 
 #[test]
+fn removing_a_card_keeps_the_next_preview_with_its_file() {
+    let mut rt = start("chat-attaching");
+    assert!(compose(&rt).previews[0].is_some());
+    press(&mut rt, "remove");
+    assert_eq!(
+        names(&compose(&rt).files),
+        ["notas da reunião de planejamento do mês.txt"]
+    );
+    assert!(matches!(compose(&rt).previews.as_slice(), [None]));
+    assert!(compose(&rt).trouble.is_none());
+}
+
+#[test]
+fn narrow_picker_wraps_before_the_window_edge() {
+    let rt = start("chat-reacting");
+    let (x, y) = rt.find("react-0").unwrap();
+    let (last, _) = rt.find("react-4").unwrap();
+    let (next, row) = rt.find("react-5").unwrap();
+    assert!(last > x && last + 24. <= 360.);
+    assert_eq!(next, x);
+    assert!(row > y);
+}
+
+#[test]
+fn the_message_menu_opens_the_reaction_filters_and_escape_dismisses_them() {
+    let mut rt = start("chat");
+    press(&mut rt, "more-3");
+    press(&mut rt, "reactors");
+    assert!(rt.find("reaction-filters").is_some());
+    assert!(rt.state.desk.reactions.is_inspecting("3"));
+    key(&mut rt, Key::Escape, false);
+    assert!(rt.find("reaction-filters").is_none());
+}
+
+#[test]
 fn composer_emoji_inserts_into_the_draft() {
     let mut rt = start("chat");
     press(&mut rt, "insert-emoji");
     press(&mut rt, "insert-alegria");
     assert_eq!(field(&rt), "😂");
+    assert!(rt.find("send").is_none());
+    rt.set_touch_controls(true);
+    settle(&mut rt);
     assert!(rt.find("send").is_some());
+}
+
+#[test]
+fn suggestions_share_space_with_attached_cards_at_minimum_height() {
+    let mut rt = start("chat-attaching");
+    write(&mut rt, " :a");
+    rt.set_touch_controls(true);
+    settle(&mut rt);
+    assert!(rt.find("autocomplete").is_some());
+    assert!(rt.find("chips").is_some());
+    assert!(rt.find("remove").is_some());
+    for control in [FIELD, "send"] {
+        assert!((0.0..480.).contains(&rt.find(control).unwrap().1));
+    }
+    press(&mut rt, "remove");
+    assert_eq!(compose(&rt).files.len(), 1);
+    key(&mut rt, Key::Escape, false);
+    assert!(rt.find("chips").is_some());
+}
+
+#[test]
+fn plus_opens_a_single_file_action_until_escape() {
+    let mut rt = start("chat");
+    press(&mut rt, "attach");
+    assert!(rt.find("upload-file").is_some() && rt.find("upload-image").is_none());
+    key(&mut rt, Key::Escape, false);
+    assert!(rt.find("upload-file").is_none());
 }
 
 #[test]
@@ -947,4 +1037,65 @@ fn the_reaction_row_opens_the_same_picker_as_the_menu() {
     let mut rt = start("chat");
     press(&mut rt, "add-reaction-3");
     assert!(rt.find("reaction-search").is_some());
+}
+
+#[test]
+fn official_catalog_includes_aliases_tones_and_each_category() {
+    let choices = &*emoji::CHOICES;
+    assert_eq!(choices.iter().filter(|e| !e.tone).count(), 1940);
+    assert_eq!(choices[0].glyph, "😀");
+    for &(key, _, _) in &emoji::GROUPS[1..] {
+        assert!(choices.iter().any(|e| e.group == key));
+    }
+    assert!(
+        choices
+            .iter()
+            .any(|e| e.glyph == "👍" && e.aliases.contains(":+1:"))
+    );
+    assert!(choices.iter().any(|e| e.glyph == "👍🏻" && e.tone));
+}
+
+#[test]
+fn broadcast_mentions_require_channel_permission() {
+    let mut rt = start("chat");
+    write(&mut rt, "@every");
+    assert!(rt.find("autocomplete").is_none());
+    rt.update(|s, _| {
+        if let crate::session::Session::SignedIn {
+            link: crate::session::Link::Live(dir),
+            ..
+        } = &mut s.session
+        {
+            dir.communities[0].channels[2].can_mention_everyone = true;
+        }
+    });
+    settle(&mut rt);
+    press(&mut rt, "ac-0");
+    assert_eq!(field(&rt), "@everyone ");
+}
+
+#[test]
+fn search_cannot_submit_a_collapsed_result() {
+    let mut rt = start("chat");
+    rt.update(|s, _| super::reactions::open_picker_with_query(s, "3", "grinning face"));
+    settle(&mut rt);
+    assert!(rt.find("react-0").is_some());
+    press(&mut rt, "emoji-section-people");
+    assert!(rt.find("react-0").is_none());
+    press(&mut rt, "reaction-search");
+    key(&mut rt, Key::Enter, false);
+    assert!(!rt.state.desk.reactions.is_busy("3", "😀"));
+}
+
+#[test]
+fn author_tag_matches_without_members_sidebar() {
+    let mut rt = start("chat");
+    rt.update(|s, _| {
+        let mut msg = crate::chat::sample("3", "Olá");
+        msg.author_tag = "beatriz#3141".into();
+        s.chat = Some(crate::app::sample_chat(vec![msg]));
+    });
+    write(&mut rt, "@beatriz#31");
+    let (_, candidates) = crate::autocomplete::candidates(&rt.state).unwrap();
+    assert_eq!(candidates[0].label, "Bia");
 }

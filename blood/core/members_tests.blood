@@ -13,13 +13,14 @@ priv fn names_in(list: Members) -> str {
 test "a member list is put together from its ranges" {
     let g = new_gateway()
     assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"GUILD_CREATE\",\"d\":{\"id\":\"1\",\"properties\":{\"name\":\"Um\"},\"roles\":[{\"id\":\"8\",\"name\":\"Equipe\"}]}}", 0)? == .Directory
-    let first = "{\"op\":\"SYNC\",\"range\":[0,1],\"items\":[{\"group\":{\"id\":\"8\",\"count\":2}},{\"member\":{\"user\":{\"id\":\"2\",\"username\":\"bia\"},\"nick\":\"Bibi\",\"presence\":{\"status\":\"idle\"}}}]}"
+    let first = "{\"op\":\"SYNC\",\"range\":[0,1],\"items\":[{\"group\":{\"id\":\"8\",\"count\":2}},{\"member\":{\"user\":{\"id\":\"2\",\"username\":\"bia\",\"discriminator\":\"0012\"},\"nick\":\"Bibi\",\"presence\":{\"status\":\"idle\"}}}]}"
     let next = "{\"op\":\"SYNC\",\"range\":[2,3],\"items\":[{\"member\":{\"user\":{\"id\":\"3\",\"username\":\"caio\"},\"nick\":null}}]}"
     let eight = "{\"id\":\"8\",\"count\":2}"
     assert receive(mut g, std.bytes.of_str(list_update("7", eight, next)), 0)? == .Members
     assert names_in(g.members) == ""
     assert receive(mut g, std.bytes.of_str(list_update("7", eight, "$first,$next")), 0)? == .Members
     assert names_in(g.members) == "Equipe: Bibi:idle caio:offline "
+    assert g.members.rows[1].tag == "bia#0012"
     assert g.members.size == 3
     // The first range on its own keeps what comes after it.
     assert receive(mut g, std.bytes.of_str(list_update("7", eight, first)), 0)? == .Members

@@ -138,6 +138,7 @@ pub fn receive(mut gateway: Gateway, frame: [u8], now: u64) -> Step fails { std.
                 let ready = std.json.decode<ReadyFrame>(text)?
                 gateway.reads = read_reads(text, now)?
                 gateway.directory = read_directory(text, gateway.reads.me)?
+                sync_group_status(mut gateway.reads, gateway.directory.direct)
                 gateway.own = read_own(text)?
                 gateway.shown = gateway.own.status.clone()
                 gateway.session = ready.d.session_id
@@ -163,6 +164,10 @@ pub fn receive(mut gateway: Gateway, frame: [u8], now: u64) -> Step fails { std.
                     }
                 } catch {
                     std.json.Bad { .. } => false
+                }
+                if changed && (event == "CHANNEL_CREATE" || event == "CHANNEL_UPDATE" || event == "CHANNEL_DELETE"
+                    || event == "CHANNEL_RECIPIENT_ADD" || event == "CHANNEL_RECIPIENT_REMOVE") {
+                    sync_group_status(mut gateway.reads, gateway.directory.direct)
                 }
                 let mine = try { update_own(mut gateway.own, event, text, gateway.reads.me)? } catch {
                     std.json.Bad { .. } => false
@@ -197,7 +202,8 @@ priv fn take_in(mut gateway: Gateway, text: str) -> bool fails { std.json.Bad } 
     let moved = update_channels(mut gateway.directory, "MESSAGE_CREATE", text)?
     gateway.notice = take_message(mut gateway.reads, gateway.directory, text)?
     let after = standing(gateway.directory, gateway.reads, text)?
-    moved || before.0 != after.0 || before.1 != after.1
+    // Inbox read actions need the latest id even when the badge did not change.
+    moved || after.0 || after.1 > 0 || before.0 != after.0 || before.1 != after.1
 }
 
 /// The first message on a connection: Resume if there is a session, or Identify.

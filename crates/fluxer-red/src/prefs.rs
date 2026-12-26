@@ -84,6 +84,7 @@ pub struct Prefs {
     pub font: FontSize,
     #[serde(deserialize_with = "known")]
     pub density: Density,
+    pub show_send_button: bool,
     /// Whether new messages make notifications on this computer.
     pub notify: bool,
     pub hide_favorites: bool,
@@ -97,6 +98,7 @@ impl Default for Prefs {
             theme: Theme::default(),
             font: FontSize::default(),
             density: Density::default(),
+            show_send_button: false,
             notify: true,
             hide_favorites: false,
             preview: true,

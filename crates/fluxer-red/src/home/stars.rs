@@ -274,11 +274,11 @@ pub(super) fn with_menu(item: El, ch: &Channel, place: String, hidden: bool) -> 
     })
 }
 
-pub(super) fn sidebar(s: &State, d: &Directory, k: &Kit) -> El {
+pub(super) fn sidebar(s: &State, d: &Directory, k: &Kit, header_height: f32) -> El {
     let stars = &s.home.stars;
     let header = row()
         .w_full()
-        .h(56.)
+        .h(header_height)
         .items_center()
         .px(16.)
         .gap(8.)

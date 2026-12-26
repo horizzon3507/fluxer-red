@@ -129,6 +129,9 @@ pub fn view(
     let mut members = s.people.pane;
     fit_panes(window, &mut sidebar, &mut members);
     let width = window - sidebar.shown_width();
+    // SplitView sizes its toolbar around a 28 pt control. Grow the chrome
+    // to 36 pt without rescaling the contents of the panes.
+    let chrome = k.with_text_scale(k.text_scale() + 8. / 28.);
     let title = channel.map_or_else(
         || place_name(community).to_owned(),
         |c| channel_name(c, community.is_some()),
@@ -143,14 +146,7 @@ pub fn view(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .child(
-                    col()
-                        .w(RAIL)
-                        .h_full()
-                        .shrink_by(0.)
-                        .pt(if cx.titlebar_inset() > 0. { 30. } else { 0. })
-                        .child(rail(s, directory, community, k)),
-                )
+                .child(rail(s, directory, community, k))
                 .child(
                     col()
                         .key("list")
@@ -158,9 +154,22 @@ pub fn view(
                         .min_w(0.0)
                         .h_full()
                         .child(if starred {
-                            stars::sidebar(s, directory, k)
+                            stars::sidebar(
+                                s,
+                                directory,
+                                k,
+                                rune_kit::shell::toolbar_height(&chrome),
+                            )
                         } else {
-                            channels(s, directory, community, channel, online, k)
+                            channels(
+                                s,
+                                directory,
+                                community,
+                                channel,
+                                online,
+                                k,
+                                rune_kit::shell::toolbar_height(&chrome),
+                            )
                         }),
                 ),
         )
@@ -171,20 +180,35 @@ pub fn view(
     if let (Some(_), Some(ch)) = (community, channel) {
         heading = heading.child(rune::icon(channel_icon(ch.kind), 22.).color(k.c.text_muted));
     }
-    let mut toolbar = Toolbar::new().label(title.clone()).leading(
-        heading.child(
-            text(
-                title
-                    .trim_start_matches("# ")
-                    .trim_start_matches("    ↳ ")
-                    .to_owned(),
-            )
-            .key("title")
-            .font(k.ty.body_medium)
-            .color(k.c.text_base)
-            .truncate(),
-        ),
+    heading = heading.child(
+        text(
+            title
+                .trim_start_matches("# ")
+                .trim_start_matches("    ↳ ")
+                .to_owned(),
+        )
+        .key("title")
+        .font(k.ty.body_medium)
+        .color(k.c.text_base)
+        .truncate(),
     );
+    if community.is_some()
+        && width >= 800.
+        && let Some(ch) = channel.filter(|ch| !ch.topic.is_empty())
+    {
+        heading = heading
+            .child(row().w(4.).h(4.).radius(2.).fill(k.c.layer_03))
+            .child(
+                text(ch.topic.replace(['\r', '\n'], " "))
+                    .key("topic")
+                    .min_w(0.)
+                    .max_w(width - 600.)
+                    .font(k.ty.ui_compact)
+                    .color(k.c.text_muted)
+                    .truncate(),
+            );
+    }
+    let mut toolbar = Toolbar::new().label(title.clone()).leading(heading);
     let mut trailing = Vec::new();
     if let Some(channel) = channel.filter(|_| s.own.is_some() && !friends_open) {
         let place = community.map_or("", |c| &c.id);
@@ -216,7 +240,7 @@ pub fn view(
     } else if s.people_cover() && !friends_open && !s.search.open {
         people::view(s, k)
     } else if friends_open {
-        let friends = social::friends_view(s, directory, k);
+        let friends = social::friends_view(s, directory, k, width, window);
         if sidebar.is_open() && width >= PAGE_MIN {
             friends
         } else {
@@ -277,7 +301,7 @@ pub fn view(
             "Mudar a largura da lista",
             "Mudar a largura da lista de pessoas",
         )
-        .build(k)
+        .build(&chrome)
         .chain_on_layout_tx(|s: &mut State, [_, _, width, _], _| {
             fit_panes(width, &mut s.home.pane, &mut s.people.pane);
         })
@@ -402,9 +426,11 @@ fn tile(
         if place.is_none() {
             rune::icon(&glyphs::CHAT_CIRCLE, 26.).color(k.c.text_base)
         } else {
-            text(initials(name))
-                .font(k.ty.body_medium)
-                .color(if selected { k.c.white } else { k.c.text_base })
+            text(initials(name)).font(k.ty.body).color(if selected {
+                k.c.white
+            } else {
+                rune::Color::srgb(if k.dark { 0xf4f4f6 } else { 0x22252a })
+            })
         }
     });
     let indicator = if selected { 40. } else { 8. };
@@ -420,15 +446,17 @@ fn tile(
         } else {
             k.c.layer_02
         })
-        .children((selected || unread || mentions > 0).then(|| {
-            row()
-                .w(8.)
-                .h(indicator)
-                .radius(4.)
-                .absolute(-18., (TILE - indicator) / 2.)
-                .fill(k.c.text_base)
-                .a11y_hidden()
-        }))
+        .children(
+            (place.is_some() && (selected || unread || mentions > 0)).then(|| {
+                row()
+                    .w(8.)
+                    .h(indicator)
+                    .radius(4.)
+                    .absolute(-18., (TILE - indicator) / 2.)
+                    .fill(k.c.text_base)
+                    .a11y_hidden()
+            }),
+        )
         .opacity(if available { 1.0 } else { 0.5 })
         .role("listitem")
         .a11y_selected(selected)
@@ -452,7 +480,7 @@ fn tile(
             .px(4.0)
             .center()
             .radius(8.0)
-            .fill(k.c.danger.icon)
+            .fill(crate::theme::badge_red())
             .child(
                 text(count(mentions))
                     .font(k.ty.small_medium)
@@ -479,6 +507,37 @@ fn channel_icon(kind: u64) -> &'static rune::Icon {
     }
 }
 
+fn dm_heading(k: &Kit) -> El {
+    row()
+        .key("dm-heading")
+        .h(44.)
+        .w_full()
+        .px(8.)
+        .items_center()
+        .border_sides([1., 0., 0., 0.], k.c.border_muted)
+        .child(
+            text("Mensagens diretas")
+                .font(k.ty.small_medium)
+                .color(k.c.text_muted)
+                .grow(1.)
+                .min_w(0.)
+                .truncate(),
+        )
+        .child(
+            rune_kit::IconButton::from_el(rune::icon(&glyphs::PLUS, 16.).color(k.c.icon_muted))
+                .variant(rune_kit::IconButtonVariant::Ghost)
+                .label("Nova mensagem direta")
+                .help("Nova mensagem direta")
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    s.open_friends(tx);
+                    s.select_all_friends(tx);
+                })
+                .build(k)
+                .key("new-dm")
+                .no_focus_follows(),
+        )
+}
+
 fn channels(
     s: &State,
     directory: &Directory,
@@ -486,6 +545,7 @@ fn channels(
     open: Option<&Channel>,
     online: bool,
     k: &Kit,
+    header_height: f32,
 ) -> El {
     let list = community.map_or(&directory.direct, |c| &c.channels);
     let friends_open = community.is_none() && s.social.friends_open;
@@ -500,6 +560,11 @@ fn channels(
     friends_open.hash(&mut h);
     s.home.collapsed.hash(&mut h);
     incoming.hash(&mut h);
+    if community.is_none() {
+        for rel in &directory.relationships {
+            (&rel.id, rel.kind, &rel.status).hash(&mut h);
+        }
+    }
     online.hash(&mut h);
     for ch in list {
         ch.id.hash(&mut h);
@@ -526,11 +591,37 @@ fn channels(
         let mut side = Sidebar::new()
             .label("Canais")
             .header_padding(0., 8.)
-            .header(
+            .header(if community.is_none() {
+                row()
+                    .key("place")
+                    .h(48.)
+                    .w_full()
+                    .px(8.)
+                    .items_center()
+                    .gap(8.)
+                    .radius(6.)
+                    .label("Navegação rápida")
+                    .role("button")
+                    .focusable(true)
+                    .hover(k.c.layer_02)
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        s.social.quick = Some(Default::default());
+                        tx.focus_when_shown("quick-search", true);
+                    })
+                    .child(
+                        text("Navegação rápida")
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base)
+                            .grow(1.)
+                            .min_w(0.)
+                            .truncate(),
+                    )
+                    .child(rune::icon(&glyphs::MAGNIFYING_GLASS, 16.).color(k.c.text_muted))
+            } else {
                 row()
                     .key("place")
                     .w_full()
-                    .h(48.)
+                    .h(header_height)
                     .pl(8.)
                     .pr(8.)
                     .items_center()
@@ -550,24 +641,46 @@ fn channels(
                             .on_press(move |s: &mut State| s.open_loudness(&id, None))
                             .build(k)
                             .key("community-settings")
-                    })),
-            );
+                    }))
+            });
         if community.is_none() {
+            side = side.child(row().key("friends-inset").h(8.));
             let mut friends = SidebarRow::new("Amigos")
-                .icon(&glyphs::USERS)
+                .avatar(
+                    rune::icon(&glyphs::USERS, 24.)
+                        .shrink_by(0.)
+                        .color(k.c.icon_base),
+                )
                 .height(40.)
                 .title_style(k.ty.body_medium)
                 .selected(friends_open)
                 .on_select(|s: &mut State, tx: &mut Tx| s.open_friends(tx));
             if incoming > 0 {
-                friends = friends.badge(count(incoming));
+                friends = friends.trailing(social::pending_badge(incoming, k));
             }
-            side = side.child(friends.build(k).key("friends-row"));
+            let mut line = friends.build(k).key("friends-row").pl(16.).gap(20.);
+            if friends_open && !k.dark {
+                line = line.fill(k.c.layer_02);
+            }
+            side = side.child(line);
+            side = side.child(row().key("dm-inset").h(10.));
         }
         // Blood emits each category followed by all its channels and threads,
         // including threads whose immediate parent isn't in the list.
         let mut collapsed = false;
-        for channel in list {
+        let mut dm_header = false;
+        for channel in list
+            .iter()
+            .filter(|c| community.is_none() && c.kind == NOTES)
+            .chain(
+                list.iter()
+                    .filter(|c| community.is_some() || c.kind != NOTES),
+            )
+        {
+            if community.is_none() && channel.kind != NOTES && !dm_header {
+                side = side.child(dm_heading(k));
+                dm_header = true;
+            }
             let name = channel_name(channel, community.is_some());
             let active = open.is_some_and(|ch| ch.id == channel.id);
             if channel.kind == CATEGORY {
@@ -623,7 +736,7 @@ fn channels(
                         .trim_start_matches("    ↳ ")
                         .to_owned(),
                 )
-                .height(k.text_size(if community.is_some() { 32. } else { 42. }))
+                .height(k.text_size(if community.is_some() { 34. } else { 42. }))
                 .title_style(rune::TextStyle {
                     weight: 500.,
                     ..k.ty.body
@@ -642,7 +755,18 @@ fn channels(
                     let asset = (channel.people.len() == 1)
                         .then(|| avatars::person_asset(&channel.people[0]))
                         .flatten();
-                    item = item.avatar(avatars::face(s, asset, &name, 24.0, k));
+                    let rel = if channel.kind == 1 && channel.people.len() == 1 {
+                        social::relationship_of(directory, &channel.people[0].id)
+                    } else {
+                        None
+                    };
+                    item = item.avatar(social::with_status(
+                        avatars::face(s, asset, &name, 32., k),
+                        rel,
+                        32.,
+                        k.c.page,
+                        k,
+                    ));
                 } else {
                     item = item.avatar(rune::icon(channel_icon(channel.kind), 20.).color(
                         if active || s.unread([channel]).0 {
@@ -680,14 +804,19 @@ fn channels(
                 if unread {
                     item = item.title_style(k.ty.body_medium);
                 }
+                let item = item.build(if unread {
+                    &unread_kit
+                } else if active {
+                    k
+                } else {
+                    &channel_kit
+                });
+                let item = if community.is_none() {
+                    item.pl(20.).gap(20.)
+                } else {
+                    item
+                };
                 let item = item
-                    .build(if unread {
-                        &unread_kit
-                    } else if active {
-                        k
-                    } else {
-                        &channel_kit
-                    })
                     .key(format!("channel-{}", channel.id))
                     .children((unread && !active).then(|| {
                         row()
@@ -695,12 +824,17 @@ fn channels(
                             .radius(4.)
                             .absolute(
                                 -12.,
-                                k.text_size(if community.is_some() { 16. } else { 21. }) - 4.,
+                                k.text_size(if community.is_some() { 17. } else { 21. }) - 4.,
                             )
                             .fill(k.c.text_base)
                             .a11y_hidden()
                     }))
                     .focus_ring(2.0, -2.0, k.c.border_focus);
+                let item = if active && community.is_some() {
+                    item.fill(rune::Color::srgb(if k.dark { 0x313035 } else { 0xd5d6da }))
+                } else {
+                    item
+                };
                 let item = if unread && mentions == 0 {
                     item.description("Não lida")
                 } else {
@@ -710,6 +844,9 @@ fn channels(
                 // The arrow keys open what they land on, which must not start the browser.
                 if link { item.no_focus_follows() } else { item }
             });
+        }
+        if community.is_none() && !dm_header {
+            side = side.child(dm_heading(k));
         }
         if !online {
             side = side.footer(login::busy("Reconectando…", k).key("reconnecting"));

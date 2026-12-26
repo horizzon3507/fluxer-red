@@ -52,7 +52,7 @@ impl Panel {
         match self {
             Self::Search => s.search.close(),
             Self::Pins => s.close_pins(),
-            Self::Favorites => s.favorites.close(),
+            Self::Favorites => s.favorites.dismiss(),
         };
     }
 

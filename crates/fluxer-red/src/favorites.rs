@@ -55,6 +55,7 @@ impl State {
         self.favorites.page = None;
         self.favorites.error = None;
         self.favorites.open = true;
+        self.favorites.feed = self.favorites.feed.reset();
         self.favorites.feed.tab = Tab::Saved;
         self.favorites.older = before.is_some();
         self.favorites.loading = true;
@@ -169,7 +170,7 @@ fn saved(s: &State, k: &Kit) -> El {
             if !query.is_empty()
                 && !hit
                     .as_ref()
-                    .is_some_and(|h| panels::preview(&h.message).to_lowercase().contains(&query))
+                    .is_some_and(|h| crate::message::card_matches(s, &h.message, &query))
             {
                 continue;
             }

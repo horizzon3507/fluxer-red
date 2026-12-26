@@ -204,7 +204,7 @@ fn build(
         avatar: author_asset.clone(),
         status: None,
         color: author_color_rgb,
-        focus_return: None,
+        focus_return: Some(format!("profile-author-{}", message.id)),
     };
     if !goes_on {
         let name_seed = author_seed.clone();
@@ -221,6 +221,10 @@ fn build(
                         .truncate()
                         .focusable(true)
                         .focus_ring(2.0, 2.0, k.c.border_focus)
+                        .on_secondary_press({
+                            let person = name_seed.clone();
+                            move |s: &mut State, _, _| s.profile_menu(person.clone())
+                        })
                         .on_press(move |s: &mut State, _: &mut Tx| {
                             s.open_profile(name_seed.clone())
                         }),
@@ -279,8 +283,19 @@ fn build(
         el().w(FACE).shrink_by(0.0)
     } else {
         let face_seed = author_seed;
-        avatars::face(s, author_asset, author, FACE, k)
-            .key("author-avatar")
+        row()
+            .key(format!("profile-author-{}", message.id))
+            .size(FACE, FACE)
+            .role("button")
+            .label(format!("Perfil de {author}"))
+            .focusable(true)
+            .focus_ring(2., 2., k.c.border_focus)
+            .shrink_by(0.)
+            .child(avatars::face(s, author_asset, author, FACE, k))
+            .on_secondary_press({
+                let person = face_seed.clone();
+                move |s: &mut State, _, _| s.profile_menu(person.clone())
+            })
             .on_press(move |s: &mut State, _: &mut Tx| s.open_profile(face_seed.clone()))
     };
     let mut line = row()
@@ -651,11 +666,121 @@ fn styled_text(words: &str, mut style: Span, k: &Kit, spans: &mut Vec<Span>) {
     }
 }
 
-pub fn card_preview(s: &State, message: &Message, query: &str, k: &Kit) -> El {
-    if let Some(block) = message.blocks.first().filter(|b| !b.runs.is_empty()) {
-        return render_runs(s, message, &block.runs, true, k, Some(query));
+fn append_run_text(s: &State, message: &Message, run: &Run, words: &mut String) -> bool {
+    let place = match run.kind {
+        RunKind::Channel => s
+            .directory()
+            .and_then(|directory| find_channel(directory, &run.target)),
+        _ => None,
+    };
+    match run.kind {
+        RunKind::User => words.push_str(&format!("@{}", person(message, &run.target))),
+        RunKind::Role => words.push_str("@cargo"),
+        RunKind::Channel => match place {
+            Some((community, channel)) => {
+                words.push_str(&home::channel_name(channel, community.is_some()));
+            }
+            None => words.push_str("#canal desconhecido"),
+        },
+        RunKind::Time => {
+            words.push_str(&embeds::format_timestamp(
+                &run.target,
+                &run.text,
+                Timestamp::now(),
+                &s.zone,
+            ));
+        }
+        _ => words.push_str(&run.text),
     }
-    text(crate::panels::preview(message))
+    place.is_some_and(|(_, channel)| home::can_open(channel))
+}
+
+pub fn card_matches(s: &State, message: &Message, query: &str) -> bool {
+    card_text(s, message).to_lowercase().contains(query)
+        || message.blocks.iter().flat_map(|b| &b.runs).any(|run| {
+            run.kind == RunKind::Link
+                && !run.is(Run::SPOILER)
+                && run.target.to_lowercase().contains(query)
+        })
+}
+
+fn card_text(s: &State, message: &Message) -> String {
+    let mut words = String::new();
+    for run in card_runs(message) {
+        if run.is(Run::SPOILER) {
+            words.push_str("[spoiler]");
+        } else {
+            append_run_text(s, message, &run, &mut words);
+        }
+    }
+    if words.is_empty() {
+        crate::panels::preview(message)
+    } else {
+        words
+    }
+}
+
+#[test]
+fn filter_matches_label_and_destination_but_not_hidden_links() {
+    let mut message = crate::chat::sample("1", "Site");
+    let run = &mut message.blocks[0].runs[0];
+    run.kind = RunKind::Link;
+    run.target = "https://example.org".into();
+    let s = State::new();
+    assert!(card_matches(&s, &message, "site"));
+    assert!(card_matches(&s, &message, "example.org"));
+    message.blocks[0].runs[0].style = Run::SPOILER;
+    assert!(!card_matches(&s, &message, "example.org"));
+}
+
+#[test]
+fn filter_uses_displayed_names_not_mention_ids() {
+    let mut message = crate::chat::sample("1", "<@2>");
+    message.people.push(message.author.clone());
+    let run = &mut message.blocks[0].runs[0];
+    run.kind = RunKind::User;
+    run.target = "2".into();
+    run.text.clear();
+    assert_eq!(card_text(&State::new(), &message), "@Bia");
+}
+
+fn card_runs(message: &Message) -> Vec<Run> {
+    let mut runs = vec![];
+    for block in message.blocks.iter().filter(|b| !b.runs.is_empty()) {
+        if !runs.is_empty() {
+            runs.push(Run {
+                text: "\n".into(),
+                kind: RunKind::Plain,
+                target: String::new(),
+                style: 0,
+            });
+        }
+        runs.extend_from_slice(&block.runs);
+    }
+    runs
+}
+
+pub fn card_preview(s: &State, message: &Message, query: &str, k: &Kit) -> El {
+    let runs = card_runs(message);
+    if runs.is_empty() {
+        return text(crate::panels::preview(message));
+    }
+    render_runs(s, message, &runs, true, k, Some(query))
+}
+
+#[test]
+fn preview_keeps_later_paragraphs() {
+    let mut message = crate::chat::sample("1", "Antes");
+    message
+        .blocks
+        .extend(crate::chat::sample("2", "Depois").blocks);
+    assert_eq!(
+        card_runs(&message)
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<String>(),
+        "Antes\nDepois"
+    );
 }
 
 fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) -> El {
@@ -694,7 +819,18 @@ fn render_runs(
     let mut links = Vec::new();
     let mut strikes = Vec::new();
     let mut hiding = false;
+    let mut mention_gaps = Vec::new();
+    let mut after_channel = false;
     for run in runs {
+        // Leave room for the mention background outside its clickable range.
+        if (run.kind == RunKind::Channel && words.ends_with(' '))
+            || (after_channel
+                && run.kind == RunKind::Plain
+                && run.text.starts_with(|ch: char| ch.is_ascii_punctuation()))
+        {
+            mention_gaps.push(words.len());
+        }
+        after_channel = run.kind == RunKind::Channel && (revealed || !run.is(Run::SPOILER));
         let start = words.len();
         if run.is(Run::SPOILER) && !revealed {
             // Styles inside a spoiler split it, but it is still one.
@@ -709,31 +845,7 @@ fn render_runs(
             continue;
         }
         hiding = false;
-        let place = match run.kind {
-            RunKind::Channel => s
-                .directory()
-                .and_then(|directory| find_channel(directory, &run.target)),
-            _ => None,
-        };
-        match run.kind {
-            RunKind::User => words.push_str(&format!("@{}", person(message, &run.target))),
-            RunKind::Role => words.push_str("@cargo"),
-            RunKind::Channel => match place {
-                Some((community, channel)) => {
-                    words.push_str(&home::channel_name(channel, community.is_some()));
-                }
-                None => words.push_str("#canal desconhecido"),
-            },
-            RunKind::Time => {
-                words.push_str(&embeds::format_timestamp(
-                    &run.target,
-                    &run.text,
-                    Timestamp::now(),
-                    &s.zone,
-                ));
-            }
-            _ => words.push_str(&run.text),
-        }
+        let can_open = append_run_text(s, message, run, &mut words);
         let range = start..words.len();
         let mut style = span(&range);
         if run.is(Run::STRONG) {
@@ -773,15 +885,12 @@ fn render_runs(
             }
             RunKind::User | RunKind::Role | RunKind::Everyone | RunKind::Channel => {
                 let accent = if k.dark {
-                    k.c.text_accent
+                    rune::Color::srgb(0x6ccff9)
                 } else {
-                    rune::Color::srgb(0x0088bb)
+                    rune::Color::srgb(0x099ddc)
                 };
-                style = style
-                    .color(accent)
-                    .weight(600.0)
-                    .bg(k.c.text_accent.alpha(0.18), 3.);
-                if place.is_some_and(|(_, channel)| home::can_open(channel)) {
+                style = style.color(accent).weight(600.0).bg(accent.alpha(0.20), 3.);
+                if can_open {
                     links.push(Link::new(range, Press::GoTo(&run.target).write()));
                 }
             }
@@ -804,6 +913,14 @@ fn render_runs(
         .strikes(strikes);
     if full {
         out = out.w_full();
+    }
+    // Inline boxes leave the original message intact when selecting and copying.
+    for at in mention_gaps {
+        out = out.inline(
+            at,
+            rune::InlineBox::new(k.text_size(4.), 1.),
+            rune::el().a11y_hidden(),
+        );
     }
     for link in links {
         out = out.link(link);

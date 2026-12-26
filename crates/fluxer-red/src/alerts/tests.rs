@@ -15,12 +15,14 @@ fn channel(id: &str, last: &str, seen: &str) -> Channel {
         name: "Bia".into(),
         parent: String::new(),
         url: String::new(),
+        topic: String::new(),
         people: Vec::new(),
         last: last.into(),
         seen: seen.into(),
         unread: compare(last, seen).is_gt(),
         mentions: 0,
         can_write: true,
+        can_mention_everyone: false,
         can_delete: false,
         can_pin: false,
     }
@@ -232,6 +234,20 @@ fn the_preferences_hide_the_text_or_the_whole_notice() {
     );
     s.prefs.change(|p| p.notify = false);
     assert_eq!(words(&s), None);
+}
+
+#[test]
+fn what_comes_behind_quick_navigation_is_not_read_until_it_closes() {
+    let mut rt = reading("98", "98");
+    tell(&mut rt, page(&["98"]));
+    rt.update(|s, _| {
+        s.social.quick = Some(Default::default());
+        live(s, vec![channel("200", "99", "98")]);
+    });
+    tell(&mut rt, page(&["98", "99"]));
+    assert_ne!(marked(&rt), Some("99"));
+    rt.update(|s, _| s.close_quick_navigation());
+    assert_eq!(marked(&rt), Some("99"));
 }
 
 #[test]

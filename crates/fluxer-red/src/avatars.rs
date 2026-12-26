@@ -170,10 +170,13 @@ impl State {
         {
             push(asset);
         }
-        if let Some(card) = &self.profile
-            && let Some(asset) = card.avatar_asset()
-        {
-            push(asset);
+        if let Some(card) = &self.profile {
+            if let Some(asset) = card.avatar_asset() {
+                push(asset);
+            }
+            if let Some(asset) = card.banner_asset() {
+                push(asset);
+            }
         }
         let open_community = self.directory().and_then(|d| self.home.community(d));
         if let Some(community) = open_community
@@ -518,6 +521,7 @@ mod tests {
             attempt: rune::machine::Attempt(0),
             account: crate::session::Account {
                 user: User {
+                    discriminator: None,
                     id: "1".into(),
                     username: "marina".into(),
                     global_name: Some("Marina".into()),
@@ -568,6 +572,7 @@ mod tests {
         let mut s = State::new();
         let rows: Vec<MemberRow> = (0..400)
             .map(|i| MemberRow {
+                tag: String::new(),
                 id: i.to_string(),
                 name: format!("user-{i}"),
                 status: "online".into(),
@@ -581,6 +586,7 @@ mod tests {
             attempt: rune::machine::Attempt(0),
             account: crate::session::Account {
                 user: User {
+                    discriminator: None,
                     id: "1".into(),
                     username: "marina".into(),
                     global_name: Some("Marina".into()),
@@ -639,6 +645,7 @@ mod tests {
             attempt: rune::machine::Attempt(0),
             account: crate::session::Account {
                 user: User {
+                    discriminator: None,
                     id: "1".into(),
                     username: "marina".into(),
                     global_name: Some("Marina".into()),
@@ -674,11 +681,13 @@ mod tests {
                     kind: 1,
                     parent: String::new(),
                     url: String::new(),
+                    topic: String::new(),
                     last: String::new(),
                     seen: String::new(),
                     unread: false,
                     mentions: 0,
                     can_write: true,
+                    can_mention_everyone: false,
                     can_delete: false,
                     can_pin: false,
                     people: vec![Person {

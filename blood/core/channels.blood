@@ -16,6 +16,7 @@ pub struct Channel {
     pub last: str
     /// Where a link channel goes, or empty.
     pub url: str
+    pub topic: str
     /// The other people in a direct message.
     pub people: Vec<Person>
     /// The last message the account read, or empty. Only a directory from `arranged` has this and the rest.
@@ -28,6 +29,7 @@ pub struct Channel {
     pub overwrites: Vec<Overwrite>
     /// Whether the account can send messages here. Only a directory from `arranged` has this.
     pub can_write: bool
+    pub can_mention_everyone: bool
     /// Whether the account can delete other people's messages here. Only a directory from `arranged` has this.
     pub can_delete: bool
     pub can_pin: bool
@@ -41,6 +43,7 @@ pub struct Person { pub id: str, pub name: str, pub avatar: str }
 priv struct WireUser {
     priv id: str
     priv username: Option<str>
+    priv discriminator: Option<str>
     priv global_name: Option<str>
     priv avatar: Option<str>
     priv mfa_enabled: Option<bool>
@@ -65,6 +68,7 @@ priv struct WireChannel {
     priv position: Option<i64>
     priv last_message_id: Option<str>
     priv url: Option<str>
+    priv topic: Option<str>
     priv recipients: Option<Vec<WireUser>>
     priv permission_overwrites: Option<Vec<WireOverwrite>>
     priv thread_metadata: Option<ThreadMetadata>
@@ -131,12 +135,14 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
         position: wire.position ?? 0
         last: move last
         url: (wire.url ?? "").clone()
+        topic: (wire.topic ?? "").trim().clone()
         people: move people
         seen: ""
         unread: false
         mentions: 0
         overwrites: move overwrites
         can_write: false
+        can_mention_everyone: false
         can_delete: false
         can_pin: false
     }
@@ -280,6 +286,12 @@ priv fn has_category(list: Vec<Channel>, id: str) -> bool {
 /// IDs are decimal numbers, so a longer one is newer.
 pub fn compare_ids(a: str, b: str) -> std.Ordering {
     if a.len != b.len { a.len.cmp(b.len) } else { a.cmp(b) }
+}
+
+priv fn user_tag(user: WireUser) -> str {
+    let username = user.username ?? ""
+    let discriminator = user.discriminator ?? ""
+    if username != "" && discriminator != "" { "${username}#${discriminator}" } else { username.clone() }
 }
 
 pub fn person(user: WireUser) -> Person {

@@ -97,12 +97,14 @@ impl Instance {
                 Ok(vec![])
             }
             InboxRequest::Read(ids) => {
-                self.http.empty(
-                    Method::POST,
-                    &format!("{mentions}/read"),
-                    Some(token),
-                    Some(&json!({"message_ids":ids})),
-                )?;
+                for batch in ids.chunks(100) {
+                    self.http.empty(
+                        Method::POST,
+                        &format!("{mentions}/read"),
+                        Some(token),
+                        Some(&json!({"message_ids":batch})),
+                    )?;
+                }
                 Ok(vec![])
             }
         }
