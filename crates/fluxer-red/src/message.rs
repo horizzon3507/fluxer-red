@@ -626,6 +626,7 @@ fn emoji_line(
                 }
             }
 
+            let line = |y| el().absolute(0., y).size(size, 1.).fill(k.c.text_base);
             parts.push(
                 row()
                     .key(format!(
@@ -638,6 +639,8 @@ fn emoji_line(
                     .label(run.text.clone())
                     .items_center()
                     .child(image)
+                    .children(run.is(Run::STRIKE).then(|| line(size / 2.)))
+                    .children(run.is(Run::UNDERLINE).then(|| line(size - 1.)))
                     // Keep the original grapheme in Rune's selectable text flow.
                     .children(run.target.is_empty().then(|| {
                         text(run.text.clone())
