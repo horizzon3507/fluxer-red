@@ -191,7 +191,7 @@ pub fn view(
     let page = if s.people_cover() && !friends_open {
         people::view(s, k)
     } else if friends_open {
-        let friends = social::friends_view(s, directory, k, width);
+        let friends = social::friends_view(s, directory, k, width, window);
         if sidebar.is_open() && width >= PAGE_MIN {
             friends
         } else {

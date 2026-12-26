@@ -449,7 +449,7 @@ fn header(s: &State, directory: &Directory, k: &Kit, width: f32) -> El {
     for (label, tab, key) in [
         ("Online", FriendsTab::Online, "tab-online"),
         ("Todos", FriendsTab::All, "tab-all"),
-        ("Pendentes", FriendsTab::Pending, "tab-pending"),
+        ("Pendente", FriendsTab::Pending, "tab-pending"),
         ("Adicionar amigo", FriendsTab::Add, "tab-add"),
         ("Bloqueados", FriendsTab::Blocked, "tab-blocked"),
     ] {
@@ -549,7 +549,7 @@ fn add_friend(s: &State, k: &Kit) -> El {
         .child(icon(&icons::ADD, 64.).color(k.c.border_focus))
         .child(text("Adicionar amigo").font(title).color(k.c.text_base))
         .child(
-            text("Você pode adicionar amigos pelo nome de usuário.")
+            text("Você pode adicionar amigos usando o nome de usuário deles.")
                 .font(k.ty.ui)
                 .color(k.c.text_muted)
                 .wrap(),
@@ -562,15 +562,80 @@ fn add_friend(s: &State, k: &Kit) -> El {
                 .py(4.)
                 .child(field)
                 .child(
-                    primary("Enviar pedido", k)
+                    primary("Enviar solicitação", k)
                         .key("send-friend-request")
                         .on_press(|s: &mut State| s.send_friend_request()),
                 ),
         )
-        .child(row().h(48.))
+        .child(row().h(32.))
 }
 
-pub fn friends_view(s: &State, directory: &Directory, k: &Kit, width: f32) -> El {
+pub fn friends_view(s: &State, directory: &Directory, k: &Kit, width: f32, window: f32) -> El {
+    const ACTIVE_WIDTH: f32 = 352.;
+    let show_activity = window > 1100. && width >= ACTIVE_WIDTH + 440.;
+    let list_width = if show_activity {
+        width - ACTIVE_WIDTH
+    } else {
+        width
+    };
+    let mut view = row()
+        .w_full()
+        .h_full()
+        .child(friends_list(s, directory, k, list_width).grow(1.).min_w(0.));
+    if show_activity {
+        view = view
+            .child(row().w(1.).h_full().shrink_by(0.).fill(k.c.border_base))
+            .child(activity_empty(k).w(ACTIVE_WIDTH - 1.).shrink_by(0.));
+    }
+    view
+}
+
+fn activity_empty(k: &Kit) -> El {
+    let mut title = k.ty.body_medium;
+    title.size *= 1.25;
+    title.weight = 700.;
+    title.line_height *= 1.25;
+    col()
+        .key("active-now")
+        .h_full()
+        .fill(k.c.bg_base)
+        .px(16.)
+        .py(16.)
+        .child(text("Ativo agora").font(title).color(k.c.text_base))
+        .child(
+            col()
+                .grow(1.)
+                .w_full()
+                .items_center()
+                .justify_center()
+                .gap(12.)
+                .child(icon(&icons::SLEEP, 48.).color(k.c.text_faint.alpha(0.6)))
+                .child(
+                    text("Está tudo tranquilo por enquanto...")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_muted)
+                        .wrap(),
+                )
+                .child(
+                    col()
+                        .items_center()
+                        .child(
+                            text("Quando seus amigos estiverem ativos em canais de voz,")
+                                .font(k.ty.small)
+                                .color(k.c.text_faint)
+                                .wrap(),
+                        )
+                        .child(
+                            text("a atividade deles aparecerá aqui.")
+                                .font(k.ty.small)
+                                .color(k.c.text_faint)
+                                .wrap(),
+                        ),
+                ),
+        )
+}
+
+fn friends_list(s: &State, directory: &Directory, k: &Kit, width: f32) -> El {
     let mut page = col()
         .key("page")
         .w_full()
@@ -598,25 +663,25 @@ pub fn friends_view(s: &State, directory: &Directory, k: &Kit, width: f32) -> El
     }
     let (placeholder, empty, sections): (_, _, &[(u64, &str)]) = match s.social.tab {
         FriendsTab::Online => (
-            "Buscar amigos online",
+            "Pesquisar amigos online",
             "Nenhum amigo online",
             &[(Relationship::FRIEND, "Online")],
         ),
         FriendsTab::All => (
-            "Buscar amigos",
+            "Pesquisar amigos",
             "Nenhum amigo ainda",
             &[(Relationship::FRIEND, "Todos os amigos")],
         ),
         FriendsTab::Pending => (
-            "Buscar solicitações pendentes",
+            "Pesquisar solicitações pendentes",
             "Nenhuma solicitação pendente",
             &[
-                (Relationship::INCOMING, "Solicitações recebidas"),
-                (Relationship::OUTGOING, "Solicitações enviadas"),
+                (Relationship::INCOMING, "Pedidos de amizade recebidos"),
+                (Relationship::OUTGOING, "Pedidos de amizade enviados"),
             ],
         ),
         FriendsTab::Blocked => (
-            "Buscar pessoas bloqueadas",
+            "Pesquisar pessoas bloqueadas",
             "Nenhuma pessoa bloqueada",
             &[(Relationship::BLOCKED, "Bloqueados")],
         ),
@@ -635,7 +700,7 @@ pub fn friends_view(s: &State, directory: &Directory, k: &Kit, width: f32) -> El
     page = page.child(
         row().w_full().px(16.).py(12.).child(
             input_shell(k)
-                .fill(k.c.bg_base)
+                .fill(k.c.layer_02)
                 .child(icon(&crate::glyphs::MAGNIFYING_GLASS, 20.).color(k.c.text_faint))
                 .child(
                     TextArea::new(&s.social.search)
@@ -864,9 +929,9 @@ fn friend_row(s: &State, rel: &Relationship, k: &Kit) -> El {
 fn pending_row(s: &State, rel: &Relationship, k: &Kit) -> El {
     let incoming = rel.kind == Relationship::INCOMING;
     let subtitle = if incoming {
-        "Pedido recebido"
+        "Pedido de amizade recebido"
     } else {
-        "Pedido enviado"
+        "Pedido de amizade enviado"
     };
     let mut r =
         card_row(format!("pending-{}", rel.id), k).child(person_identity(s, rel, subtitle, k));
