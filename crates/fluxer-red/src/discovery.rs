@@ -32,7 +32,7 @@ fn artwork(g: &Listing) -> [Option<Asset>; 2] {
             community: g.id.clone(),
             hash: hash.clone(),
         }),
-        g.banner.as_ref().map(|hash| Asset::Banner {
+        g.banner.as_ref().map(|hash| Asset::CommunityBanner {
             community: g.id.clone(),
             hash: hash.clone(),
         }),

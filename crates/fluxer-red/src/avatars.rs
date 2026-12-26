@@ -192,10 +192,13 @@ impl State {
         {
             push(asset);
         }
-        if let Some(card) = &self.profile
-            && let Some(asset) = card.avatar_asset()
-        {
-            push(asset);
+        if let Some(card) = &self.profile {
+            if let Some(asset) = card.avatar_asset() {
+                push(asset);
+            }
+            if let Some(asset) = card.banner_asset() {
+                push(asset);
+            }
         }
         if self.home.exploring {
             self.discovery.assets().for_each(&mut push);
@@ -715,6 +718,7 @@ mod tests {
                     kind: 1,
                     parent: String::new(),
                     url: String::new(),
+                    topic: String::new(),
                     last: String::new(),
                     seen: String::new(),
                     unread: false,
