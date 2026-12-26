@@ -512,6 +512,12 @@ fn unicode_runs(input: &[Run], revealed: bool) -> std::borrow::Cow<'_, [Run]> {
         };
         let mut start = 0;
         for (at, glyph) in rune_unicode::grapheme_indices(&run.text) {
+            let mut chars = glyph.chars();
+            if let (Some(c), None) = (chars.next(), chars.next())
+                && !rune_unicode::is_emoji_presentation(c)
+            {
+                continue;
+            }
             if crate::twemoji::lookup(glyph).is_none() {
                 continue;
             }
@@ -942,6 +948,10 @@ mod tests {
             plain("🎉", Run::SPOILER),
             plain("👍", Run::CODE),
         ];
+        let symbols = [plain("Produto™ © 2026 ©️", 0)];
+        let split = unicode_runs(&symbols, false);
+        assert_eq!(split[0], plain("Produto™ © 2026 ", 0));
+        assert_eq!(split[1].kind, RunKind::Emoji);
         let parts = unicode_runs(&input, false);
         assert_eq!(
             parts
