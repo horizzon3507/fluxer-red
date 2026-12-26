@@ -210,12 +210,13 @@ fn build(
         avatar: author_asset.clone(),
         status: None,
         color: author_color_rgb,
-        focus_return: None,
+        focus_return: Some(format!("profile-author-{}", message.id)),
     };
     if !goes_on {
         let name_seed = author_seed.clone();
         words = words.child(
             row()
+                .key(format!("profile-author-{}", message.id))
                 .w_full()
                 .gap(8.0)
                 .items_center()
