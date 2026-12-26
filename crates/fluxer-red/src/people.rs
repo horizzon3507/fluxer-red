@@ -11,7 +11,7 @@ use crate::{
     session::Session,
 };
 
-const ROW: f32 = 40.0;
+const ROW: f32 = 44.0;
 /// The server sends rows by the hundred, and up to this many hundreds.
 const PAGE: u64 = 100;
 const MOST: u64 = 10;
@@ -258,7 +258,7 @@ pub fn button(s: &State, narrow: bool, k: &Kit) -> El {
         Mode::Beside => !narrow,
         Mode::Over => true,
     };
-    IconButton::from_el(icon(&crate::glyphs::USERS_THREE, 22.0).color(k.c.text_muted))
+    IconButton::from_el(icon(&crate::glyphs::USERS, 22.0).color(k.c.text_muted))
         .variant(IconButtonVariant::Ghost)
         .label(if open {
             "Esconder quem está aqui"
@@ -420,12 +420,12 @@ fn heading(name: &str, count: Option<u64>, k: &Kit) -> El {
         .w_full()
         .h(ROW)
         .px(16.0)
-        .pb(4.0)
+        .pb(8.0)
         .items_end()
         .role("heading")
         .child(
             text(words)
-                .font(k.ty.small_medium)
+                .font(k.ty.ui_medium)
                 .color(k.c.text_muted)
                 .truncate(),
         )
@@ -442,7 +442,7 @@ fn person(
 ) -> El {
     let (word, fill) = match status {
         Some("online") => ("online", k.c.success.icon),
-        Some("idle") => ("ausente", k.c.warning.icon),
+        Some("idle") => ("ausente", rune::Color::srgb(0xffb000)),
         Some("dnd") => ("não perturbe", k.c.danger.icon),
         _ => ("offline", k.c.text_muted),
     };
@@ -471,10 +471,22 @@ fn person(
     let face = if status.is_some() && !away {
         face.child(
             row()
-                .size(14., 14.)
-                .radius(7.)
+                .size(16., 16.)
+                .radius(8.)
                 .fill(fill)
-                .border(3., k.c.bg_base)
+                .border(2., k.c.bg_base)
+                .center()
+                .children(match status {
+                    Some("idle") => Some(
+                        row()
+                            .size(9., 9.)
+                            .radius(5.)
+                            .fill(k.c.bg_base)
+                            .absolute(-1., -1.),
+                    ),
+                    Some("dnd") => Some(row().size(8., 2.).radius(1.).fill(k.c.bg_base)),
+                    _ => None,
+                })
                 .pin(None, None, Some(-2.), Some(-2.))
                 .a11y_hidden(),
         )
@@ -482,12 +494,12 @@ fn person(
         face
     };
     let line = row()
-        .opacity(if away { 0.48 } else { 1. })
+        .opacity(if away { 0.36 } else { 1. })
         .key(key)
         .w_full()
         .h(ROW)
         .px(16.0)
-        .gap(8.0)
+        .gap(10.0)
         .items_center()
         .role("listitem")
         .label(status.map_or_else(|| name.to_owned(), |_| format!("{name}, {word}")))

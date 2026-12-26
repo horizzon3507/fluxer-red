@@ -132,6 +132,21 @@ fn saved(s: &State, k: &Kit) -> El {
         );
     }
     if let Some(page) = &f.page {
+        if page.entries.is_empty()
+            && !f.older
+            && page.before.is_none()
+            && !f.only_files
+            && f.filter.text.is_empty()
+        {
+            body = body.child(panels::notice(
+                k,
+                &panels::BOOKMARK,
+                72.,
+                "Nenhuma mensagem salva ainda",
+                "Salve uma mensagem para encontrá-la aqui depois.",
+            ));
+            return body;
+        }
         if page.entries.is_empty() && !f.only_files && f.filter.text.trim().is_empty() {
             body = body.child(status("Nenhuma mensagem disponível nesta página."));
         }
@@ -205,7 +220,7 @@ fn saved(s: &State, k: &Kit) -> El {
         let mut nav = row().w_full().justify_end().gap(6.);
         if f.older {
             nav = nav.child(
-                Button::new("Início")
+                Button::new("Mais recentes")
                     .variant(ButtonVariant::Ghost)
                     .on_press(|s: &mut State| s.load_favorites(None, None))
                     .build(k),
@@ -294,6 +309,14 @@ pub fn sample_inbox(s: &mut State, mentions: bool, empty: bool) {
         }
     }
     s.receive_inbox(s.favorites.request, Some(hits));
+}
+
+pub fn empty_scene(s: &mut State) {
+    s.favorites.open = true;
+    s.favorites.page = Some(SavedPage {
+        entries: vec![],
+        before: None,
+    });
 }
 
 pub fn sample_scene(s: &mut State) {

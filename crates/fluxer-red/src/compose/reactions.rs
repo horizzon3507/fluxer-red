@@ -578,34 +578,7 @@ fn apply(page: &mut Page, id: &str, emoji: &Emoji, on: bool, affect_mine: bool) 
 pub fn view(s: &State, message: &Message, k: &Kit) -> Vec<El> {
     let mut out = vec![];
     if !message.reactions.is_empty() {
-        let first = &message.reactions[0];
-        let first_emoji = Emoji {
-            name: first.name.clone(),
-            id: first.id.clone(),
-        };
         let id = message.id.clone();
-        let who = row()
-            .key(format!("reactors-{}", message.id))
-            .role("button")
-            .label("Quem reagiu")
-            .focusable(true)
-            .focus_ring(2.0, 1.0, k.c.border_focus)
-            .h(24.0)
-            .px(8.0)
-            .items_center()
-            .radius(12.0)
-            .fill(k.c.surface_base)
-            .hover_fill(k.c.surface_hover)
-            .border(1.0, k.c.border_muted)
-            .child(
-                text("Quem reagiu")
-                    .font(k.ty.small)
-                    .color(k.c.text_muted)
-                    .truncate(),
-            )
-            .on_press(move |s: &mut State, _: &mut Tx| {
-                s.inspect_reactions(&id, first_emoji.clone())
-            });
         out.push(
             row()
                 .key("reactions")
@@ -615,9 +588,14 @@ pub fn view(s: &State, message: &Message, k: &Kit) -> Vec<El> {
                 .flex_wrap()
                 .items_center()
                 .gap(4.0)
-                .pt(2.0)
+                .pt(6.0)
                 .children(message.reactions.iter().map(|r| chip(s, message, r, k)))
-                .child(who),
+                .child(
+                    crate::glyphs::button(&crate::glyphs::SMILEY_FILL, "Adicionar reação", k)
+                        .on_press(move |s: &mut State, tx: &mut Tx| s.choose_reaction(&id, tx))
+                        .build(k)
+                        .key(format!("add-reaction-{}", message.id)),
+                ),
         );
     }
     if let Some((id, refusal)) = &s.desk.reactions.refused
@@ -646,9 +624,9 @@ fn chip(s: &State, message: &Message, reaction: &Reaction, k: &Kit) -> El {
     let key = format!("reaction-{}-{}{}", message.id, reaction.name, reaction.id);
     let id = message.id.clone();
     let (fill, border, color) = if reaction.mine {
-        (k.c.surface_hover, k.c.text_accent, k.c.text_base)
+        (k.c.bg_accent.alpha(0.22), k.c.bg_accent, k.c.text_base)
     } else {
-        (k.c.surface_base, k.c.border_muted, k.c.text_muted)
+        (k.c.page, k.c.border_muted, k.c.text_muted)
     };
     let mut chip = row()
         .key(key)
@@ -657,30 +635,41 @@ fn chip(s: &State, message: &Message, reaction: &Reaction, k: &Kit) -> El {
         .checked(reaction.mine)
         .focusable(true)
         .focus_ring(2.0, 1.0, k.c.border_focus)
-        .h(24.0)
+        .h(30.0)
         .max_w(200.0)
         .px(8.0)
         .gap(4.0)
         .items_center()
-        .radius(12.0)
+        .radius(8.0)
         .fill(fill)
         .hover_fill(k.c.surface_hover)
         .border(1.0, border);
     if !reaction.id.is_empty()
-        && let Some(image) = avatars::emoji(s, &reaction.id, 16.0)
+        && let Some(image) = avatars::emoji(s, &reaction.id, 20.0)
     {
         chip = chip
             .child(image.key(format!("reaction-emoji-{}-{}", message.id, reaction.id)))
             .child(
                 text(count.to_string())
-                    .font(k.ty.small)
+                    .font(k.ty.body_medium)
                     .color(color)
                     .truncate(),
             );
+    } else if reaction.id.is_empty() {
+        chip = chip
+            .child(
+                text(name)
+                    .font(rune::TextStyle {
+                        size: k.text_size(20.),
+                        ..k.ty.body
+                    })
+                    .color(color),
+            )
+            .child(text(count.to_string()).font(k.ty.body_medium).color(color));
     } else {
         chip = chip.child(
             text(format!("{name} {count}"))
-                .font(k.ty.small)
+                .font(k.ty.body_medium)
                 .color(color)
                 .truncate(),
         );
@@ -923,7 +912,7 @@ fn reactors_overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             };
             let msg_id = msg.id.clone();
             let (fill, border, color) = if active {
-                (k.c.surface_hover, k.c.text_accent, k.c.text_base)
+                (k.c.bg_accent.alpha(0.22), k.c.bg_accent, k.c.text_base)
             } else {
                 (k.c.surface_base, k.c.border_muted, k.c.text_muted)
             };

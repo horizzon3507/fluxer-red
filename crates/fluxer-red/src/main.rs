@@ -56,6 +56,17 @@ fn main() {
         || None,
     );
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--licenses")) {
+        #[cfg(all(windows, not(debug_assertions)))]
+        {
+            #[link(name = "kernel32")]
+            unsafe extern "system" {
+                fn AttachConsole(process_id: u32) -> i32;
+            }
+            // SAFETY: ATTACH_PARENT_PROCESS requires no pointers or handles.
+            unsafe {
+                AttachConsole(u32::MAX);
+            }
+        }
         println!(
             "{}\n{}",
             include_str!("../assets/fonts/LICENSE-IBM-PLEX.txt"),
