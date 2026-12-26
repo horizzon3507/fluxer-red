@@ -285,6 +285,12 @@ pub fn compare_ids(a: str, b: str) -> std.Ordering {
     if a.len != b.len { a.len.cmp(b.len) } else { a.cmp(b) }
 }
 
+priv fn user_tag(user: WireUser) -> str {
+    let username = user.username ?? ""
+    let discriminator = user.discriminator ?? ""
+    if username != "" && discriminator != "" { "${username}#${discriminator}" } else { username.clone() }
+}
+
 pub fn person(user: WireUser) -> Person {
     let shown = user.global_name ?? ""
     let name = if shown != "" { shown.clone() } else { (user.username ?? "").clone() }

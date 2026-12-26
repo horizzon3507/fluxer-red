@@ -341,7 +341,8 @@ impl State {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.press_on_return();
     let prefs = s.prefs.now;
-    let k = crate::theme::kit(prefs.theme.is_dark(cx.system_dark()), prefs.font.scale());
+    let k = crate::theme::kit(prefs.theme.is_dark(cx.system_dark()), prefs.font.scale())
+        .with_touch_controls(cx.touch_controls());
     if let Session::SignedIn { account, link, .. } = &s.session
         && let Link::Live(directory) | Link::Lost(directory) = link
     {
