@@ -148,8 +148,9 @@ impl State {
             .directory()
             .is_some_and(|dir| dir.communities.iter().any(|c| c.id == id))
         {
-            self.social.pending_community = Some((id, None));
-            self.apply_pending_social(tx);
+            self.social.friends_open = false;
+            self.home.go_to(Some(id));
+            self.follow_home(tx);
         } else if let (Some(service), Session::SignedIn { account, .. }) =
             (&self.service, &self.session)
         {
