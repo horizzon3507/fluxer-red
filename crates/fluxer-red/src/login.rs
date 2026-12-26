@@ -218,6 +218,8 @@ fn form(s: &State, k: &Kit, width: f32) -> El {
                             })
                             .build(k)
                             .key("open")
+                            .tab_always(true)
+                            .focus_ring(2., 2., k.c.border_focus)
                             .h(36.)
                             .radius(8.)
                             .grow(1.0),
@@ -231,6 +233,8 @@ fn form(s: &State, k: &Kit, width: f32) -> El {
                             .bind(&s.copied, |s: &mut State| &mut s.copied)
                             .build(k)
                             .key("copy")
+                            .tab_always(true)
+                            .focus_ring(2., 2., k.c.border_focus)
                             .h(36.)
                             .radius(8.)
                             .grow(1.0),
@@ -380,6 +384,8 @@ fn action(label: &str, variant: ButtonVariant, event: Event, k: &Kit) -> El {
         .on_press(move |s: &mut State, tx: &mut Tx| s.on(event.clone(), tx))
         .build(k)
         .radius(8.)
+        .tab_always(true)
+        .focus_ring(2., 2., k.c.border_focus)
         .h(36.)
         .w_full()
 }
