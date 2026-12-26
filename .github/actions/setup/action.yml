@@ -31,15 +31,27 @@ runs:
       shell: pwsh
       run: |
         $version = (Get-Content .blood-version).Trim()
-        Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install.ps1"
-        & "$env:RUNNER_TEMP\install.ps1" -Version $version -InstallRoot "$env:RUNNER_TEMP\blood" -NoPathUpdate
+        # The installer also uses Invoke-WebRequest for the checksums and archive.
+        for ($attempt = 1; ; $attempt++) {
+          try {
+            Invoke-WebRequest "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.ps1" -OutFile "$env:RUNNER_TEMP\install.ps1"
+            & "$env:RUNNER_TEMP\install.ps1" -Version $version -InstallRoot "$env:RUNNER_TEMP\blood" -NoPathUpdate
+            break
+          } catch [Microsoft.PowerShell.Commands.HttpResponseException] {
+            $status = [int]$_.Exception.Response.StatusCode
+            if ($attempt -ge 5 -or $status -notin 408, 429, 500, 502, 503, 504) { throw }
+            Write-Warning "Blood download returned HTTP $status on attempt $attempt; retrying"
+            Start-Sleep -Seconds ([Math]::Pow(2, $attempt))
+          }
+        }
         "$env:RUNNER_TEMP\blood\bin" >> $env:GITHUB_PATH
     - name: Install Blood
       if: runner.os != 'Windows'
       shell: bash
       run: |
         version=$(cat .blood-version)
-        curl -fsSLo install.sh "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
+        # install.sh already retries the checksum and archive downloads.
+        curl --retry 4 --retry-delay 5 -fsSLo install.sh "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh"
         sh install.sh --version "$version"
         rm install.sh
         echo "$HOME/.blood/bin" >> "$GITHUB_PATH"

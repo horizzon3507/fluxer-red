@@ -17,9 +17,14 @@ pub struct Instance {
     media: Option<String>,
 }
 
-/// An icon or avatar served from the instance's media CDN.
+/// A media asset served from the instance's media CDN.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Asset {
+    Banner {
+        user: String,
+        community: Option<String>,
+        hash: String,
+    },
     Icon {
         community: String,
         hash: String,
@@ -109,10 +114,23 @@ impl Instance {
         format!("{}{path}", self.api)
     }
 
-    /// The CDN address of a community icon or user avatar, or `None` when none can be built.
+    /// The CDN address of a media asset, or `None` when none can be built.
     pub fn asset_url(&self, asset: &Asset) -> Option<String> {
         let base = self.media.as_deref()?;
         match asset {
+            Asset::Banner {
+                user,
+                community,
+                hash,
+            } if !user.is_empty() && !hash.is_empty() => {
+                let path = match community {
+                    Some(id) if id.is_empty() => return None,
+                    Some(id) => format!("guilds/{id}/users/{user}/banners"),
+                    None => format!("banners/{user}"),
+                };
+                let hash = hash.strip_prefix("a_").unwrap_or(hash);
+                Some(format!("{base}/{path}/{hash}.png?size=512"))
+            }
             Asset::Icon { community, hash } if !community.is_empty() && !hash.is_empty() => Some(
                 format!("{base}/icons/{community}/{hash}.png?size={ASSET_SIZE}"),
             ),
@@ -223,6 +241,22 @@ mod tests {
                 hash: "a_anim".into(),
             }),
             Some("https://fluxerusercontent.com/avatars/2/a_anim.gif?size=128".into())
+        );
+        assert_eq!(
+            instance.asset_url(&Asset::Banner {
+                community: Some("10".into()),
+                user: "2".into(),
+                hash: "xyz".into(),
+            }),
+            Some("https://fluxerusercontent.com/guilds/10/users/2/banners/xyz.png?size=512".into())
+        );
+        assert_eq!(
+            instance.asset_url(&Asset::Banner {
+                community: None,
+                user: "2".into(),
+                hash: "a_xyz".into(),
+            }),
+            Some("https://fluxerusercontent.com/banners/2/xyz.png?size=512".into())
         );
         assert_eq!(
             instance.asset_url(&Asset::MemberAvatar {

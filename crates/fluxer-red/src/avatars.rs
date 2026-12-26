@@ -170,10 +170,13 @@ impl State {
         {
             push(asset);
         }
-        if let Some(card) = &self.profile
-            && let Some(asset) = card.avatar_asset()
-        {
-            push(asset);
+        if let Some(card) = &self.profile {
+            if let Some(asset) = card.avatar_asset() {
+                push(asset);
+            }
+            if let Some(asset) = card.banner_asset() {
+                push(asset);
+            }
         }
         let open_community = self.directory().and_then(|d| self.home.community(d));
         if let Some(community) = open_community
@@ -675,6 +678,7 @@ mod tests {
                     kind: 1,
                     parent: String::new(),
                     url: String::new(),
+                    topic: String::new(),
                     last: String::new(),
                     seen: String::new(),
                     unread: false,

@@ -441,9 +441,9 @@ fn person(
     k: &Kit,
 ) -> El {
     let (word, fill) = match status {
-        Some("online") => ("online", k.c.success.icon),
+        Some("online") => ("online", crate::theme::online(k)),
         Some("idle") => ("ausente", rune::Color::srgb(0xffb000)),
-        Some("dnd") => ("não perturbe", k.c.danger.icon),
+        Some("dnd") => ("não perturbe", crate::theme::badge_red()),
         _ => ("offline", k.c.text_muted),
     };
     let away = status == Some("offline");
@@ -505,6 +505,10 @@ fn person(
         .label(status.map_or_else(|| name.to_owned(), |_| format!("{name}, {word}")))
         .focusable(true)
         .focus_ring(2.0, -2.0, k.c.border_focus)
+        .on_secondary_press({
+            let person = seed.clone();
+            move |s: &mut State, _, _| s.profile_menu(person.clone())
+        })
         .on_press(move |s: &mut State, _: &mut Tx| s.open_profile(seed.clone()))
         .child(face);
     line.child(
