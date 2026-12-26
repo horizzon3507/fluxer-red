@@ -138,6 +138,7 @@ pub fn standalone(embed: &Embed) -> Option<&EmbedMedia> {
         || !embed.description.is_empty()
         || !embed.author.is_empty()
         || !embed.footer.is_empty()
+        || !embed.timestamp.is_empty()
         || !embed.fields.is_empty()
     {
         return None;
@@ -594,6 +595,9 @@ mod tests {
         message.source.push_str(" oi");
         assert!(!only_media_link(&state, &message));
         message.source = url.into();
+        message.embeds[0].timestamp = "2026-12-25T12:00:00Z".into();
+        assert!(!only_media_link(&state, &message));
+        message.embeds[0].timestamp.clear();
         message.embeds[0].title = "Título".into();
         assert!(!only_media_link(&state, &message));
     }
