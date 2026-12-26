@@ -658,7 +658,16 @@ fn append_run_text(s: &State, message: &Message, run: &Run, words: &mut String) 
     place.is_some_and(|(_, channel)| home::can_open(channel))
 }
 
-pub fn card_text(s: &State, message: &Message) -> String {
+pub fn card_matches(s: &State, message: &Message, query: &str) -> bool {
+    card_text(s, message).to_lowercase().contains(query)
+        || message.blocks.iter().flat_map(|b| &b.runs).any(|run| {
+            run.kind == RunKind::Link
+                && !run.is(Run::SPOILER)
+                && run.target.to_lowercase().contains(query)
+        })
+}
+
+fn card_text(s: &State, message: &Message) -> String {
     let mut words = String::new();
     for run in card_runs(message) {
         if run.is(Run::SPOILER) {
@@ -672,6 +681,19 @@ pub fn card_text(s: &State, message: &Message) -> String {
     } else {
         words
     }
+}
+
+#[test]
+fn filter_matches_label_and_destination_but_not_hidden_links() {
+    let mut message = crate::chat::sample("1", "Site");
+    let run = &mut message.blocks[0].runs[0];
+    run.kind = RunKind::Link;
+    run.target = "https://example.org".into();
+    let s = State::new();
+    assert!(card_matches(&s, &message, "site"));
+    assert!(card_matches(&s, &message, "example.org"));
+    message.blocks[0].runs[0].style = Run::SPOILER;
+    assert!(!card_matches(&s, &message, "example.org"));
 }
 
 #[test]
