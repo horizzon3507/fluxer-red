@@ -323,3 +323,20 @@ fn a_status_ends_at_its_time() {
         assert_eq!(rt.state.status(), Some(now));
     }
 }
+
+#[test]
+fn exact_control_names_find_their_settings_tab() {
+    for (query, tab) in [
+        ("Tamanho da fonte do chat", Tab::Look),
+        ("Ativar notificações no computador", Tab::Notices),
+        ("Nível de notificação", Tab::Community),
+        ("Status personalizado", Tab::Profile),
+        ("Tema base", Tab::Themes),
+    ] {
+        let mut rt = scene("settings-profile", (1080., 720.));
+        press(&mut rt, "settings-search");
+        write(&mut rt, query);
+        let key = format!("settings-tabs-{}", tab as usize);
+        assert!(rt.find(&key).is_some(), "{query}");
+    }
+}

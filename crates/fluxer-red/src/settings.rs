@@ -335,23 +335,23 @@ fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
         .child(col().w_full().pb(10.).child(search));
     let query = s.settings.search.text.trim().to_lowercase();
     let mut found =
-        "perfil editar seu perfil status nome pronomes sobre biografia".contains(&query);
+        "tipo de perfil | editar seu perfil | personalização do perfil | status personalizado | nome de exibição | pronomes | sobre | biografia".contains(&query);
     if found {
         nav = nav.child(profile::shortcut(s, current == Tab::Profile, k));
     }
     let groups = [
         (
             "Sua conta",
-            [(Tab::Community, "apelido canal silenciar notificações")].as_slice(),
+            [(Tab::Community, "apelido na comunidade | canal ou categoria | silenciar | notificações | nível de notificação | todas as mensagens | apenas menções | nada")].as_slice(),
         ),
         (
             "Configurações do aplicativo",
             [
-                (Tab::Look, "fonte mensagens espaço modo de exibição"),
+                (Tab::Look, "tamanho da fonte do chat | modo de exibição de mensagens | espaço | tema | confortável | denso"),
                 (Tab::Themes, "tema base escuro claro sistema"),
                 (
                     Tab::Notices,
-                    "avisos mensagens notificações prévia computador",
+                    "avisos | geral | mensagens | ativar notificações no computador | prévia da mensagem",
                 ),
             ]
             .as_slice(),
