@@ -76,6 +76,7 @@ pub enum Event {
 /// What the work off the UI thread reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
+    DiscoveryEnabled(bool),
     NothingSaved,
     Unconfirmed,
     Code {
@@ -189,7 +190,8 @@ impl Session {
                 problem: Some(problem),
             },
             // These only come once signed in.
-            Answer::Live(_)
+            Answer::DiscoveryEnabled(_)
+            | Answer::Live(_)
             | Answer::Members(_)
             | Answer::RefreshFavorites
             | Answer::FavoriteChannels(_)

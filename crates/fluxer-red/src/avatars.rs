@@ -72,16 +72,28 @@ impl Avatars {
         self.order.clear();
     }
 
+    fn prioritize(&mut self, wanted: &[Asset]) {
+        let visible: HashSet<_> = wanted.iter().collect();
+        self.order.retain(|asset| !visible.contains(asset));
+        self.order.extend(wanted.iter().rev().cloned());
+    }
+
     fn trim(&mut self) {
-        while self.all.len() > MAX_COUNT || self.bytes() > MAX_BYTES {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
-            };
-            if matches!(self.all.get(&oldest), Some(Slot::Loading)) {
-                self.order.push_back(oldest);
+        loop {
+            let over_bytes = self.bytes() > MAX_BYTES;
+            if !over_bytes && self.all.len() <= MAX_COUNT {
                 break;
             }
-            self.all.remove(&oldest);
+            let Some(index) = self.order.iter().position(|key| match self.all.get(key) {
+                Some(Slot::Loading) => false,
+                Some(Slot::Ready(..)) => true,
+                _ => !over_bytes,
+            }) else {
+                break;
+            };
+            if let Some(oldest) = self.order.remove(index) {
+                self.all.remove(&oldest);
+            }
         }
     }
 
@@ -99,6 +111,10 @@ impl Avatars {
 impl State {
     /// Queues downloads for community icons and avatars currently reachable on the screen.
     pub fn show_avatars(&mut self) {
+        self.queue_avatars(true);
+    }
+
+    fn queue_avatars(&mut self, enqueue_missing: bool) {
         let wanted = self.needed_assets();
         let Some(service) = &self.service else {
             return;
@@ -106,10 +122,15 @@ impl State {
         if !matches!(self.session, Session::SignedIn { .. }) {
             return;
         }
+        if enqueue_missing {
+            self.avatars.prioritize(&wanted);
+        }
         for asset in wanted {
-            if !self.avatars.all.contains_key(&asset) {
-                self.avatars.order.push_back(asset.clone());
-                self.avatars.all.insert(asset.clone(), Slot::Waiting);
+            if enqueue_missing {
+                self.avatars
+                    .all
+                    .entry(asset.clone())
+                    .or_insert(Slot::Waiting);
             }
             if matches!(self.avatars.all.get(&asset), Some(Slot::Waiting))
                 && self.avatars.busy < LINES
@@ -134,7 +155,8 @@ impl State {
             };
         }
         self.avatars.trim();
-        self.show_avatars();
+        // Drain the pending batch without re-enqueuing images evicted by this download.
+        self.queue_avatars(false);
     }
 
     /// Display role color (`0xRRGGBB`) for `user_id` in the open community, or `0` for none.
@@ -177,6 +199,9 @@ impl State {
             if let Some(asset) = card.banner_asset() {
                 push(asset);
             }
+        }
+        if self.home.exploring {
+            self.discovery.assets().for_each(&mut push);
         }
         let open_community = self.directory().and_then(|d| self.home.community(d));
         if let Some(community) = open_community
@@ -472,6 +497,22 @@ mod tests {
         }
         // Colors that already meet contrast keep their exact RGB.
         assert_eq!(role_color(0xE06C75, &dark), Color::srgb(0xE06C75));
+    }
+
+    #[test]
+    fn current_avatar_survives_previous_search_eviction() {
+        let mut cache = Avatars::default();
+        let asset = |i: usize| Asset::Avatar {
+            user: i.to_string(),
+            hash: "h".into(),
+        };
+        for i in 0..MAX_COUNT {
+            cache.put(asset(i), sample_image([1; 3], [2; 3]));
+        }
+        cache.prioritize(&[asset(0)]);
+        cache.put(asset(MAX_COUNT), sample_image([1; 3], [2; 3]));
+        assert!(cache.get(&asset(0)).is_some());
+        assert!(cache.get(&asset(1)).is_none());
     }
 
     #[test]

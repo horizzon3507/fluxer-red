@@ -41,6 +41,7 @@ const TILE: f32 = 44.0;
 
 /// What is on the screen. It can name places that are gone, which count as nothing.
 pub struct Home {
+    pub exploring: bool,
     /// The open community, or `None` for direct messages.
     community: Option<String>,
     /// The channel last open in each community, with direct messages under `None`.
@@ -53,6 +54,7 @@ pub struct Home {
 impl Home {
     pub fn new() -> Self {
         Self {
+            exploring: false,
             stars: Default::default(),
             community: None,
             channels: HashMap::new(),
@@ -63,6 +65,7 @@ impl Home {
 
     /// Forgets where one account was, for the next one.
     pub fn forget(&mut self) {
+        self.exploring = false;
         self.community = None;
         self.stars = Default::default();
         self.channels.clear();
@@ -70,16 +73,24 @@ impl Home {
     }
 
     pub fn go_to(&mut self, community: Option<String>) {
+        self.exploring = false;
         self.stars.active = false;
         self.community = community;
     }
 
     /// Opens a channel of the community on the screen, which isn't the chosen one if that is gone.
     pub fn open(&mut self, community: Option<String>, channel: String) {
+        self.exploring = false;
         self.stars.active = false;
         self.channels.insert(community.clone(), channel);
         self.community = community;
         // In a narrow window the list floats over the page.
+        self.pane.end_peek();
+    }
+
+    pub fn explore(&mut self) {
+        self.stars.active = false;
+        self.exploring = true;
         self.pane.end_peek();
     }
 
@@ -88,6 +99,9 @@ impl Home {
     }
 
     pub fn community<'a>(&self, directory: &'a Directory) -> Option<&'a Community> {
+        if self.exploring {
+            return None;
+        }
         if self.stars.active {
             let id = self.stars.selected.as_ref()?;
             return directory
@@ -100,6 +114,9 @@ impl Home {
     }
 
     pub fn channel<'a>(&self, directory: &'a Directory) -> Option<&'a Channel> {
+        if self.exploring {
+            return None;
+        }
         if self.stars.active {
             return chat::find_channel(directory, self.stars.selected.as_deref()?)
                 .map(|(_, ch)| ch);
@@ -121,9 +138,10 @@ pub fn view(
 ) -> El {
     let community = s.home.community(directory);
     let channel = s.home.channel(directory);
+    let exploring = s.home.exploring;
     let starred = s.home.stars.active;
     let welcome = starred && channel.is_none();
-    let friends_open = !starred && community.is_none() && s.social.friends_open;
+    let friends_open = !exploring && !starred && community.is_none() && s.social.friends_open;
     let window = cx.window_width();
     let mut sidebar = s.home.pane;
     let mut members = s.people.pane;
@@ -153,7 +171,9 @@ pub fn view(
                         .grow(1.0)
                         .min_w(0.0)
                         .h_full()
-                        .child(if starred {
+                        .child(if exploring {
+                            crate::discovery::sidebar(k)
+                        } else if starred {
                             stars::sidebar(
                                 s,
                                 directory,
@@ -235,7 +255,15 @@ pub fn view(
                 .children(trailing),
         );
     }
-    let page = if welcome {
+    let page = if exploring {
+        let overlay = !sidebar.is_open() || width < PAGE_MIN;
+        let inset = if overlay {
+            cx.titlebar_inset() + 52.
+        } else {
+            16.
+        };
+        crate::discovery::page(s, if overlay { window } else { width }, window, k, inset)
+    } else if welcome {
         stars::welcome(s, k)
     } else if s.people_cover() && !friends_open && !s.search.open {
         people::view(s, k)
@@ -268,10 +296,10 @@ pub fn view(
         page
     };
     let mut split = SplitView::new(page);
-    if !friends_open && !welcome {
+    if !friends_open && !welcome && !exploring {
         split = split.toolbar(toolbar);
     }
-    if listed && !friends_open && !s.people_cover() && !s.search.open {
+    if listed && !friends_open && !exploring && !s.people_cover() && !s.search.open {
         split = split.inspector(
             &members,
             |s: &mut State| &mut s.people.pane,
@@ -322,6 +350,8 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
     let mut h = DefaultHasher::new();
     k.dark.hash(&mut h);
     s.prefs.now.hash(&mut h);
+    s.home.exploring.hash(&mut h);
+    s.discovery.disabled.hash(&mut h);
     let starred = s.home.stars.active;
     starred.hash(&mut h);
     open.map(|c| c.id.as_str()).hash(&mut h);
@@ -340,7 +370,7 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
         let direct = tile(
             "direct",
             "Mensagens diretas",
-            !starred && open.is_none(),
+            !starred && !s.home.exploring && open.is_none(),
             true,
             s.unread(&directory.direct),
             None,
@@ -397,6 +427,9 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
             .children((!s.prefs.now.hide_favorites).then(|| stars::button(starred, k)))
             .child(row().w(32.).h(1.).fill(k.c.border_base))
             .children(tiles)
+            .children(
+                (!s.discovery.disabled).then(|| crate::discovery::button(s.home.exploring, k)),
+            )
             .child(join_invite)
     })
 }
