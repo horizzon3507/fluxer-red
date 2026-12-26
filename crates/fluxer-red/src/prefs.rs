@@ -87,6 +87,7 @@ pub struct Prefs {
     pub show_send_button: bool,
     /// Whether new messages make notifications on this computer.
     pub notify: bool,
+    pub hide_favorites: bool,
     /// Whether notifications have the text of the message.
     pub preview: bool,
 }
@@ -99,6 +100,7 @@ impl Default for Prefs {
             density: Density::default(),
             show_send_button: false,
             notify: true,
+            hide_favorites: false,
             preview: true,
         }
     }
