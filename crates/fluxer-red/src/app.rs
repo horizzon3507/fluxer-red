@@ -899,7 +899,9 @@ mod tests {
     #[test]
     fn login_switches_between_mobile_stacked_and_split_layouts() {
         let mut rt = runtime(State::new());
-        assert!(rt.presented("surface").is_none());
+        assert!(rt.presented("brand").is_none());
+        rt.key(KeyEvent::from(Key::Tab));
+        rt.frame(0.);
         assert_eq!(rt.presented("card").unwrap().0[2], 312.);
         for (width, expected) in [(720., 512.), (1100., 800.)] {
             rt.set_viewport((width, 720.), 2.);
@@ -917,6 +919,9 @@ mod tests {
                 assert!(brand_x < x + 288. && button_x > x + 288.);
             }
         }
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.frame(0.);
+        assert!(matches!(rt.state.session, Session::Starting { .. }));
     }
 
     #[test]

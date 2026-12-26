@@ -16,7 +16,12 @@ pub fn view(s: &State, k: &Kit, width: f32, height: f32) -> El {
     } else {
         430.
     };
-    let form = form(s, k, form_width);
+    // Keep the focus path window/surface/panel/card stable across resizes.
+    let form = col()
+        .key("panel")
+        .w(if split { 510. } else { form_width })
+        .center()
+        .child(form(s, k, form_width));
     let ink = if k.dark {
         Color::srgb(0xf4f4f6)
     } else {
@@ -24,12 +29,16 @@ pub fn view(s: &State, k: &Kit, width: f32, height: f32) -> El {
     };
     let window = sky(width, height, k.dark);
     if mobile {
-        return window
-            .items_center()
-            .py(32.)
-            .gap(32.)
-            .child(wordmark(32., ink))
-            .child(form);
+        return window.child(
+            col()
+                .key("surface")
+                .w_full()
+                .items_center()
+                .py(32.)
+                .gap(32.)
+                .child(wordmark(32., ink))
+                .child(form),
+        );
     }
     let border = ink.alpha(if k.dark { 0.08 } else { 0.15 });
     let card = if split {
@@ -46,7 +55,7 @@ pub fn view(s: &State, k: &Kit, width: f32, height: f32) -> El {
                     .child(wordmark(32., ink)),
             )
             .child(el().size(1., 446.).fill(k.c.text_muted.alpha(0.15)))
-            .child(col().w(510.).center().child(form))
+            .child(form)
     } else {
         col()
             .w(512.)
