@@ -341,10 +341,10 @@ impl State {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.press_on_return();
     let prefs = s.prefs.now;
-    let k = crate::theme::kit(prefs.theme.is_dark(cx.system_dark()), prefs.font.scale());
     if let Session::SignedIn { account, link, .. } = &s.session
         && let Link::Live(directory) | Link::Lost(directory) = link
     {
+        let k = crate::theme::kit(prefs.theme.is_dark(cx.system_dark()), prefs.font.scale());
         let online = matches!(link, Link::Live(_));
         let page = home::view(s, account, directory, online, &k, cx);
         let mut layer = Vec::new();
@@ -358,7 +358,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         social::overlays(s, &k, &mut layer);
         return rune_kit::root(page, layer);
     }
-    login::view(s, &k)
+    // Fluxer defaults to dark before login, even on a light desktop.
+    let k = crate::theme::kit(prefs.theme.is_dark(true), prefs.font.scale());
+    login::view(s, &k, cx.window_width(), cx.window_height())
 }
 
 fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
@@ -897,6 +899,34 @@ mod tests {
         for _ in 0..5 {
             rt.frame(1.0 / 60.0);
         }
+    }
+
+    #[test]
+    fn login_switches_between_mobile_stacked_and_split_layouts() {
+        let mut rt = runtime(State::new());
+        assert!(rt.presented("brand").is_none());
+        rt.key(KeyEvent::from(Key::Tab));
+        rt.frame(0.);
+        assert_eq!(rt.presented("card").unwrap().0[2], 312.);
+        for (width, expected) in [(720., 512.), (1100., 800.)] {
+            rt.set_viewport((width, 720.), 2.);
+            rt.frame(0.);
+            rt.frame(1.);
+            let ([x, _, w, _], _) = rt.presented("surface").unwrap();
+            assert_eq!(w, expected);
+            assert_eq!(x, (width - expected) / 2.);
+            let (brand_x, brand_y) = rt.find("brand").unwrap();
+            let (button_x, button_y) = rt.find("sign-in").unwrap();
+            if width == 720. {
+                assert!((brand_x - button_x).abs() < 1.);
+                assert!(brand_y < button_y);
+            } else {
+                assert!(brand_x < x + 288. && button_x > x + 288.);
+            }
+        }
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.frame(0.);
+        assert!(matches!(rt.state.session, Session::Starting { .. }));
     }
 
     #[test]
