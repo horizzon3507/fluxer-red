@@ -181,3 +181,19 @@ test "relationships follow add, update and remove events" {
     assert step3 == .Directory
     assert arranged(g.directory, g.reads).relationships.len() == 0
 }
+
+test "only direct changes to a friend's presence refresh the directory" {
+    let g = start(",\"relationships\":[{\"id\":\"2\",\"type\":1},{\"id\":\"3\",\"type\":3}],\"presences\":[{\"user\":{\"id\":\"3\"},\"status\":\"online\"},{\"user\":{\"id\":\"2\"},\"status\":\"idle\"}]")?
+    assert g.reads.relationships[0].status == "idle"
+    assert g.reads.relationships[1].status == ""
+    let same = event(mut g, "PRESENCE_UPDATE", "{\"user\":{\"id\":\"2\"},\"status\":\"idle\"}")?
+    assert same == .Event
+    let guild = event(mut g, "PRESENCE_UPDATE", "{\"guild_id\":\"10\",\"user\":{\"id\":\"2\"},\"status\":\"offline\"}")?
+    assert guild == .Event
+    let _ = event(mut g, "RELATIONSHIP_UPDATE", "{\"id\":\"2\",\"type\":1}")?
+    assert g.reads.relationships[1].status == "idle"
+    let _ = event(mut g, "RELATIONSHIP_REMOVE", "{\"id\":\"2\"}")?
+    let gone = event(mut g, "PRESENCE_UPDATE", "{\"user\":{\"id\":\"2\"},\"status\":\"online\"}")?
+    assert gone == .Event
+    assert g.reads.relationships.len() == 1
+}
