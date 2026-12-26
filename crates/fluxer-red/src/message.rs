@@ -659,6 +659,7 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
     let mut links = Vec::new();
     let mut strikes = Vec::new();
     let mut hiding = false;
+    let mut mention_gaps = Vec::new();
     let mut after_channel = false;
     for run in runs {
         // Leave room for the mention background outside its clickable range.
@@ -667,7 +668,7 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
                 && run.kind == RunKind::Plain
                 && run.text.starts_with(|ch: char| ch.is_ascii_punctuation()))
         {
-            words.push('\u{2005}');
+            mention_gaps.push(words.len());
         }
         after_channel = run.kind == RunKind::Channel && (revealed || !run.is(Run::SPOILER));
         let start = words.len();
@@ -770,6 +771,14 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
         .strikes(strikes);
     if full {
         out = out.w_full();
+    }
+    // Inline boxes leave the original message intact when selecting and copying.
+    for at in mention_gaps {
+        out = out.inline(
+            at,
+            rune::InlineBox::new(k.text_size(4.), 1.),
+            rune::el().a11y_hidden(),
+        );
     }
     for link in links {
         out = out.link(link);
