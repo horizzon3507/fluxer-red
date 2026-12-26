@@ -304,6 +304,9 @@ fn friend_presence_reaches_the_ui_on_ready_and_on_changes() {
         let friend = crate::social::relationship_of(directory, "2").unwrap();
         assert_eq!(friend.status, status);
         assert_eq!(friend.user.name, "bia");
+        if status == "online" {
+            assert_eq!(bench.next(), Answer::RefreshFavorites);
+        }
     }
 }
 
@@ -322,6 +325,7 @@ fn accepting_group_dm_friends_uses_their_last_presence_without_another_update() 
     let Answer::Live(initial) = bench.next() else {
         panic!("expected a live directory");
     };
+    assert_eq!(bench.next(), Answer::RefreshFavorites);
     assert!(
         crate::social::relationship_of(&initial, "3")
             .unwrap()
