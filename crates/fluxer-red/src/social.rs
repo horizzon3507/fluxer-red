@@ -42,6 +42,8 @@ pub enum SharePhase {
 }
 
 pub struct ShareInviteModal {
+    channel_id: String,
+    search: TextEdit,
     pub community_name: String,
     pub phase: SharePhase,
 }
@@ -119,6 +121,8 @@ impl State {
     pub fn open_share_invite(&mut self, community_name: String, channel_id: String) {
         self.copied.reset();
         self.social.share = Some(ShareInviteModal {
+            channel_id: channel_id.clone(),
+            search: TextEdit::default(),
             community_name,
             phase: SharePhase::Loading,
         });
@@ -985,6 +989,7 @@ fn invite_dialog(key: &str, title: &str, body: El, close: fn(&mut State), k: &Ki
                 .w_full()
                 .padding(16.)
                 .gap(16.)
+                .radius(8.)
                 .fill(k.c.page)
                 .child(
                     row()
@@ -1010,7 +1015,224 @@ fn invite_dialog(key: &str, title: &str, body: El, close: fn(&mut State), k: &Ki
         )
 }
 
-pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
+fn preview_dialog(s: &State, info: &InviteInfo, k: &Kit, height: f32) -> Dialog {
+    let name = if info.guild_name.is_empty() {
+        &info.code
+    } else {
+        &info.guild_name
+    };
+    let mut title = k.ty.body_medium;
+    title.size *= 1.5;
+    title.line_height *= 1.5;
+    let mut counts = row().gap(16.).items_center();
+    for (count, label, color) in [
+        (info.online_count, "online", k.c.success.icon),
+        (info.member_count, "membros", k.c.text_faint),
+    ] {
+        if let Some(n) = count {
+            counts = counts.child(
+                row()
+                    .gap(4.)
+                    .items_center()
+                    .child(row().size(10., 10.).radius(5.).fill(color))
+                    .child(
+                        text(format!("{n} {label}"))
+                            .font(k.ty.ui)
+                            .color(k.c.text_muted),
+                    ),
+            );
+        }
+    }
+    let mut card = col()
+        .key("invite-preview")
+        .w_full()
+        .max_w(560.)
+        .radius(16.)
+        .items_center()
+        .padding(32.)
+        .gap(10.)
+        .fill(k.c.bg_base.mix(brand(), 0.09))
+        .child(avatars::face(s, None, name, 80., k))
+        .child(
+            text("Você foi convidado(a) para entrar")
+                .font(k.ty.ui)
+                .color(k.c.text_base),
+        )
+        .child(text(name.clone()).font(title).color(k.c.text_base).wrap())
+        .child(counts);
+    if let Some(channel) = info.channel_name.as_deref().filter(|v| !v.is_empty()) {
+        card = card.child(
+            text(format!("#{channel}"))
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .truncate(),
+        );
+    }
+    card = card
+        .child(
+            primary("Entrar na comunidade", k)
+                .key("invite-join")
+                .on_press(State::join_invite),
+        )
+        .child(
+            control("Editar link", k)
+                .key("invite-edit")
+                .h(30.)
+                .px(8.)
+                .child(text("Editar link").font(k.ty.ui).color(k.c.text_base))
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    if let Some(m) = &mut s.social.invite {
+                        m.phase = InvitePhase::Idle;
+                    }
+                    tx.focus_when_shown("invite-input", true);
+                }),
+        );
+    Dialog::new("invite-dialog", "Entrar na comunidade")
+        .width(800.)
+        .fit()
+        .header(false)
+        .body_padded(false)
+        .open(true)
+        .on_close(State::close_invite_modal)
+        .child(
+            col()
+                .key("invite-body")
+                .w_full()
+                .min_h((height - 120.).clamp(360., 780.))
+                .padding(12.)
+                .radius(16.)
+                .fill(brand())
+                .child(
+                    row().w_full().justify_end().child(
+                        control("Fechar", k)
+                            .key("invite-cancel")
+                            .size(40., 40.)
+                            .radius(20.)
+                            .fill(k.c.bg_base)
+                            .child(icon(&icons::X, 24.).color(k.c.text_base))
+                            .on_press(State::close_invite_modal),
+                    ),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .grow(1.)
+                        .justify_center()
+                        .items_center()
+                        .pb(40.)
+                        .child(card),
+                ),
+        )
+}
+
+fn invite_recipients(s: &State, modal: &ShareInviteModal, link: &str, k: &Kit, height: f32) -> El {
+    let mut content = col().w_full().gap(16.);
+    if let Some((_, channel)) = s
+        .directory()
+        .and_then(|d| crate::chat::find_channel(d, &modal.channel_id))
+    {
+        content = content.child(
+            text(format!(
+                "Os destinatários serão direcionados para #{}",
+                channel.name
+            ))
+            .font(k.ty.ui)
+            .color(k.c.text_muted)
+            .truncate(),
+        );
+    }
+    let query = modal.search.text.trim().to_lowercase();
+    let mut list = col()
+        .w_full()
+        .h((height - 420.).clamp(96., 410.))
+        .scroll(ScrollSpec::default());
+    let mut found = false;
+    for rel in s
+        .directory()
+        .into_iter()
+        .flat_map(|d| &d.relationships)
+        .filter(|r| r.kind == Relationship::FRIEND && r.user.name.to_lowercase().contains(&query))
+    {
+        let user = rel.id.clone();
+        let url = link.to_owned();
+        found = true;
+        list = list.child(
+            row()
+                .key(format!("recipient-{user}"))
+                .w_full()
+                .h(52.)
+                .items_center()
+                .gap(8.)
+                .child(avatars::face(
+                    s,
+                    avatars::person_asset(&rel.user),
+                    &rel.user.name,
+                    32.,
+                    k,
+                ))
+                .child(
+                    text(rel.user.name.clone())
+                        .font(k.ty.body_medium)
+                        .color(k.c.text_base)
+                        .grow(1.)
+                        .min_w(0.)
+                        .truncate(),
+                )
+                .child(
+                    primary("Copiar e abrir DM", k)
+                        .key(format!("invite-dm-{user}"))
+                        .on_press(move |s: &mut State, tx: &mut Tx| {
+                            tx.copy(url.clone());
+                            s.close_share_invite();
+                            s.start_dm(user.clone(), tx);
+                        }),
+                ),
+        );
+    }
+    if !found {
+        list = list.child(
+            col()
+                .key("no-recipient")
+                .w_full()
+                .items_center()
+                .py(32.)
+                .child(
+                    text("Nenhum amigo encontrado")
+                        .font(k.ty.body_medium)
+                        .color(k.c.text_base),
+                ),
+        );
+    }
+    content
+        .child(
+            input_shell(k)
+                .fill(k.c.layer_02)
+                .child(icon(&crate::glyphs::MAGNIFYING_GLASS, 20.).color(k.c.text_muted))
+                .child(
+                    TextArea::new(&modal.search)
+                        .plain()
+                        .label("Pesquisar amigos")
+                        .placeholder("Pesquisar amigos")
+                        .width(None)
+                        .auto_grow(1, 1)
+                        .on_edit_opt(|s: &mut State| s.social.share.as_mut().map(|m| &mut m.search))
+                        .build(&input_kit(k))
+                        .grow(1.)
+                        .min_w(0.)
+                        .key("invite-search"),
+                ),
+        )
+        .child(list)
+        .child(row().w_full().h(1.).fill(k.c.border_base))
+        .child(
+            text("Ou envie um link de convite para um amigo:")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base)
+                .wrap(),
+        )
+}
+
+pub fn overlays(s: &State, k: &Kit, height: f32, layer: &mut Vec<El>) {
     if s.social.friends_open
         && let Some(id) = s.social.menu.clone()
     {
@@ -1101,48 +1323,8 @@ pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 );
             }
             InvitePhase::Ready(info) => {
-                let mut counts = Vec::new();
-                if let Some(online) = info.online_count {
-                    counts.push(format!("{online} online"));
-                }
-                if let Some(total) = info.member_count {
-                    counts.push(format!("{total} membros"));
-                }
-                let mut card = col()
-                    .key("invite-preview")
-                    .w_full()
-                    .padding(12.0)
-                    .gap(4.0)
-                    .radius(k.radius.sm)
-                    .fill(k.c.bg_base)
-                    .border(1.0, k.c.border_base)
-                    .child(
-                        text(if info.guild_name.is_empty() {
-                            info.code.clone()
-                        } else {
-                            info.guild_name.clone()
-                        })
-                        .font(k.ty.body_medium)
-                        .color(k.c.text_base)
-                        .wrap(),
-                    );
-                if let Some(ch) = &info.channel_name
-                    && !ch.is_empty()
-                {
-                    card = card.child(
-                        text(format!("Canal #{ch}"))
-                            .font(k.ty.small)
-                            .color(k.c.text_muted),
-                    );
-                }
-                if !counts.is_empty() {
-                    card = card.child(
-                        text(counts.join(" · "))
-                            .font(k.ty.small)
-                            .color(k.c.text_muted),
-                    );
-                }
-                body = body.child(card);
+                preview_dialog(s, info, k, height).build(k, layer);
+                return;
             }
         }
 
@@ -1174,11 +1356,7 @@ pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .build(k, layer);
     }
     if let Some(modal) = &s.social.share {
-        let mut body = col().key("share-invite-body").w_full().gap(4.).child(
-            text("Link de convite")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        );
+        let mut body = col().key("share-invite-body").w_full().gap(10.);
         match &modal.phase {
             SharePhase::Loading => {
                 body = body.child(
@@ -1199,36 +1377,38 @@ pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
             }
             SharePhase::Ready(url) => {
                 let link = url.clone();
-                body = body.child(
-                    input_shell(k)
-                        .fill(k.c.bg_base)
-                        .key("share-invite-link")
-                        .child(
-                            text(url.clone())
-                                .font(k.ty.ui)
-                                .color(k.c.text_base)
-                                .grow(1.)
-                                .min_w(0.)
-                                .truncate(),
-                        )
-                        .child(
-                            primary(
-                                if s.copied.is_copied() {
-                                    "Copiado"
-                                } else {
-                                    "Copiar"
-                                },
-                                k,
+                body = body
+                    .child(invite_recipients(s, modal, url, k, height))
+                    .child(
+                        input_shell(k)
+                            .fill(k.c.layer_02)
+                            .key("share-invite-link")
+                            .child(
+                                text(url.clone())
+                                    .font(k.ty.ui)
+                                    .color(k.c.text_base)
+                                    .grow(1.)
+                                    .min_w(0.)
+                                    .truncate(),
                             )
-                            .key("share-invite-copy")
-                            .on_press(
-                                move |s: &mut State, tx: &mut Tx| {
-                                    tx.copy(link.clone());
-                                    s.copied.trigger_tx(CopyButton::DEFAULT_DURATION, tx);
-                                },
+                            .child(
+                                primary(
+                                    if s.copied.is_copied() {
+                                        "Copiado"
+                                    } else {
+                                        "Copiar"
+                                    },
+                                    k,
+                                )
+                                .key("share-invite-copy")
+                                .on_press(
+                                    move |s: &mut State, tx: &mut Tx| {
+                                        tx.copy(link.clone());
+                                        s.copied.trigger_tx(CopyButton::DEFAULT_DURATION, tx);
+                                    },
+                                ),
                             ),
-                        ),
-                );
+                    );
             }
         }
         invite_dialog(
@@ -1433,7 +1613,9 @@ mod tests {
         rt.update(|s, _| {
             s.on_invite_created("1", Ok("https://fluxer.com/invite/fluxer-mock".into()));
         });
-        rt.frame(1.0 / 60.0);
+        for _ in 0..30 {
+            rt.frame(1.0 / 60.0);
+        }
         assert!(rt.find("share-invite-link").is_some());
         press(&mut rt, "share-invite-copy");
         assert!(rt.state.copied.is_copied());
@@ -1442,6 +1624,21 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(rt.state.social.share.is_none());
         assert!(!rt.state.social.friends_open);
+    }
+
+    #[test]
+    fn share_search_filters_friends_and_opens_dm_without_sending() {
+        let mut rt = scene("share-invite");
+        assert!(rt.find("invite-dm-2").is_some());
+        assert!(rt.find("invite-dm-3").is_none());
+        rt.update(|s, _| s.social.share.as_mut().unwrap().search = TextEdit::new("missing"));
+        rt.frame(1. / 60.);
+        assert!(rt.find("no-recipient").is_some());
+        rt.update(|s, _| s.social.share.as_mut().unwrap().search = TextEdit::new("BIA"));
+        rt.frame(1. / 60.);
+        press(&mut rt, "invite-dm-2");
+        assert!(rt.state.social.share.is_none());
+        assert_eq!(rt.state.chat.as_ref().unwrap().channel, "200");
     }
 
     #[test]
