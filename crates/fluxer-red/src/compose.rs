@@ -1,6 +1,7 @@
 //! Writing: the field below the messages, what is on its way, and the actions of a message.
 
 mod attach;
+mod emoji;
 pub mod expressions;
 mod reactions;
 mod sending;
@@ -14,7 +15,7 @@ use fluxer_red_net::{
 };
 use jiff::Timestamp;
 pub use reactions::{
-    open_reactors as sample_reactors, sample as sample_reactions, view as reactions,
+    emoji_panel, open_reactors as sample_reactors, sample as sample_reactions, view as reactions,
 };
 use rune::{Color, El, Icon, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{
@@ -45,7 +46,6 @@ pub struct Desk {
     channels: HashMap<String, Compose>,
     /// The message with its actions open.
     menu: Option<String>,
-    emoji_menu: bool,
     pub expressions: expressions::Picker,
     attachment_menu: bool,
     deletion: Option<Deletion>,
@@ -140,7 +140,6 @@ enum Refusal {
 impl Desk {
     pub fn open(&mut self, channel: &str) {
         self.menu = None;
-        self.emoji_menu = false;
         self.expressions.close();
         self.attachment_menu = false;
         self.deletion = None;
@@ -741,7 +740,7 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
     } else {
         "Enviar"
     };
-    let suggestions = crate::autocomplete::view(s, k);
+    let suggestions = crate::autocomplete::view(s, k, !compose.files.is_empty());
     out = out.children(attach::view(compose, s.desk.over, suggestions.is_none(), k));
     out = out.children(suggestions);
     let ready = compose.is_ready();
@@ -791,18 +790,7 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
                 .items_center()
                 .children(clip)
                 .child(col().grow(1.0).min_w(0.0).child(field))
-                .children(compose.edit.is_none().then(|| expressions::buttons(s, k)))
-                .child(
-                    Menu::new("compose-emojis")
-                        .open(s.desk.emoji_menu)
-                        .trigger(
-                            crate::glyphs::button(&crate::glyphs::SMILEY_FILL, "Inserir emoji", k)
-                                .on_press(|s: &mut State| s.desk.emoji_menu = !s.desk.emoji_menu)
-                                .build(k)
-                                .key("insert-emoji"),
-                        )
-                        .build_trigger(k),
-                )
+                .child(expressions::buttons(s, k, compose.edit.is_some()))
                 .children(ready.then(|| {
                     crate::glyphs::button(&crate::glyphs::PAPER_PLANE_TILT, action, k)
                         .on_press(|s: &mut State, tx: &mut Tx| {
@@ -976,48 +964,7 @@ pub fn actions(s: &State, message: &Message, k: &Kit) -> El {
 pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
     if s.desk.attachment_menu && s.can_write() && s.compose_ref().is_some_and(|c| c.edit.is_none())
     {
-        let mut menu = Menu::new("attachments")
-            .open(true)
-            .on_close(|s: &mut State| s.desk.attachment_menu = false);
-        for (label, key, glyph, images) in [
-            ("Enviar arquivo", "upload-file", &attach::FILE_FILL, false),
-            (
-                "Anexar imagens",
-                "upload-image",
-                &crate::glyphs::IMAGE_SQUARE,
-                true,
-            ),
-        ] {
-            menu = menu.item(MenuItem::new(label).key(key).icon(glyph).on_select_tx(
-                move |s: &mut State, tx: &mut Tx| {
-                    s.desk.attachment_menu = false;
-                    State::choose_files(tx, images);
-                },
-            ));
-        }
-        menu.build_overlay(k, layer);
-    }
-    if s.desk.emoji_menu && (s.can_write() || s.compose_ref().is_some_and(|c| c.edit.is_some())) {
-        let mut menu = Menu::new("compose-emojis")
-            .open(true)
-            .on_close(|s: &mut State| s.desk.emoji_menu = false);
-        let mut seen = std::collections::HashSet::new();
-        for &(name, glyph) in crate::autocomplete::EMOJIS {
-            if seen.insert(glyph) {
-                menu = menu.item(
-                    MenuItem::new(format!("{glyph}  {name}"))
-                        .key(format!("insert-{name}"))
-                        .on_select_tx(move |s: &mut State, tx: &mut Tx| {
-                            s.desk.emoji_menu = false;
-                            if let Some(c) = s.compose() {
-                                c.text.insert_user(glyph);
-                            }
-                            tx.focus(FIELD, false);
-                        }),
-                );
-            }
-        }
-        menu.build_overlay(k, layer);
+        attach::menu(k, layer);
     }
     if let Some(message) = s.desk.menu.as_ref().and_then(|id| s.message(id)) {
         let id = || message.id.clone();

@@ -8,6 +8,7 @@ pub struct MemberRow {
     pub id: str
     /// Empty if the server never said it.
     pub name: str
+    pub tag: str
     /// `online`, `idle`, `dnd` or `offline`. Empty for a heading.
     pub status: str
     /// How many people a heading has under it.
@@ -96,6 +97,8 @@ pub fn update_members(mut list: Members, communities: Vec<Community>, frame: str
 
 priv fn read_item(item: Item, communities: Vec<Community>, community: str) -> MemberRow {
     if item.member is Some(member) {
+        let username = member.user.username ?? ""
+        let discriminator = member.user.discriminator ?? ""
         let who = person(member.user)
         let nick = member.nick ?? ""
         let status = "offline"
@@ -106,6 +109,7 @@ priv fn read_item(item: Item, communities: Vec<Community>, community: str) -> Me
         }
         return MemberRow {
             id: who.id.clone()
+            tag: if username != "" && discriminator != "" { "${username}#${discriminator}" } else { username.clone() }
             name: if nick != "" { nick.clone() } else { who.name.clone() }
             status: status
             count: 0
@@ -126,5 +130,5 @@ priv fn read_item(item: Item, communities: Vec<Community>, community: str) -> Me
             if title.id == id { name = title.name.clone() }
         }
     }
-    MemberRow { id: id, name: name, status: "", count: count, avatar: "", guild_avatar: "", color: 0 }
+    MemberRow { tag: "", id: id, name: name, status: "", count: count, avatar: "", guild_avatar: "", color: 0 }
 }

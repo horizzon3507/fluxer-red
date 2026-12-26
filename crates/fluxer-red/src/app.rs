@@ -771,6 +771,7 @@ fn directory() -> Directory {
         unread: false,
         mentions: 0,
         can_write: true,
+        can_mention_everyone: false,
         can_delete: false,
         can_pin: false,
     };

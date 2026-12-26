@@ -8,7 +8,7 @@ use rune_kit::Kit;
 use crate::{app::State, avatars, message::display_name};
 use fluxer_red_net::Asset;
 
-const MAX_ITEMS: usize = 6;
+const MAX_ITEMS: usize = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TriggerKind {
@@ -32,6 +32,8 @@ pub struct Trigger {
 pub struct Candidate {
     pub label: String,
     avatar: Option<Asset>,
+    status: String,
+    detail: String,
     pub insert: String,
 }
 
@@ -130,10 +132,21 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
                 if id.is_empty() || name.is_empty() || !seen.insert(id.to_owned()) {
                     return;
                 }
-                if q.is_empty() || name.to_lowercase().contains(&q) {
+                let member = s
+                    .people
+                    .rows()
+                    .iter()
+                    .find(|m| !m.status.is_empty() && m.id == id);
+                let tag = member.map_or("", |m| m.tag.as_str());
+                if q.is_empty()
+                    || name.to_lowercase().contains(&q)
+                    || tag.to_lowercase().contains(&q)
+                {
                     out.push(Candidate {
                         label: name.to_owned(),
                         avatar,
+                        status: member.map_or_else(String::new, |m| m.status.clone()),
+                        detail: tag.to_string(),
                         insert: format!("<@{id}> "),
                     });
                 }
@@ -165,6 +178,32 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
                     }
                 }
             }
+            if !guild.is_empty() && s.open_channel().is_some_and(|ch| ch.can_mention_everyone) {
+                let broadcasts = [
+                    (
+                        "@everyone",
+                        "Notificar todos que têm permissão para ver este canal.",
+                    ),
+                    (
+                        "@here",
+                        "Notificar todos online com permissão para ver este canal.",
+                    ),
+                ];
+                let mut extra = Vec::new();
+                for (label, detail) in broadcasts {
+                    if label.contains(&q) {
+                        extra.push(Candidate {
+                            label: label.into(),
+                            insert: format!("{label} "),
+                            avatar: None,
+                            status: String::new(),
+                            detail: detail.into(),
+                        });
+                    }
+                }
+                out.truncate(MAX_ITEMS - extra.len());
+                out.extend(extra);
+            }
         }
         TriggerKind::Channel => {
             if let Some(directory) = s.directory()
@@ -178,6 +217,8 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
                         out.push(Candidate {
                             label: ch.name.clone(),
                             avatar: None,
+                            detail: String::new(),
+                            status: String::new(),
                             insert: format!("<#{}> ", ch.id),
                         });
                     }
@@ -191,6 +232,8 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
                     out.push(Candidate {
                         label: format!(":{name}:"),
                         avatar: None,
+                        detail: String::new(),
+                        status: String::new(),
                         insert: format!("{glyph} "),
                     });
                 }
@@ -263,9 +306,14 @@ impl State {
 }
 
 /// Renders the inline autocomplete popup right above the compose box when active.
-pub fn view(s: &State, k: &Kit) -> Option<El> {
+pub fn view(s: &State, k: &Kit, compact: bool) -> Option<El> {
     let (trigger, list) = candidates(s)?;
     let selected = s.autocomplete.selected.min(list.len() - 1);
+    let surface = if k.dark {
+        k.c.bg_deep
+    } else {
+        rune::Color::srgb(0xfbfbfc)
+    };
     let mut box_el = col()
         .key("autocomplete")
         .role("listbox")
@@ -281,7 +329,7 @@ pub fn view(s: &State, k: &Kit) -> Option<El> {
             color: rune::Color::srgb(0).alpha(0.24),
             ..Default::default()
         })
-        .fill(k.c.bg_deep)
+        .fill(surface)
         .border(1.0, k.c.border_base)
         .child(
             text(match trigger.kind {
@@ -304,7 +352,27 @@ pub fn view(s: &State, k: &Kit) -> Option<El> {
         let trig = trigger.clone();
         let insert = item.insert.clone();
         let leading = match trigger.kind {
-            TriggerKind::Member => avatars::face(s, item.avatar.clone(), &item.label, 24., k),
+            TriggerKind::Member => {
+                let mut face = avatars::face(s, item.avatar.clone(), &item.label, 24., k);
+                if !item.status.is_empty() {
+                    let color = match item.status.as_str() {
+                        "online" => k.c.success.icon,
+                        "idle" => rune::Color::srgb(0xffb000),
+                        "dnd" => k.c.danger.icon,
+                        _ => k.c.text_faint,
+                    };
+                    face = face.child(
+                        row()
+                            .size(11., 11.)
+                            .radius(6.)
+                            .border(2., surface)
+                            .fill(color)
+                            .pin(None, None, Some(-1.), Some(-1.))
+                            .a11y_hidden(),
+                    );
+                }
+                face
+            }
             TriggerKind::Channel => rune::icon(&crate::glyphs::HASH, 16.).color(k.c.text_muted),
             TriggerKind::Emoji => text(item.insert.trim().to_owned()).font(k.ty.body).w(24.),
         };
@@ -314,18 +382,27 @@ pub fn view(s: &State, k: &Kit) -> Option<El> {
             .a11y_selected(active)
             .label(item.label.clone())
             .w_full()
-            .padding(8.)
+            .px(6.)
+            .py(if compact { 2. } else { 6. })
             .gap(8.)
             .items_center()
             .radius(8.)
-            .child(leading)
+            .children((!item.insert.starts_with('@')).then_some(leading))
             .child(
                 text(item.label.clone())
                     .font(k.ty.body.lh(20.))
                     .color(k.c.text_base)
+                    .grow(1.)
                     .min_w(0.)
                     .truncate(),
-            );
+            )
+            .children((!item.detail.is_empty()).then(|| {
+                text(item.detail.clone())
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+                    .min_w(0.)
+                    .truncate()
+            }));
         if active {
             line = line.fill(k.c.surface_hover);
         } else {

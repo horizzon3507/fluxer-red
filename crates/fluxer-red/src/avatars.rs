@@ -574,6 +574,7 @@ mod tests {
         let mut s = State::new();
         let rows: Vec<MemberRow> = (0..400)
             .map(|i| MemberRow {
+                tag: String::new(),
                 id: i.to_string(),
                 name: format!("user-{i}"),
                 status: "online".into(),
@@ -688,6 +689,7 @@ mod tests {
                     unread: false,
                     mentions: 0,
                     can_write: true,
+                    can_mention_everyone: false,
                     can_delete: false,
                     can_pin: false,
                     people: vec![Person {

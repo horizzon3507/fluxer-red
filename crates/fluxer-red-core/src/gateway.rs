@@ -92,6 +92,8 @@ pub struct Channel {
     /// Whether the account can send messages here.
     #[serde(default)]
     pub can_write: bool,
+    #[serde(default)]
+    pub can_mention_everyone: bool,
     /// Whether the account can delete other people's messages here.
     #[serde(default)]
     pub can_delete: bool,
@@ -160,6 +162,8 @@ pub struct MemberRow {
     pub id: String,
     /// Empty if the server never said it.
     pub name: String,
+    #[serde(default)]
+    pub tag: String,
     /// `online`, `idle`, `dnd` or `offline`. Empty for a heading.
     pub status: String,
     /// How many people a heading has under it.

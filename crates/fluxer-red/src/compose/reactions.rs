@@ -16,141 +16,7 @@ static REMOVE: rune::Icon = rune::Icon {
     body: r#"<path d="m4.5 4.5 7 7m0-7-7 7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"#,
 };
 
-static SMILEY: rune::Icon = rune::Icon {
-    name: "ph-smiley",
-    view: 256.,
-    body: r#"<g fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm0,192a88,88,0,1,1,88-88A88.1,88.1,0,0,1,128,216ZM80,108a12,12,0,1,1,12,12A12,12,0,0,1,80,108Zm96,0a12,12,0,1,1-12-12A12,12,0,0,1,176,108Zm-1.07,48c-10.29,17.79-27.4,28-46.93,28s-36.63-10.2-46.92-28a8,8,0,1,1,13.84-8c7.47,12.91,19.21,20,33.08,20s25.61-7.1,33.07-20a8,8,0,0,1,13.86,8Z"/></g>"#,
-};
-
-/// Standard Unicode emojis with screen-reader name and search keywords.
-const CHOICES: &[(&str, &str, &str)] = &[
-    ("👍", "joinha", "sim legal ok curtir like thumbsup +1"),
-    ("❤️", "coração", "amor coracao vermelho heart love"),
-    ("😂", "chorando de rir", "risada haha kkk laugh joy"),
-    ("😮", "surpresa", "uau choque wow open mouth"),
-    ("😢", "triste", "choro lagrima sad cry"),
-    ("😡", "com raiva", "bravo furioso angry mad"),
-    ("🎉", "festa", "parabens comemorar party tada"),
-    ("🔥", "fogo", "quente top fire lit"),
-    ("👎", "não gostei", "nao ruim dislike thumbsdown -1"),
-    ("👏", "palmas", "aplausos parabens clap"),
-    ("🙏", "obrigado", "por favor rezar gratidao pray thanks"),
-    ("🙌", "mãos para cima", "viva celebrar hooray hands"),
-    ("👀", "olhos", "olhando vendo espiar eyes"),
-    ("💯", "cem", "perfeito 100 hundred"),
-    ("✅", "feito", "certo ok check verde"),
-    ("❌", "xis", "erro nao cancelar cross x"),
-    ("😀", "sorriso", "feliz alegre grin smile"),
-    ("😅", "suando de rir", "alivio nervoso sweat smile"),
-    ("😉", "piscadela", "piscar wink"),
-    ("😍", "apaixonado", "amor olhos coracao heart eyes"),
-    ("🥰", "com corações", "carinho amado smiling hearts"),
-    ("😎", "de óculos escuros", "descolado legal cool sunglasses"),
-    ("🤔", "pensando", "duvida refletir thinking hmm"),
-    ("🙄", "revirando os olhos", "tedio eyeroll"),
-    ("😴", "dormindo", "sono cansado sleep zzz"),
-    ("😭", "chorando", "muito triste sob cry"),
-    ("😱", "com medo", "susto grito scream fear"),
-    ("🤯", "mente explodindo", "chocado incrivel mind blown"),
-    ("🤝", "aperto de mãos", "acordo combinado handshake"),
-    ("💪", "força", "forte musculo forca muscle"),
-    ("👋", "tchau", "oi ola acenar wave"),
-    ("👌", "ok", "perfeito certo beleza"),
-    ("🚀", "foguete", "lancamento rapido rocket launch"),
-    ("⭐", "estrela", "favorito destaque star"),
-    ("💡", "ideia", "lampada dica idea bulb"),
-    ("🎂", "bolo", "aniversario festa cake birthday"),
-    ("☕", "café", "cafe bebida manha coffee"),
-    ("🐛", "inseto", "bug erro bicho"),
-    ("💜", "coração roxo", "amor roxo purple heart"),
-    ("🌱", "broto", "planta natureza crescer seedling"),
-    ("😄", "sorrindo", "feliz contente smile happy"),
-    ("😁", "sorriso aberto", "alegre dentes grin"),
-    ("🤣", "rolando de rir", "gargalhada rofl kkk"),
-    ("🙂", "levemente sorridente", "ok simpatico slight smile"),
-    ("🙃", "de cabeça para baixo", "ironia upside down"),
-    ("😇", "anjo", "inocente santo angel"),
-    ("🤩", "encantado", "estrelas uau star struck"),
-    ("😘", "mandando beijo", "beijo carinho kiss"),
-    ("😋", "delícia", "comida gostoso yum"),
-    ("😜", "língua para fora", "brincadeira wink tongue"),
-    ("🤪", "maluco", "doido zany"),
-    ("🤨", "desconfiado", "suspeito raised eyebrow"),
-    ("😐", "neutro", "indiferente neutral"),
-    ("😶", "sem palavras", "silencio mudo"),
-    ("😏", "sorriso maroto", "smirk"),
-    ("😒", "sem graça", "chateado unamused"),
-    ("😬", "sem jeito", "tenso grimace"),
-    ("😌", "aliviado", "calmo paz relieved"),
-    ("😔", "cabisbaixo", "triste pensive"),
-    ("🤒", "doente", "febre termometro sick"),
-    ("🤧", "espirrando", "gripe resfriado sneeze"),
-    ("🥵", "com calor", "quente suando hot"),
-    ("🥶", "com frio", "gelado congelando cold"),
-    ("🥳", "festejando", "aniversario festa party"),
-    ("🥺", "pidão", "fofo por favor pleading"),
-    ("😤", "bufando", "raiva orgulho triumph"),
-    ("🤬", "xingando", "furioso raiva cursing"),
-    ("😈", "diabinho", "travesso devil"),
-    ("💀", "caveira", "morto rindo skull"),
-    ("💩", "cocô", "coco brincadeira poop"),
-    ("🤡", "palhaço", "palhaco clown"),
-    ("👻", "fantasma", "halloween ghost"),
-    ("🤖", "robô", "robo bot ai"),
-    ("🫶", "mãos em coração", "carinho amor heart hands"),
-    ("✌️", "paz e amor", "vitoria dois peace victory"),
-    ("🤞", "dedos cruzados", "sorte torcendo crossed fingers"),
-    ("🤙", "shaka", "beleza liga call me"),
-    ("🫡", "continência", "respeito sim senhor salute"),
-    ("🤦", "mão na cara", "vergonha erro facepalm"),
-    ("🤷", "tanto faz", "nao sei shrug"),
-    ("🧡", "coração laranja", "amor laranja orange heart"),
-    ("💛", "coração amarelo", "amor amarelo yellow heart"),
-    ("💚", "coração verde", "amor verde green heart"),
-    ("💙", "coração azul", "amor azul blue heart"),
-    ("🖤", "coração preto", "amor preto black heart"),
-    ("🤍", "coração branco", "amor branco white heart"),
-    ("💔", "coração partido", "triste fim broken heart"),
-    ("✨", "brilhos", "magica novo sparkles"),
-    ("⚡", "raio", "rapido energia zap lightning"),
-    ("💥", "explosão", "impacto boom collision"),
-    ("🌈", "arco-íris", "cores arco iris rainbow"),
-    ("☀️", "sol", "dia quente sun"),
-    ("🌙", "lua", "noite moon"),
-    ("❄️", "floco de neve", "frio inverno snow"),
-    ("🍕", "pizza", "comida lanche"),
-    ("🍔", "hambúrguer", "comida lanche burger"),
-    ("🍟", "batata frita", "comida fries"),
-    ("🍺", "cerveja", "bebida brinde beer"),
-    ("🥂", "brinde", "comemorar champagne cheers"),
-    ("🎵", "nota musical", "musica som music"),
-    ("🎮", "videogame", "jogo controle game"),
-    ("🏆", "troféu", "vitoria campeao primeiro trophy"),
-    ("🎯", "alvo", "meta foco acerto target"),
-    ("📌", "alfinete", "fixar pin"),
-    ("🔒", "cadeado", "seguro privado lock"),
-    ("🔑", "chave", "acesso segredo key"),
-    ("🛠️", "ferramentas", "conserto build tools"),
-    ("📦", "pacote", "entrega release package"),
-    ("📝", "anotação", "nota texto memo"),
-    ("💬", "balão de fala", "conversa mensagem speech"),
-    ("🔔", "sino", "alerta notificacao bell"),
-    ("⚠️", "aviso", "cuidado atencao warning"),
-    ("❓", "interrogação", "duvida pergunta question"),
-    ("❗", "exclamação", "importante alerta exclamation"),
-    ("➕", "mais", "adicionar soma plus"),
-    ("➖", "menos", "remover subtrair minus"),
-    ("🐶", "cachorro", "cao pet dog"),
-    ("🐱", "gato", "gatinho pet cat"),
-    ("🦊", "raposa", "fox"),
-    ("🐸", "sapo", "frog"),
-    ("🦋", "borboleta", "butterfly"),
-    ("🐙", "polvo", "octopus"),
-    ("🌍", "planeta terra", "mundo global earth"),
-    ("💻", "notebook", "computador codigo laptop"),
-    ("📱", "celular", "telefone mobile phone"),
-    ("🎧", "fone de ouvido", "musica audio headphones"),
-];
+use super::emoji::{CHOICES, GROUPS};
 
 const COLUMNS: usize = 11;
 const SIZE: f32 = 48.0;
@@ -165,6 +31,8 @@ pub struct Reactions {
     /// Filter typed into the emoji picker.
     search: TextEdit,
     hovered: Option<PickEntry>,
+    collapsed: std::collections::HashSet<&'static str>,
+    usage: std::collections::HashMap<usize, usize>,
     /// Reaction requests in flight, with the message's reactions before each one.
     busy: Vec<Pending>,
     /// The last reaction the server refused, until another is tried.
@@ -210,7 +78,7 @@ impl PickEntry {
                 id: emoji.id.clone(),
             },
             Self::Standard { index } => Emoji {
-                name: CHOICES[*index].0.into(),
+                name: CHOICES[*index].glyph.into(),
                 id: String::new(),
             },
             Self::CustomUnicode { glyph } => Emoji {
@@ -280,6 +148,7 @@ impl State {
         self.desk.reactions.reactors = None;
         self.desk.reactions.search.clear();
         self.desk.reactions.hovered = None;
+        self.desk.reactions.collapsed.clear();
         self.desk.reactions.picker = Some(id.to_owned());
         tx.focus(choice_key(0), true);
     }
@@ -396,6 +265,12 @@ impl State {
             return;
         };
         let on = !before.iter().any(|r| same_emoji(r, &emoji) && r.mine);
+        if on
+            && emoji.id.is_empty()
+            && let Some(i) = CHOICES.iter().position(|e| e.glyph == emoji.name)
+        {
+            *self.desk.reactions.usage.entry(i).or_default() += 1;
+        }
         self.desk.reactions.refused = None;
         if let Some(chat) = &mut self.chat
             && let Loaded::Ready { page, .. } = &mut chat.page
@@ -706,6 +581,37 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
     let Some(message) = picker.and_then(|id| s.message(id)) else {
         return;
     };
+    let id = message.id.clone();
+    let (width, body) = super::emoji_panel(
+        s,
+        k,
+        cx.window_width() - 22.,
+        cx.window_height() - 40.,
+        move |s, _, emoji| s.react(&id, emoji),
+        State::close_picker,
+    );
+    Popover::new(PICKER)
+        .anchor_key(format!("{}-trigger", menu_key(&message.id)))
+        .label("Reagir")
+        .width(width)
+        .padding(0.0)
+        .close_on_escape(true)
+        .open(true)
+        .focus_return_key(format!("more-{}", message.id))
+        .on_close(|s: &mut State| s.close_picker())
+        .child(body)
+        .build_overlay(k, layer);
+}
+
+/// The shared emoji tab, without a trigger or popover. Returns its snapped width and content.
+pub fn emoji_panel(
+    s: &State,
+    k: &Kit,
+    max_width: f32,
+    max_height: f32,
+    select: impl Fn(&mut State, &mut Tx, Emoji) + Clone + 'static,
+    close: impl Fn(&mut State) + 'static,
+) -> (f32, El) {
     let query = s.desk.reactions.search.text.trim();
     let server = filtered_server_emojis(s, query);
     let standard = filtered_standard_emojis(query);
@@ -721,7 +627,7 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
         });
     let first_key = first_entry.as_ref().map(PickEntry::key);
     let first_emoji = first_entry.as_ref().map(PickEntry::emoji);
-    let msg_id_submit = message.id.clone();
+    let submit = select.clone();
     let first_key_down = first_key.clone();
     let search = TextArea::new(&s.desk.reactions.search)
         .plain()
@@ -733,15 +639,15 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
             s.desk.reactions.hovered = None;
             &mut s.desk.reactions.search
         })
-        .on_submit(move |s: &mut State, _: &mut Tx| {
+        .on_submit(move |s: &mut State, tx: &mut Tx| {
             if let Some(emoji) = &first_emoji {
-                s.react(&msg_id_submit, emoji.clone());
+                submit(s, tx, emoji.clone());
             }
         })
         .on_key_preview(
             move |s: &mut State, key: &KeyEvent, tx: &mut Tx| match key.key {
                 Key::Escape => {
-                    s.close_picker();
+                    close(s);
                     true
                 }
                 Key::Down => {
@@ -757,13 +663,18 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
         .build(k)
         .key(SEARCH_FIELD);
 
-    let columns = ((cx.window_width() - 86.) / SIZE)
-        .floor()
-        .clamp(1., COLUMNS as f32);
+    let columns = ((max_width - 64.) / SIZE).floor().clamp(1., COLUMNS as f32);
     let grid_w = SIZE * columns;
-    let width = grid_w + 62.;
+    let width = grid_w + 64.;
+    let surface = if k.dark {
+        k.c.bg_deep
+    } else {
+        rune::Color::srgb(0xfbfbfc)
+    };
+    let grid = rune::Color::srgb(if k.dark { 0x2a2730 } else { 0xdee0e4 });
+    let collapsed = &s.desk.reactions.collapsed;
     let mut sections = col().w(grid_w).gap(8.).shrink_by(0.);
-    let mut rail = col().w(46.).items_center().py(8.).gap(8.).fill(k.c.bg_deep);
+    let mut rail = col().w(46.).items_center().py(8.).gap(8.).fill(surface);
     let jump = |key: &'static str, target: String, label: &'static str, glyph: El| {
         col()
             .key(format!("jump-{key}"))
@@ -777,18 +688,50 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
             .radius(6.)
             .hover_fill(k.c.surface_hover)
             .child(glyph)
-            .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_into_view(target.clone()))
+            .on_press(move |s: &mut State, tx: &mut Tx| {
+                s.desk.reactions.collapsed.remove(key);
+                tx.scroll_into_view(target.clone())
+            })
     };
     let heading = |key: &'static str, label: &str| {
-        text(label.to_owned())
+        let folded = collapsed.contains(key);
+        row()
             .key(key)
-            .font(k.ty.ui_medium)
-            .color(k.c.text_muted)
+            .role("button")
+            .label(label.to_owned())
+            .focusable(true)
+            .focus_ring(2., -2., k.c.border_focus)
+            .items_center()
+            .gap(6.)
             .w_full()
-            .truncate()
+            .h(32.)
+            .px(8.)
+            .child(
+                text(label.to_owned())
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_muted)
+                    .truncate(),
+            )
+            .child(
+                icon(
+                    if folded {
+                        &crate::glyphs::CARET_RIGHT
+                    } else {
+                        &crate::glyphs::CARET_DOWN
+                    },
+                    12.,
+                )
+                .color(k.c.text_muted),
+            )
+            .on_press(move |s: &mut State, _: &mut Tx| {
+                let folded = &mut s.desk.reactions.collapsed;
+                if !folded.remove(key) {
+                    folded.insert(key);
+                }
+            })
     };
     if let Some(glyph) = &custom_unicode {
-        let id = message.id.clone();
+        let use_custom = select.clone();
         let emoji = Emoji {
             name: glyph.clone(),
             id: String::new(),
@@ -815,7 +758,7 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
                         .color(k.c.text_muted)
                         .truncate(),
                 )
-                .on_press(move |s: &mut State, _: &mut Tx| s.react(&id, emoji.clone())),
+                .on_press(move |s: &mut State, tx: &mut Tx| use_custom(s, tx, emoji.clone())),
         );
     }
     if let Some(first) = server.first() {
@@ -834,32 +777,70 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
                 "server-emojis",
                 guild.map_or("Servidor", |g| g.name.as_str()),
             ))
-            .child(
+            .children((!collapsed.contains("server-emojis")).then(|| {
                 row()
                     .role("toolbar")
                     .label("Emojis do servidor")
                     .focus_group()
                     .w(grid_w)
                     .flex_wrap()
-                    .children(server.iter().map(|e| server_choice(s, &message.id, e, k))),
-            );
+                    .children(
+                        server
+                            .iter()
+                            .map(|e| server_choice(s, select.clone(), e, k)),
+                    )
+            }));
     }
-    if let Some(&first) = standard.first() {
+    for &(key, label, glyph) in GROUPS {
+        let frequent = key == "frequent";
+        let indices = if frequent {
+            if !query.is_empty() {
+                continue;
+            }
+            let usage = &s.desk.reactions.usage;
+            let mut recent: Vec<_> = usage.keys().copied().collect();
+            recent.sort_unstable_by_key(|i| (std::cmp::Reverse(usage[i]), *i));
+            recent.truncate(22);
+            recent
+        } else {
+            standard
+                .iter()
+                .copied()
+                .filter(|&i| CHOICES[i].group == key)
+                .collect()
+        };
+        let Some(&first) = indices.first() else {
+            continue;
+        };
+        let target = |i| {
+            if frequent {
+                format!("frequent-{i}")
+            } else {
+                choice_key(i)
+            }
+        };
         rail = rail.child(jump(
-            "standard-emojis",
-            choice_key(first),
-            "Emojis",
-            icon(&SMILEY, 22.).color(k.c.text_muted),
+            key,
+            target(first),
+            label,
+            icon(glyph, 22.).color(k.c.text_muted),
         ));
-        sections = sections.child(heading("standard-emojis", "Emojis")).child(
-            row()
-                .role("toolbar")
-                .label("Emoji")
-                .focus_group()
-                .w(grid_w)
-                .flex_wrap()
-                .children(standard.iter().map(|&i| standard_choice(&message.id, i, k))),
-        );
+        sections = sections.child(heading(key, label));
+        if !collapsed.contains(key) {
+            sections = sections.child(
+                row()
+                    .role("toolbar")
+                    .label(label)
+                    .focus_group()
+                    .w(grid_w)
+                    .flex_wrap()
+                    .children(
+                        indices
+                            .into_iter()
+                            .map(|i| standard_choice(select.clone(), i, k).key(target(i))),
+                    ),
+            );
+        }
     }
     if server.is_empty() && standard.is_empty() && custom_unicode.is_none() {
         sections = sections.child(
@@ -879,35 +860,53 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
         .px(16.)
         .gap(8.)
         .items_center()
-        .fill(k.c.bg_deep);
+        .fill(surface);
     if let Some(entry) = s.desk.reactions.hovered.as_ref().or(first_entry.as_ref()) {
         let emoji = entry.emoji();
         let label = match entry {
-            PickEntry::Standard { index } => CHOICES[*index].1,
+            PickEntry::Standard { index } => CHOICES[*index].name,
             PickEntry::Server { emoji } => &emoji.name,
             PickEntry::CustomUnicode { .. } => &emoji.name,
         };
         let preview =
             avatars::emoji(s, &emoji.id, 32.).unwrap_or_else(|| emoji_glyph(&emoji.name, k));
+        let aliases = match entry {
+            PickEntry::Standard { index } => CHOICES[*index].aliases.to_string(),
+            _ => format!(":{label}:"),
+        };
         inspector = inspector.child(preview).child(
-            text(format!(":{label}:"))
-                .font(k.ty.body_medium)
-                .color(k.c.text_base)
+            col()
+                .grow(1.)
                 .min_w(0.)
-                .truncate(),
+                .child(
+                    text(label.to_string())
+                        .font(k.ty.body_medium)
+                        .color(k.c.text_base)
+                        .truncate(),
+                )
+                .child(
+                    text(aliases)
+                        .font(k.ty.small)
+                        .color(k.c.text_muted)
+                        .truncate(),
+                ),
         );
     }
     let body = col()
         .w(width)
-        .fill(k.c.layer_02)
+        .radius(12.)
+        .clip_rounded(12.)
+        .border(1., k.c.border_base)
+        .fill(if k.dark { grid } else { surface })
         .child(
-            row().w_full().padding(8.).child(
+            row().w_full().padding(12.).child(
                 row()
                     .items_center()
                     .w_full()
                     .px(10.)
                     .radius(8.)
-                    .fill(k.c.page)
+                    .border(1., k.c.border_base)
+                    .fill(k.c.layer_01)
                     .child(icon(&crate::glyphs::MAGNIFYING_GLASS, 18.).color(k.c.text_faint))
                     .child(col().grow(1.).min_w(0.).child(search)),
             ),
@@ -920,9 +919,9 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
                         col()
                             .key("emoji-scroll")
                             .w_full()
-                            .h((cx.window_height() - 152.).clamp(96., 570.))
+                            .h((max_height - 120.).clamp(96., 570.))
                             .scroll(ScrollSpec::default())
-                            .fill(k.c.layer_02)
+                            .fill(grid)
                             .px(8.)
                             .py(12.)
                             .child(sections),
@@ -931,21 +930,15 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
             ),
         );
 
-    Popover::new(PICKER)
-        .anchor_key(format!("{}-trigger", menu_key(&message.id)))
-        .label("Reagir")
-        .width(width)
-        .padding(0.0)
-        .close_on_escape(true)
-        .open(true)
-        .focus_return_key(format!("more-{}", message.id))
-        .on_close(|s: &mut State| s.close_picker())
-        .child(body)
-        .build_overlay(k, layer);
+    (width, body)
 }
 
-fn server_choice(s: &State, message_id: &str, e: &ServerEmoji, k: &Kit) -> El {
-    let id = message_id.to_owned();
+fn server_choice(
+    s: &State,
+    select: impl Fn(&mut State, &mut Tx, Emoji) + 'static,
+    e: &ServerEmoji,
+    k: &Kit,
+) -> El {
     let emoji = Emoji {
         name: e.name.clone(),
         id: e.id.clone(),
@@ -973,7 +966,7 @@ fn server_choice(s: &State, message_id: &str, e: &ServerEmoji, k: &Kit) -> El {
                 .truncate(),
         );
     }
-    btn.on_press(move |s: &mut State, _: &mut Tx| s.react(&id, emoji.clone()))
+    btn.on_press(move |s: &mut State, tx: &mut Tx| select(s, tx, emoji.clone()))
 }
 
 fn emoji_glyph(glyph: &str, k: &Kit) -> El {
@@ -985,15 +978,13 @@ fn emoji_glyph(glyph: &str, k: &Kit) -> El {
         .truncate()
 }
 
-fn standard_choice(message_id: &str, i: usize, k: &Kit) -> El {
-    let (glyph, name, _) = CHOICES[i];
-    let id = message_id.to_owned();
+fn standard_choice(select: impl Fn(&mut State, &mut Tx, Emoji) + 'static, i: usize, k: &Kit) -> El {
+    let (glyph, name) = (CHOICES[i].glyph, CHOICES[i].name);
     let emoji = Emoji {
         name: glyph.into(),
         id: String::new(),
     };
     col()
-        .key(choice_key(i))
         .role("button")
         .label(name)
         .focusable(true)
@@ -1007,7 +998,7 @@ fn standard_choice(message_id: &str, i: usize, k: &Kit) -> El {
             s.desk.reactions.hovered = Some(PickEntry::Standard { index: i })
         })
         .child(emoji_glyph(glyph, k))
-        .on_press(move |s: &mut State, _: &mut Tx| s.react(&id, emoji.clone()))
+        .on_press(move |s: &mut State, tx: &mut Tx| select(s, tx, emoji.clone()))
 }
 
 fn reactors_overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
@@ -1219,14 +1210,15 @@ fn filtered_server_emojis(s: &State, query: &str) -> Vec<ServerEmoji> {
 
 fn filtered_standard_emojis(query: &str) -> Vec<usize> {
     let q = normalize(query);
-    if q.is_empty() {
-        return (0..CHOICES.len()).collect();
-    }
     CHOICES
         .iter()
         .enumerate()
-        .filter(|(_, (glyph, name, keywords))| {
-            *glyph == query || normalize(name).contains(&q) || normalize(keywords).contains(&q)
+        .filter(|(_, e)| {
+            if q.is_empty() {
+                !e.tone
+            } else {
+                e.glyph == query || e.search.contains(&q)
+            }
         })
         .map(|(i, _)| i)
         .collect()
@@ -1243,13 +1235,13 @@ fn custom_unicode_choice(query: &str, standard: &[usize]) -> Option<String> {
     {
         return None;
     }
-    if standard.iter().any(|&i| CHOICES[i].0 == q) {
+    if standard.iter().any(|&i| CHOICES[i].glyph == q) {
         return None;
     }
     Some(q.to_owned())
 }
 
-fn normalize(s: &str) -> String {
+pub(super) fn normalize(s: &str) -> String {
     s.to_lowercase()
         .chars()
         .map(|c| match c {

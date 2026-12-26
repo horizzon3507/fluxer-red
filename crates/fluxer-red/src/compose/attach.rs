@@ -201,17 +201,74 @@ fn why(trouble: &Trouble) -> String {
 }
 
 pub fn button(open: bool, k: &Kit) -> El {
-    rune_kit::Menu::new("attachments")
+    rune_kit::Popover::new("attachments")
         .open(open)
         .trigger(
             IconButton::from_el(icon(&crate::glyphs::PLUS, 22.0).color(k.c.text_muted))
                 .variant(IconButtonVariant::Ghost)
                 .label("Anexar arquivos")
-                .on_press(|s: &mut State| s.desk.attachment_menu = !s.desk.attachment_menu)
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    s.desk.attachment_menu = !s.desk.attachment_menu;
+                    if s.desk.attachment_menu {
+                        tx.focus("upload-file", false);
+                    }
+                })
                 .build(k)
+                .on_press_with(rune::Mods::SHIFT, |_: &mut State, tx: &mut Tx| {
+                    State::choose_files(tx, true)
+                })
                 .key("attach"),
         )
         .build_trigger(k)
+}
+
+pub fn menu(k: &Kit, layer: &mut Vec<El>) {
+    rune_kit::Popover::new("attachments")
+        .open(true)
+        .close_on_escape(true)
+        .label("Anexos")
+        .placement(rune_kit::Placement::TopStart)
+        .padding(0.)
+        .width(208.)
+        .on_close(|s: &mut State| s.desk.attachment_menu = false)
+        .child(
+            col()
+                .w_full()
+                .padding(6.)
+                .radius(8.)
+                .fill(if k.dark {
+                    k.c.layer_02
+                } else {
+                    rune::Color::srgb(0xfbfbfc)
+                })
+                .border(1., k.c.border_base)
+                .child(
+                    row()
+                        .key("upload-file")
+                        .role("button")
+                        .label("Enviar arquivo")
+                        .focusable(true)
+                        .focus_ring(2., -2., k.c.border_focus)
+                        .w_full()
+                        .h(34.)
+                        .px(8.)
+                        .items_center()
+                        .radius(4.)
+                        .hover_fill(k.c.surface_hover)
+                        .child(
+                            text("Enviar arquivo")
+                                .font(k.ty.ui_medium)
+                                .color(k.c.text_base)
+                                .grow(1.),
+                        )
+                        .child(icon(&super::emoji::PAPERCLIP, 16.).color(k.c.text_base))
+                        .on_press(|s: &mut State, tx: &mut Tx| {
+                            s.desk.attachment_menu = false;
+                            State::choose_files(tx, false);
+                        }),
+                ),
+        )
+        .build_overlay(k, layer);
 }
 
 /// The files that go with the next message, and why others don't.
@@ -293,7 +350,7 @@ static FILE_TEXT_FILL: rune::Icon = rune::Icon {
     body: r#"<g fill="currentColor"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,176H96a8,8,0,0,1,0-16h64a8,8,0,0,1,0,16Zm0-32H96a8,8,0,0,1,0-16h64a8,8,0,0,1,0,16Zm-8-56V44l44,44Z"/></g>"#,
 };
 
-pub(super) static FILE_FILL: rune::Icon = rune::Icon {
+static FILE_FILL: rune::Icon = rune::Icon {
     name: "ph-file-fill",
     view: 256.,
     body: r#"<g fill="currentColor"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM152,88V44l44,44Z"/></g>"#,
