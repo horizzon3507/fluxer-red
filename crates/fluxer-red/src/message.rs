@@ -227,6 +227,10 @@ fn build(
                         .truncate()
                         .focusable(true)
                         .focus_ring(2.0, 2.0, k.c.border_focus)
+                        .on_secondary_press({
+                            let person = name_seed.clone();
+                            move |s: &mut State, _, _| s.profile_menu(person.clone())
+                        })
                         .on_press(move |s: &mut State, _: &mut Tx| {
                             s.open_profile(name_seed.clone())
                         }),
@@ -293,6 +297,10 @@ fn build(
             .focus_ring(2., 2., k.c.border_focus)
             .shrink_by(0.)
             .child(avatars::face(s, author_asset, author, FACE, k))
+            .on_secondary_press({
+                let person = face_seed.clone();
+                move |s: &mut State, _, _| s.profile_menu(person.clone())
+            })
             .on_press(move |s: &mut State, _: &mut Tx| s.open_profile(face_seed.clone()))
     };
     let mut line = row()

@@ -34,10 +34,17 @@ enum Phase {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+enum View {
+    Popout,
+    Menu,
+    Full,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileCard {
     seed: ProfileSeed,
     phase: Phase,
-    more: bool,
+    view: View,
 }
 
 impl ProfileCard {
@@ -97,11 +104,19 @@ impl ProfileCard {
 impl State {
     /// Opens the profile card for a person and asks the server for their full profile.
     pub fn open_profile(&mut self, seed: ProfileSeed) {
+        self.show_profile(seed, View::Popout);
+    }
+
+    pub fn profile_menu(&mut self, seed: ProfileSeed) {
+        self.show_profile(seed, View::Menu);
+    }
+
+    fn show_profile(&mut self, seed: ProfileSeed, view: View) {
         let user_id = seed.user_id.clone();
         let community = seed.community.clone();
         self.profile = Some(ProfileCard {
             seed,
-            more: false,
+            view,
             phase: Phase::Loading,
         });
         self.show_avatars();
@@ -150,57 +165,34 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
     let Some(card) = &s.profile else {
         return;
     };
-    let loaded = match &card.phase {
-        Phase::Ready(profile) => Some(profile.as_ref()),
-        _ => None,
-    };
-    let name = loaded
-        .map(Profile::display_name)
-        .filter(|n| !n.is_empty())
-        .unwrap_or(&card.seed.name);
-    let name = if name.is_empty() {
-        "Pessoa desconhecida"
-    } else {
-        name
-    };
-    let accent = loaded
-        .and_then(Profile::accent_color)
-        .map(rgb_color)
-        .unwrap_or(k.c.layer_03);
     let is_self = matches!(&s.session, Session::SignedIn {account,..} if account.user.id == card.seed.user_id);
-    let content = col()
-        .fill(background(k))
-        .corners([0., 0., 3.5, 3.5])
-        .w_full()
-        .shrink_by(0.)
-        .child(header(s, card, name, accent, k))
-        .child(details(s, card, loaded, name, is_self, cx.hover_none(), k))
-        .child(
-            col()
-                .key("profile-actions")
-                .px(12.)
-                .pt(20.)
-                .pb(12.)
-                .child(action(card, is_self, k)),
-        );
-    let mut panel = col()
-        .key("profile-card")
-        .hover_group()
-        .role("dialog")
-        .label("Perfil")
-        .w((cx.window_width() - 16.).clamp(1., 305.))
-        .max_h((cx.window_height() - 16.).clamp(1., 525.))
-        .padding(2.5)
-        .min_h(0.)
-        .radius(6.)
-        .fill(accent)
-        .border(2.5, accent)
-        .scroll(ScrollSpec::default())
-        .modal(true, State::close_profile)
-        .child(content);
+    let mut panel = if card.view == View::Menu {
+        let mut menu = col()
+            .key("profile-menu")
+            .role("dialog")
+            .label("Ações do perfil")
+            .w((cx.window_width() - 16.).clamp(1., 220.))
+            .padding(8.)
+            .gap(4.)
+            .radius(8.)
+            .fill(k.c.bg_base)
+            .modal(true, State::close_profile)
+            .child(
+                Button::new("Ver perfil")
+                    .on_press(show_full)
+                    .build(k)
+                    .key("view-profile"),
+            );
+        if !is_self {
+            menu = menu.child(relationship(s, k, &card.seed.user_id));
+        }
+        menu
+    } else {
+        profile_panel(s, card, k, cx, is_self)
+    };
     if let Some(target) = &card.seed.focus_return {
         panel = panel.focus_return(target.clone());
-        if cx.window_width() >= 650. {
+        if card.view != View::Full && cx.window_width() >= 650. {
             let side = if target == "account-profile" {
                 Side::Top
             } else if target.starts_with("profile-author-") {
@@ -223,6 +215,78 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
     );
 }
 
+fn show_full(s: &mut State) {
+    if let Some(card) = &mut s.profile {
+        card.view = View::Full;
+    }
+}
+
+fn full_profile_link(el: El, card: &ProfileCard, k: &Kit) -> El {
+    if card.view == View::Full {
+        return el;
+    }
+    el.role("button")
+        .label(format!("Ver perfil de {}", card.seed.name))
+        .focusable(true)
+        .focus_ring(2., 2., k.c.border_focus)
+        .on_press(|s: &mut State, _: &mut Tx| show_full(s))
+}
+
+fn profile_panel(
+    s: &State,
+    card: &ProfileCard,
+    k: &Kit,
+    cx: &rune::Cx<State>,
+    is_self: bool,
+) -> El {
+    let loaded = match &card.phase {
+        Phase::Ready(profile) => Some(profile.as_ref()),
+        _ => None,
+    };
+    let name = loaded
+        .map(Profile::display_name)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(&card.seed.name);
+    let name = if name.is_empty() {
+        "Pessoa desconhecida"
+    } else {
+        name
+    };
+    let accent = loaded
+        .and_then(Profile::accent_color)
+        .map(rgb_color)
+        .unwrap_or(k.c.layer_03);
+    let content = col()
+        .fill(background(k))
+        .corners([0., 0., 3.5, 3.5])
+        .w_full()
+        .shrink_by(0.)
+        .child(header(s, card, name, accent, k))
+        .child(details(s, card, loaded, name, is_self, k))
+        .child(
+            col()
+                .key("profile-actions")
+                .px(12.)
+                .pt(20.)
+                .pb(12.)
+                .child(action(card, is_self, k)),
+        );
+    col()
+        .key("profile-card")
+        .role("dialog")
+        .label("Perfil")
+        .w((cx.window_width() - 16.).clamp(1., if card.view == View::Full { 560. } else { 305. }))
+        .max_h((cx.window_height() - 16.).clamp(1., 525.))
+        .padding(2.5)
+        .min_h(0.)
+        .radius(6.)
+        .fill(accent)
+        .border(2.5, accent)
+        .scroll(ScrollSpec::default())
+        .modal(true, State::close_profile)
+        .child(content)
+}
+
 fn background(k: &Kit) -> Color {
     Color::srgb(if k.dark { 0x0c0b0e } else { 0xfbfbfc })
 }
@@ -234,14 +298,7 @@ fn font(k: &Kit, size: f32, weight: f32, line: f32) -> TextStyle {
         .lh(line * scale)
 }
 
-fn identity(
-    card: &ProfileCard,
-    loaded: Option<&Profile>,
-    name: &str,
-    is_self: bool,
-    no_hover: bool,
-    k: &Kit,
-) -> El {
+fn identity(card: &ProfileCard, loaded: Option<&Profile>, name: &str, k: &Kit) -> El {
     let username = loaded
         .map(|p| p.user.username.as_str())
         .filter(|u| !u.is_empty())
@@ -249,14 +306,16 @@ fn identity(
     let pronouns = loaded.map(Profile::pronouns).unwrap_or("");
     let is_bot = loaded.is_some_and(|p| p.user.bot);
     let size = (480. / name.chars().count() as f32).clamp(17., 20.);
-    let mut title = row().items_center().gap(6.).child(
+    let mut title = row().items_center().gap(6.).child(full_profile_link(
         text(name.to_owned())
             .key("profile-name")
             .font(font(k, size, 500., 24.))
             .color(k.c.text_base)
             .min_w(0.)
             .truncate(),
-    );
+        card,
+        k,
+    ));
     if is_bot {
         title = title.child(
             row()
@@ -264,29 +323,6 @@ fn identity(
                 .radius(4.)
                 .fill(Color::srgb(0x413cdd))
                 .child(text("BOT").font(k.ty.small_medium).color(k.c.white)),
-        );
-    }
-    if !is_self {
-        title = title.child(
-            row()
-                .key("profile-more")
-                .group_opacity(if no_hover || card.more { 1. } else { 0. }, 1.)
-                .shrink_by(0.)
-                .role("button")
-                .label("Mais opções")
-                .focusable(true)
-                .focus_ring(2., 0., k.c.border_focus)
-                .w(24.)
-                .h(24.)
-                .center()
-                .radius(4.)
-                .hover(k.c.layer_03)
-                .on_press(|s: &mut State, _: &mut Tx| {
-                    if let Some(card) = &mut s.profile {
-                        card.more = !card.more
-                    }
-                })
-                .child(icon(&MORE, 16.).color(k.c.text_faint)),
         );
     }
     let mut identity = col().w_full().gap(4.).child(title);
@@ -379,7 +415,6 @@ fn details(
     loaded: Option<&Profile>,
     name: &str,
     is_self: bool,
-    no_hover: bool,
     k: &Kit,
 ) -> El {
     let bio = loaded.map(Profile::bio).unwrap_or("");
@@ -391,7 +426,7 @@ fn details(
         .px(16.)
         .pt(14.)
         .gap(8.)
-        .child(identity(card, loaded, name, is_self, no_hover, k));
+        .child(identity(card, loaded, name, k));
     if !bio.is_empty() {
         body = body.child(
             text(bio.to_owned())
@@ -425,14 +460,19 @@ fn details(
                 .child(roles.wrap()),
         );
     }
-    if card.more && !is_self {
+    if card.view == View::Full && !is_self {
         if mutual_count > 0 {
             let label = if mutual_count == 1 {
                 "1 comunidade em comum".to_owned()
             } else {
                 format!("{mutual_count} comunidades em comum")
             };
-            body = body.child(text(label).font(k.ty.small).color(k.c.text_muted));
+            body = body.child(
+                text(label)
+                    .key("profile-mutual")
+                    .font(k.ty.small)
+                    .color(k.c.text_muted),
+            );
         }
         body = body.child(relationship(s, k, &card.seed.user_id));
     }
@@ -506,12 +546,6 @@ static PENCIL: Icon = Icon {
     view: 16.,
     body: r#"<path fill="none" stroke="currentColor" stroke-width="1.2" d="M2 11l9-9 3 3-9 9H2ZM9 4l3 3"/>"#,
 };
-static MORE: Icon = Icon {
-    name: "profile-more",
-    view: 16.,
-    body: r#"<g fill="currentColor"><circle cx="3" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="13" cy="8" r="1.4"/></g>"#,
-};
-
 fn header(s: &State, card: &ProfileCard, name: &str, accent: Color, k: &Kit) -> El {
     let mut banner = el().key("profile-banner").w_full().h(105.).fill(accent);
     if let Some(asset) = card.banner_asset()
@@ -563,7 +597,11 @@ fn header(s: &State, card: &ProfileCard, name: &str, accent: Color, k: &Kit) -> 
                 .child(mark),
         );
     }
-    col().w_full().h(140.).child(banner).child(avatar)
+    col()
+        .w_full()
+        .h(140.)
+        .child(banner)
+        .child(full_profile_link(avatar, card, k))
 }
 
 fn relationship(s: &State, k: &Kit, user: &str) -> El {
@@ -652,7 +690,7 @@ pub fn sample(s: &mut State) {
             color: 0x6457cc,
             focus_return: Some("person-2".into()),
         },
-        more: false,
+        view: View::Popout,
         phase: Phase::Ready(Box::new(Profile {
             user: ProfileUser {
                 id: "2".into(),
@@ -766,6 +804,29 @@ mod tests {
         press(&mut rt, "profile-edit");
         assert!(rt.state.profile.is_none());
         assert_eq!(rt.state.settings.open, Some(crate::settings::Tab::Profile));
+    }
+
+    #[test]
+    fn member_context_menu_links_to_the_full_profile() {
+        let mut rt = scene("chat-people");
+        let (x, y) = rt.find("person-2").unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        rt.frame(1. / 60.);
+        assert!(rt.find("profile-relationship").is_some());
+        press(&mut rt, "view-profile");
+        assert!(rt.find("profile-menu").is_none());
+        assert!(rt.find("profile-body").is_some());
+        assert!(rt.find("profile-relationship").is_some());
+    }
+
+    #[test]
+    fn avatar_opens_the_full_profile_with_mutual_communities() {
+        let mut rt = scene("profile");
+        assert!(rt.find("profile-relationship").is_none());
+        press(&mut rt, "profile-avatar");
+        assert!(rt.find("profile-relationship").is_some());
+        assert!(rt.find("profile-mutual").is_some());
     }
 
     #[test]
