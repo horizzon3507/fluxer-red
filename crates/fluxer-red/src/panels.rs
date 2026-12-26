@@ -146,12 +146,35 @@ impl Panel {
     }
 
     pub fn card(&self, s: &State, k: &Kit, m: &Message, actions: El) -> El {
+        self.message_row(s, k, m, actions)
+            .border(1., k.c.border_base)
+    }
+
+    pub fn message_row(&self, s: &State, k: &Kit, m: &Message, actions: El) -> El {
         let name = message::display_name(&m.author);
+        let inbox = matches!(self, Self::Favorites);
+        let words = if inbox
+            && let [block] = m.blocks.as_slice()
+            && !block.runs.is_empty()
+            && !m.source.contains("||")
+        {
+            message::text_runs(s, m, &block.runs, true, k)
+        } else {
+            text(preview(m)).color(k.c.text_muted)
+        };
         let time = m
             .time
             .parse::<jiff::Timestamp>()
             .map(|ts| {
                 let t = ts.to_zoned_datetime(s.zone.clone());
+                if inbox
+                    && t.date()
+                        == jiff::Timestamp::now()
+                            .to_zoned_datetime(s.zone.clone())
+                            .date()
+                {
+                    return format!("Hoje às {:02}:{:02}", t.hour(), t.minute());
+                }
                 format!(
                     "{:02}/{:02}/{} {:02}:{:02}",
                     t.day(),
@@ -166,11 +189,10 @@ impl Panel {
         let mut card = row()
             .w_full()
             .px(16.)
-            .py(9.)
+            .py(if inbox { 12. } else { 9. })
             .gap(12.)
             .hover_group()
-            .radius(if search { 6. } else { 8. })
-            .border(1., k.c.border_base);
+            .radius(if search { 6. } else { 8. });
         if search {
             card = card.fill(k.c.layer_01);
         }
@@ -198,14 +220,7 @@ impl Panel {
                         )
                         .child(text(time).font(k.ty.small).color(k.c.text_faint).truncate()),
                 )
-                .child(
-                    text(preview(m))
-                        .font(k.ty.body)
-                        .color(k.c.text_muted)
-                        .w_full()
-                        .max_lines(4)
-                        .wrap(),
-                ),
+                .child(words.font(k.ty.body).w_full().max_lines(4).wrap()),
         )
         .child(
             actions

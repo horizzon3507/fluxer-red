@@ -401,6 +401,10 @@ fn api(
                 }
                 (Method::Get, ["users", id, "profile"]) => mock_profile(id, query),
                 (Method::Get, ["users", id]) => mock_user(id),
+                (Method::Post, ["channels", "messages", "bulk"]) => state.messages.bulk(body),
+                (_, ["users", "@me", "mentions", rest @ ..]) => {
+                    state.messages.mentions(method, rest, body, query)
+                }
                 (Method::Post, ["search", "messages"]) => state.messages.search(body),
                 (_, ["users", "@me", "saved-messages", rest @ ..]) => {
                     state.messages.favorites(method, rest, body, query)

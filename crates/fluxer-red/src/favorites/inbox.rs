@@ -159,6 +159,9 @@ impl State {
                 continue;
             };
             ids.push(h.message.id.clone());
+            if !compare(&h.message.id, &c.seen).is_gt() {
+                continue;
+            }
             let last = latest.entry(c.id.clone()).or_insert_with(|| c.seen.clone());
             if compare(&h.message.id, last).is_gt() {
                 last.clone_from(&h.message.id)
@@ -324,39 +327,67 @@ fn heading(s: &State, k: &Kit, c: &Channel, jump: Option<&str>) -> El {
         .communities
         .iter()
         .find(|g| g.channels.iter().any(|ch| ch.id == c.id));
-    let title = home::channel_name(c, guild.is_some()).trim().to_owned();
-    let subtitle = guild.map_or("Mensagens diretas", |g| &g.name);
+    let title = if guild.is_some() {
+        c.name.clone()
+    } else {
+        home::channel_name(c, false)
+    };
     let asset = guild
         .and_then(avatars::community_asset)
         .or_else(|| c.people.first().and_then(avatars::person_asset));
+    let mut font = k.ty.body_medium;
+    font.size *= 0.95;
+    font.weight = 700.;
+    let mut name = row().items_center().gap(3.).min_w(0.);
+    if guild.is_some() {
+        name = name.child(icon(&panels::HASH, 16.).color(k.c.text_muted))
+    }
+    name = name.child(
+        text(title.clone())
+            .font(font.lh(20.))
+            .color(k.c.text_base)
+            .truncate(),
+    );
+    if s.favorites.feed.tab == Tab::Unread && c.mentions > 0 {
+        name = name.child(
+            text(c.mentions.to_string())
+                .font(k.ty.small_medium.lh(18.))
+                .color(rune::Color::srgb(0xffffff))
+                .px(6.)
+                .radius(5.)
+                .fill(k.c.danger.icon),
+        );
+    }
+    let mut labels = col().min_w(0.).child(name);
+    if let Some(g) = guild {
+        let subtitle = g
+            .channels
+            .iter()
+            .find(|p| p.id == c.parent)
+            .map_or_else(|| g.name.clone(), |p| format!("{}  ›  {}", g.name, p.name));
+        labels = labels.child(
+            text(subtitle)
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .truncate(),
+        )
+    }
     let mut source = row()
         .grow(1.)
         .min_w(0.)
         .items_center()
-        .gap(8.)
-        .child(avatars::face(s, asset, subtitle, 32., k))
+        .gap(10.)
         .child(
-            col()
-                .min_w(0.)
-                .child(
-                    text(title)
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_base)
-                        .truncate(),
-                )
-                .child(
-                    text(subtitle.to_owned())
-                        .font(k.ty.small)
-                        .color(k.c.text_muted)
-                        .truncate(),
-                ),
-        );
+            avatars::face(s, asset, guild.map_or(&title, |g| &g.name), 32., k)
+                .radius(if guild.is_some() { 10. } else { 16. }),
+        )
+        .child(labels);
     if let Some(jump) = jump {
         let (channel, id) = (c.id.clone(), jump.to_owned());
         source =
             source.on_press(move |s: &mut State, tx: &mut Tx| s.visit_favorite(&channel, &id, tx));
     }
-    let mut header = row().w_full().h(56.).items_center().gap(10.);
+    let mut header = row().w_full().h(61.).items_center().gap(10.);
     if s.favorites.feed.tab == Tab::Unread {
         let id = c.id.clone();
         let collapsed = s.favorites.feed.collapsed.contains(&id);
@@ -378,16 +409,19 @@ fn heading(s: &State, k: &Kit, c: &Channel, jump: Option<&str>) -> El {
                 .key(format!("collapse-{}", c.id)),
             )
             .child(source);
-        if c.mentions > 0 {
-            header = header.child(
-                text(c.mentions.to_string())
-                    .font(k.ty.small_medium)
-                    .color(rune::Color::srgb(0xffffff))
-                    .px(5.)
-                    .radius(8.)
-                    .fill(k.c.danger.icon),
-            )
-        }
+        let place = guild.map_or(String::new(), |g| g.id.clone());
+        let channel = c.id.clone();
+        let glyph = if s.is_muted(&place, c) { &MUTED } else { &BELL };
+        header = header.child(
+            action(k, glyph, "Configurações de notificação", 28.)
+                .on_press(move |s: &mut State| {
+                    s.favorites.close();
+                    s.open_loudness(&place, Some(channel.clone()))
+                })
+                .build(k)
+                .fill(k.c.layer_01)
+                .radius(6.),
+        );
         let (id, last) = (c.id.clone(), c.last.clone());
         header = header.child(
             action(k, &CHECK, "Marcar como lido", 28.)
@@ -425,7 +459,7 @@ fn card(s: &State, k: &Kit, hit: &SearchHit) -> El {
         .on_press(move |s: &mut State, tx: &mut Tx| s.visit_favorite(&channel, &id, tx))
         .build(k)
         .key(format!("inbox-jump-{}", hit.message.id));
-    Panel::Favorites.card(s, k, &hit.message, jump)
+    Panel::Favorites.message_row(s, k, &hit.message, jump)
 }
 
 pub(super) fn content(s: &State, k: &Kit) -> El {
@@ -448,10 +482,25 @@ pub(super) fn content(s: &State, k: &Kit) -> El {
                 .map(|h| h.message.id.as_str())
                 .or_else(|| (!c.last.is_empty()).then_some(c.last.as_str()));
             let mut group = col().w_full().pb(16.).child(heading(s, k, c, first));
-            if !feed.collapsed.contains(&c.id) {
+            if !feed.collapsed.contains(&c.id) && hits.peek().is_some() {
+                let mut stream = col()
+                    .pt(10.)
+                    .w_full()
+                    .fill(rune::Color::srgb(if k.dark { 0x2f2c35 } else { 0xffffff }))
+                    .border(1., k.c.border_base)
+                    .radius(8.);
+                let mut previous = None;
                 for hit in hits {
-                    group = group.child(card(s, k, hit))
+                    stream = stream
+                        .children(crate::message::inbox_day(
+                            &hit.message,
+                            &s.zone,
+                            &mut previous,
+                            k,
+                        ))
+                        .child(card(s, k, hit))
                 }
+                group = group.child(stream);
             }
             body = body.child(group);
         }
@@ -467,7 +516,12 @@ pub(super) fn content(s: &State, k: &Kit) -> El {
                         .w_full()
                         .pb(16.)
                         .child(heading(s, k, c, Some(&hit.message.id)))
-                        .child(card(s, k, hit)),
+                        .child(
+                            card(s, k, hit)
+                                .fill(rune::Color::srgb(if k.dark { 0x2f2c35 } else { 0xffffff }))
+                                .border(1., k.c.border_base)
+                                .radius(8.),
+                        ),
                 );
             }
         }
@@ -488,6 +542,31 @@ pub(super) fn content(s: &State, k: &Kit) -> El {
                 .on_press(State::load_more)
                 .build(k),
         );
+    } else if !empty && feed.tab == Tab::Mentions {
+        let mut font = k.ty.body_medium;
+        font.size *= 1.25;
+        body = body.child(
+            col()
+                .w_full()
+                .grow(1.)
+                .min_h(200.)
+                .pt(32.)
+                .items_center()
+                .justify_center()
+                .gap(4.)
+                .child(icon(&FLAG, 48.).color(k.c.text_muted))
+                .child(
+                    text("Você chegou ao fim")
+                        .font(font.lh(28.))
+                        .color(k.c.text_base),
+                )
+                .child(
+                    text("Você viu todas as suas menções recentes. Mais aparecerão aqui em breve.")
+                        .font(k.ty.ui)
+                        .color(k.c.text_muted)
+                        .wrap(),
+                ),
+        );
     } else if empty {
         let (title, description) = if feed.tab == Tab::Unread {
             ("Nenhuma mensagem não lida", "Você está em dia.")
@@ -500,6 +579,7 @@ pub(super) fn content(s: &State, k: &Kit) -> El {
         let mut font = k.ty.body_medium;
         font.size *= 1.25;
         body = col()
+            .pt(32.)
             .grow(1.)
             .items_center()
             .justify_center()
@@ -510,4 +590,78 @@ pub(super) fn content(s: &State, k: &Kit) -> El {
             .child(text(description).font(k.ty.ui).color(k.c.text_muted).wrap());
     }
     col().child(body).children(feed.menu.then(|| menu(s, k)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn scene(name: &str) -> rune::Runtime<State> {
+        let spec = crate::app::spec();
+        let mut state = State::new();
+        let (_, set) = spec
+            .scenes
+            .iter()
+            .find(|(scene, _)| *scene == name)
+            .unwrap();
+        set(&mut state);
+        let mut rt = rune::Runtime::new(state, spec.view, (1080., 740.), rune::Env::new(true, 1.));
+        rt.frame(0.);
+        rt
+    }
+
+    fn click(rt: &mut rune::Runtime<State>, key: &str, time: f64) {
+        let [x, y, w, h] = rt.presented(key).unwrap().0;
+        rt.pointer_move(x + w / 2., y + h / 2.);
+        rt.pointer_down(x + w / 2., y + h / 2.);
+        rt.pointer_up(x + w / 2., y + h / 2.);
+        rt.frame(time);
+    }
+
+    #[test]
+    fn collapsing_one_channel_leaves_the_other_visible_and_tabs_switch() {
+        let mut rt = scene("chat-unreads");
+        assert_eq!(rt.state.favorites.feed.channels, ["100", "106"]);
+        click(&mut rt, "collapse-100", 0.1);
+        assert!(rt.state.favorites.feed.collapsed.contains("100"));
+        rt.frame(0.15);
+        assert!(rt.find("inbox-jump-904").is_none());
+        assert!(rt.find("inbox-jump-903").is_some());
+        click(&mut rt, "inbox-mentions", 0.2);
+        assert_eq!(rt.state.favorites.feed.tab, Tab::Mentions);
+        click(&mut rt, "inbox-filter", 0.3);
+        assert!(rt.state.favorites.feed.menu);
+        click(&mut rt, "inbox-saved", 0.4);
+        assert_eq!(rt.state.favorites.feed.tab, Tab::Saved);
+        assert!(rt.find("favorites-files").is_some());
+    }
+
+    #[test]
+    fn switching_or_closing_invalidates_requests() {
+        let mut rt = scene("chat-mentions");
+        let s = &mut rt.state;
+        let request = s.favorites.request;
+        let hits = s.favorites.feed.hits.clone();
+        s.select_tab(Tab::Unread);
+        s.receive_inbox(request, Some(hits.clone()));
+        assert!(s.favorites.feed.hits.is_empty());
+        s.select_tab(Tab::Mentions);
+        let request = s.favorites.request;
+        s.favorites.close();
+        s.receive_inbox(request, Some(hits));
+        assert!(s.favorites.feed.hits.is_empty());
+        assert!(!s.favorites.open);
+    }
+
+    #[test]
+    fn failed_removal_keeps_the_mention() {
+        let mut rt = scene("chat-mentions");
+        let s = &mut rt.state;
+        s.read_mentions();
+        s.receive_inbox(s.favorites.request, None);
+        assert!(s.favorites.error.is_some());
+        assert_eq!(s.favorites.feed.hits.len(), 1);
+        s.read_mentions();
+        s.receive_inbox(s.favorites.request, Some(vec![]));
+        assert!(s.favorites.feed.hits.is_empty());
+    }
 }
