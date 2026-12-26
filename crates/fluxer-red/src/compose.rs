@@ -12,7 +12,9 @@ use fluxer_red_net::{
     Attachment, Block, BlockKind, Draft, Message, NetError, Run, RunKind, Transfer,
 };
 use jiff::Timestamp;
-pub use reactions::{sample as sample_reactions, view as reactions};
+pub use reactions::{
+    open_reactors as sample_reactors, sample as sample_reactions, view as reactions,
+};
 use rune::{Color, El, Icon, Key, KeyEvent, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, Menu, MenuItem, TextArea,
@@ -52,8 +54,8 @@ pub struct Desk {
 }
 
 #[derive(Default)]
-struct Compose {
-    text: TextEdit,
+pub struct Compose {
+    pub text: TextEdit,
     files: Vec<Attachment>,
     /// Groups of files still being read. The message waits for them.
     reading: usize,
@@ -150,6 +152,10 @@ impl Desk {
         Some(&out.draft.nonce)
     }
 
+    pub fn reactors_people(&self) -> &[fluxer_red_net::Person] {
+        self.reactions.reactors_people()
+    }
+
     /// Hashes everything in `Desk` that affects how one message row is drawn.
     pub fn hash_message_state(&self, id: &str, h: &mut impl std::hash::Hasher) {
         use std::hash::Hash;
@@ -195,9 +201,18 @@ impl Compose {
 }
 
 impl State {
-    fn compose(&mut self) -> Option<&mut Compose> {
+    pub fn compose(&mut self) -> Option<&mut Compose> {
         let channel = &self.chat.as_ref()?.channel;
         self.desk.channels.get_mut(channel)
+    }
+
+    pub fn compose_ref(&self) -> Option<&Compose> {
+        let channel = &self.chat.as_ref()?.channel;
+        self.desk.channels.get(channel)
+    }
+
+    pub fn close_menu(&mut self) {
+        self.desk.menu = None;
     }
 
     /// The ID of the account.
@@ -208,7 +223,7 @@ impl State {
         }
     }
 
-    fn open_channel(&self) -> Option<&fluxer_red_net::Channel> {
+    pub fn open_channel(&self) -> Option<&fluxer_red_net::Channel> {
         let id = &self.chat.as_ref()?.channel;
         let dir = self.directory()?;
         dir.communities
@@ -227,13 +242,16 @@ impl State {
         message::is_normal(message) && self.me() == Some(&message.author.id)
     }
 
-    /// Whether the account can delete this message: its own, or any normal message as a moderator.
-    fn can_delete(&self, message: &Message) -> bool {
-        self.is_mine(message)
-            || (message::is_normal(message) && self.open_channel().is_some_and(|c| c.can_delete))
+    pub(super) fn can_moderate(&self) -> bool {
+        self.open_channel().is_some_and(|c| c.can_delete)
     }
 
-    fn message(&self, id: &str) -> Option<&Message> {
+    /// Whether the account can delete this message: its own, or any normal message as a moderator.
+    fn can_delete(&self, message: &Message) -> bool {
+        self.is_mine(message) || (message::is_normal(message) && self.can_moderate())
+    }
+
+    pub fn message(&self, id: &str) -> Option<&Message> {
         let page = self.chat.as_ref()?.page()?;
         page.messages.iter().find(|m| m.id == id)
     }
@@ -570,7 +588,10 @@ impl State {
                     message.edited = prev.edited;
                 }
             }
-            Write::React { id, emoji, .. } => self.on_reacted(channel, id, emoji, &result),
+            Write::React { id, emoji, .. } => self.on_reacted(channel, id, emoji, None, &result),
+            Write::RemoveReaction { id, emoji, user } => {
+                self.on_reacted(channel, id, emoji, Some(user), &result)
+            }
             Write::Delete { id } => {
                 let mut restore = None;
                 if let Some(deletion) = &mut self.desk.deletion
@@ -710,6 +731,7 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         "Enviar"
     };
     out = out.children(attach::view(compose, s.desk.over, k));
+    out = out.children(crate::autocomplete::view(s, k));
     let ready = compose.is_ready();
     let field = TextArea::new(&compose.text)
         .label(format!("Mensagem para {name}"))
@@ -719,15 +741,20 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         .on_edit_opt(|s: &mut State| s.compose().map(|c| &mut c.text))
         .on_input_paste(|s: &mut State, content, _| s.paste(content))
         .on_submit(|s: &mut State, tx: &mut Tx| s.submit(tx))
-        .on_key_preview(|s: &mut State, key: &KeyEvent, tx: &mut Tx| match key.key {
-            Key::Escape => s.step_back(),
-            Key::Up => {
-                let empty = s
-                    .compose()
-                    .is_some_and(|c| c.text.text.is_empty() && c.edit.is_none());
-                empty && s.edit_last(tx)
+        .on_key_preview(|s: &mut State, key: &KeyEvent, tx: &mut Tx| {
+            if s.on_autocomplete_key(key) {
+                return true;
             }
-            _ => false,
+            match key.key {
+                Key::Escape => s.step_back(),
+                Key::Up => {
+                    let empty = s
+                        .compose()
+                        .is_some_and(|c| c.text.text.is_empty() && c.edit.is_none());
+                    empty && s.edit_last(tx)
+                }
+                _ => false,
+            }
         })
         .build(k)
         .key(FIELD);
@@ -922,6 +949,45 @@ pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .key("react")
                 .on_select_tx(move |s: &mut State, tx: &mut Tx| s.choose_reaction(&reacted, tx)),
         );
+        if let Some(first) = message.reactions.first() {
+            let inspected = id();
+            let first_emoji = fluxer_red_net::Emoji {
+                name: first.name.clone(),
+                id: first.id.clone(),
+            };
+            menu = menu.item(MenuItem::new("Quem reagiu").key("reactors").on_select(
+                move |s: &mut State| s.inspect_reactions(&inspected, first_emoji.clone()),
+            ));
+        }
+        if !message.source.is_empty() {
+            let source = message.source.clone();
+            menu = menu.item(MenuItem::new("Copiar texto").key("copy-text").on_select_tx(
+                move |s: &mut State, tx: &mut Tx| {
+                    tx.copy(source.clone());
+                    s.desk.menu = None;
+                },
+            ));
+        }
+        let copied_id = id();
+        menu = menu.item(MenuItem::new("Copiar ID").key("copy-id").on_select_tx(
+            move |s: &mut State, tx: &mut Tx| {
+                tx.copy(copied_id.clone());
+                s.desk.menu = None;
+            },
+        ));
+        if s.can_manage_pins() {
+            let pinned_id = id();
+            let label = if s.is_pinned(message) {
+                "Desafixar"
+            } else {
+                "Fixar"
+            };
+            menu = menu.item(
+                MenuItem::new(label)
+                    .key("pin")
+                    .on_select(move |s: &mut State| s.toggle_pin(&pinned_id)),
+            );
+        }
         if s.is_mine(message) {
             let edited = id();
             menu = menu.item(

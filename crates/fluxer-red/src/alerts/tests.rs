@@ -22,6 +22,7 @@ fn channel(id: &str, last: &str, seen: &str) -> Channel {
         mentions: 0,
         can_write: true,
         can_delete: false,
+        can_pin: false,
     }
 }
 
@@ -53,6 +54,7 @@ fn live(s: &mut State, direct: Vec<Channel>) {
         *link = Link::Live(fluxer_red_net::Directory {
             communities: Vec::new(),
             direct,
+            relationships: Vec::new(),
         });
     }
 }

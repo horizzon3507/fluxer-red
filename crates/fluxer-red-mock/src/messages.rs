@@ -18,19 +18,55 @@ pub(crate) struct State {
     pub files: Files,
     /// Oldest first.
     channels: HashMap<String, Vec<Value>>,
+    /// Reacting user IDs keyed by `(channel, message_id, emoji_key)`.
+    reactors: HashMap<(String, String, String), Vec<String>>,
+    /// Pinned message IDs per channel, newest pinned first.
+    pins: HashMap<String, Vec<String>>,
     made: u64,
     /// How many times pages were asked for.
     reads: usize,
 }
 
 impl State {
+    pub fn search(&self, body: &Value) -> (u16, Value) {
+        let Some(channel) = body["context_channel_id"].as_str() else {
+            return crate::not_found();
+        };
+        let query = body["content"].as_str().unwrap_or_default().to_lowercase();
+        let matches: Vec<_> = self
+            .channels
+            .get(channel)
+            .into_iter()
+            .flatten()
+            .rev()
+            .filter(|m| {
+                m["content"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .contains(&query)
+            })
+            .collect();
+        let page = body["page"].as_u64().unwrap_or(1).clamp(1, 400) as usize;
+        let limit = body["hits_per_page"].as_u64().unwrap_or(25).clamp(1, 25) as usize;
+        let messages: Vec<_> = matches
+            .iter()
+            .skip((page - 1) * limit)
+            .take(limit)
+            .collect();
+        (
+            200,
+            json!({"messages":messages,"total":matches.len(),"page":page,"hits_per_page":limit}),
+        )
+    }
+
     pub fn new(address: &str) -> Self {
         let mut state = Self {
             files: Files::new(address),
             ..Self::default()
         };
         let (bia, caio) = (person("2", "bia", "Bia"), person("3", "caio", "Caio"));
-        for i in 0..118 {
+        for i in 0..117 {
             let author = if i % 7 < 4 { &bia } else { &caio };
             let text = match i % 9 {
                 4 => format!(
@@ -43,7 +79,15 @@ impl State {
             state.add("102", author, &text);
         }
         state.add("102", &caio, SAMPLE);
-        let last = state.channels["102"][118].clone();
+        state.channels.get_mut("102").unwrap()[117]["pinned"] = json!(true);
+        let pinned_id = state.channels["102"][117]["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if !pinned_id.is_empty() {
+            state.pins.insert("102".into(), vec![pinned_id]);
+        }
+        let last = state.channels["102"][117].clone();
         let mut reply = state.draft("102", &bia, "Ficou *ótimo* 🎉");
         reply["type"] = json!(19);
         reply["referenced_message"] = last;
@@ -58,7 +102,38 @@ impl State {
             { "emoji": { "name": "🎉" }, "count": 2, "me": true },
             { "emoji": { "name": "fluxer", "id": "9" }, "count": 1 },
         ]);
+        let reply_id = reply["id"].as_str().unwrap().to_owned();
+        state.reactors.insert(
+            ("102".into(), reply_id.clone(), "🎉".into()),
+            vec!["1".into(), "2".into()],
+        );
+        state.reactors.insert(
+            ("102".into(), reply_id, "fluxer:9".into()),
+            vec!["2".into()],
+        );
         state.put("102", reply);
+        let mut rich = state.draft(
+            "102",
+            &caio,
+            "Encontro marcado para <t:1798212645:F> (<t:1798212645:R>).",
+        );
+        rich["embeds"] = json!([{
+            "title": "Notas da versão 0.4",
+            "description": "Embeds, figurinhas e datas formatadas no chat.",
+            "url": "https://fluxer.com/releases",
+            "color": 0xE06C75,
+            "author": { "name": "Equipe Fluxer" },
+            "footer": { "text": "fluxer-red" },
+            "timestamp": "2026-12-25T15:30:00.000Z",
+            "fields": [
+                { "name": "Status", "value": "Pronto", "inline": true },
+                { "name": "Plataformas", "value": "Linux, macOS, Windows", "inline": true }
+            ]
+        }]);
+        rich["sticker_items"] = json!([
+            { "id": "901", "name": "aceno", "format_type": 1 }
+        ]);
+        state.put("102", rich);
         state.add("200", &bia, "Oi, <@1>! Tudo bem?");
         state.add("200", &crate::user(), "Tudo! E você?");
         let mut join = state.draft("201", &caio, "");
@@ -200,6 +275,24 @@ impl Mock {
     }
 }
 
+fn person_by_id(id: &str) -> Value {
+    match id {
+        "1" => crate::user(),
+        "2" => person("2", "bia", "Bia"),
+        "3" => person("3", "caio", "Caio"),
+        "4" => person("4", "davi", "Davi"),
+        other => person(other, other, other),
+    }
+}
+
+fn emoji_key(emoji: &Value) -> String {
+    let name = emoji["name"].as_str().unwrap_or_default();
+    match emoji["id"].as_str().filter(|id| !id.is_empty()) {
+        Some(id) => format!("{name}:{id}"),
+        None => name.to_owned(),
+    }
+}
+
 /// Adds or takes away one person's reaction. Returns false if there is no such message.
 fn react(
     state: &mut crate::State,
@@ -212,25 +305,43 @@ fn react(
     let Some(message) = list.iter_mut().find(|m| m["id"] == id) else {
         return false;
     };
-    let mine = user == "1";
+    let key = (channel.to_owned(), id.to_owned(), emoji_key(emoji));
+    let users = state.messages.reactors.entry(key.clone()).or_default();
+    let had = users.iter().any(|u| u == user);
+    if on && !had {
+        users.push(user.to_owned());
+    } else if !on && had {
+        users.retain(|u| u != user);
+    } else {
+        return true;
+    }
+    let count = users.len() as u64;
+    let mine = users.iter().any(|u| u == "1");
+    if count == 0 {
+        state.messages.reactors.remove(&key);
+    }
     let mut reactions = message["reactions"].as_array().cloned().unwrap_or_default();
     let found = reactions.iter().position(|r| r["emoji"] == *emoji);
     match found {
-        Some(i) if mine && (reactions[i]["me"] == true) == on => return true,
-        None if !on => return true,
+        Some(i) if count == 0 => {
+            reactions.remove(i);
+        }
         Some(i) => {
-            let count = reactions[i]["count"].as_u64().unwrap();
-            let count = if on { count + 1 } else { count - 1 };
             reactions[i]["count"] = json!(count);
             if mine {
-                reactions[i]["me"] = json!(on);
-            }
-            if count == 0 {
-                reactions.remove(i);
+                reactions[i]["me"] = json!(true);
+            } else if let Some(obj) = reactions[i].as_object_mut() {
+                obj.remove("me");
             }
         }
-        None if mine => reactions.push(json!({ "emoji": emoji, "count": 1, "me": true })),
-        None => reactions.push(json!({ "emoji": emoji, "count": 1 })),
+        None if count > 0 => {
+            let mut item = json!({ "emoji": emoji, "count": count });
+            if mine {
+                item["me"] = json!(true);
+            }
+            reactions.push(item);
+        }
+        None => {}
     }
     message["reactions"] = json!(reactions);
     let event = if on {
@@ -346,6 +457,43 @@ pub(crate) fn api(
             state.gateway.mark_read(channel, id);
             (204, Value::Null)
         }
+        (Method::Get, [id, "reactions", emoji]) => {
+            let Some(emoji) = read_emoji(emoji) else {
+                return (400, json!({ "code": "INVALID_FORM_BODY" }));
+            };
+            let list = state.messages.channels.get(channel);
+            if !list.is_some_and(|list| list.iter().any(|m| m["id"] == *id)) {
+                return (404, json!({ "code": "UNKNOWN_MESSAGE" }));
+            }
+            let after = query
+                .split('&')
+                .filter_map(|pair| pair.split_once('='))
+                .find(|(k, _)| *k == "after")
+                .map(|(_, v)| v);
+            let limit = query
+                .split('&')
+                .filter_map(|pair| pair.split_once('='))
+                .find(|(k, _)| *k == "limit")
+                .and_then(|(_, v)| v.parse::<usize>().ok())
+                .unwrap_or(100)
+                .clamp(1, 100);
+            let key = (channel.to_owned(), (*id).to_owned(), emoji_key(&emoji));
+            let all = state
+                .messages
+                .reactors
+                .get(&key)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let start = after
+                .and_then(|id| all.iter().position(|u| u == id).map(|i| i + 1))
+                .unwrap_or(0);
+            let users: Vec<Value> = all[start..]
+                .iter()
+                .take(limit)
+                .map(|uid| person_by_id(uid))
+                .collect();
+            (200, json!(users))
+        }
         // `user` isn't in the real API. It lets a test speak for someone else.
         (Method::Put | Method::Delete, [id, "reactions", emoji, "@me"]) => {
             let Some(emoji) = read_emoji(emoji) else {
@@ -353,6 +501,16 @@ pub(crate) fn api(
             };
             let user = body["user"].as_str().unwrap_or("1");
             if react(state, (channel, id), user, &emoji, *method == Method::Put) {
+                (204, Value::Null)
+            } else {
+                (404, json!({ "code": "UNKNOWN_MESSAGE" }))
+            }
+        }
+        (Method::Delete, [id, "reactions", emoji, user]) => {
+            let Some(emoji) = read_emoji(emoji) else {
+                return (400, json!({ "code": "INVALID_FORM_BODY" }));
+            };
+            if react(state, (channel, id), user, &emoji, false) {
                 (204, Value::Null)
             } else {
                 (404, json!({ "code": "UNKNOWN_MESSAGE" }))
@@ -374,6 +532,60 @@ pub(crate) fn api(
                 return (404, json!({ "code": "UNKNOWN_MESSAGE" }));
             }
             delete(state, channel, id);
+            (204, Value::Null)
+        }
+        _ => crate::not_found(),
+    }
+}
+
+pub(crate) fn pins_api(
+    method: &Method,
+    channel: &str,
+    rest: &[&str],
+    state: &mut crate::State,
+) -> (u16, Value) {
+    match (method, rest) {
+        (Method::Get, []) => {
+            let ids = state
+                .messages
+                .pins
+                .get(channel)
+                .cloned()
+                .unwrap_or_default();
+            let list = state.messages.channels.get(channel);
+            let items: Vec<Value> = ids
+                .iter()
+                .filter_map(|id| list.and_then(|msgs| msgs.iter().find(|m| m["id"] == *id)))
+                .map(|msg| {
+                    let mut m = msg.clone();
+                    m["pinned"] = json!(true);
+                    json!({
+                        "message": m,
+                        "pinned_at": msg["timestamp"],
+                    })
+                })
+                .collect();
+            (200, json!({ "items": items, "has_more": false }))
+        }
+        (Method::Put, [id]) => {
+            let exists = state
+                .messages
+                .channels
+                .get(channel)
+                .is_some_and(|list| list.iter().any(|m| m["id"] == *id));
+            if !exists {
+                return (404, json!({ "code": "UNKNOWN_MESSAGE" }));
+            }
+            let entry = state.messages.pins.entry(channel.into()).or_default();
+            if !entry.iter().any(|existing| existing == id) {
+                entry.insert(0, (*id).to_owned());
+            }
+            (204, Value::Null)
+        }
+        (Method::Delete, [id]) => {
+            if let Some(entry) = state.messages.pins.get_mut(channel) {
+                entry.retain(|existing| existing != id);
+            }
             (204, Value::Null)
         }
         _ => crate::not_found(),

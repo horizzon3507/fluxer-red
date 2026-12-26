@@ -313,6 +313,87 @@ fn api(
             match (method, rest) {
                 (Method::Get, ["users", "@me"]) => (200, state.gateway.user.clone()),
                 (Method::Patch, ["users" | "guilds", ..]) => account::patch(rest, body, state),
+                (Method::Post, ["users", "@me", "relationships"]) => {
+                    let username = body["username"].as_str().unwrap_or_default().to_lowercase();
+                    let found = ["2", "3", "4"].into_iter().find_map(|id| {
+                        let (status, u) = mock_user(id);
+                        (status == 200 && u["username"].as_str() == Some(username.as_str()))
+                            .then_some((id, u))
+                    });
+                    match found {
+                        Some((id, u)) => {
+                            let event = json!({ "id": id, "type": 4, "user": u });
+                            state.gateway.dispatch("RELATIONSHIP_ADD", &event);
+                            (204, Value::Null)
+                        }
+                        None => not_found(),
+                    }
+                }
+                (Method::Put, ["users", "@me", "relationships", id]) => {
+                    let (status, u) = mock_user(id);
+                    if status != 200 {
+                        return (status, u);
+                    }
+                    let kind = body["type"].as_u64().unwrap_or(1);
+                    let event = json!({ "id": id, "type": kind, "user": u });
+                    state.gateway.dispatch("RELATIONSHIP_ADD", &event);
+                    (204, Value::Null)
+                }
+                (Method::Delete, ["users", "@me", "relationships", id]) => {
+                    let event = json!({ "id": id, "type": 0 });
+                    state.gateway.dispatch("RELATIONSHIP_REMOVE", &event);
+                    (204, Value::Null)
+                }
+                (Method::Post, ["users", "@me", "channels"]) => {
+                    let recipient = body["recipient_id"].as_str().unwrap_or_default();
+                    let (status, u) = mock_user(recipient);
+                    if status != 200 {
+                        return (status, u);
+                    }
+                    let channel_id = if recipient == "2" {
+                        "200".to_owned()
+                    } else {
+                        format!("21{recipient}")
+                    };
+                    let channel = json!({
+                        "id": channel_id,
+                        "type": 1,
+                        "recipients": [u],
+                    });
+                    state.gateway.dispatch("CHANNEL_CREATE", &channel);
+                    (200, channel)
+                }
+                (Method::Get, ["invites", code]) => mock_invite(code),
+                (Method::Post, ["invites", code]) => {
+                    let (status, invite) = mock_invite(code);
+                    if status != 200 {
+                        return (status, invite);
+                    }
+                    let guild = json!({
+                        "id": invite["guild"]["id"],
+                        "properties": {
+                            "name": invite["guild"]["name"],
+                            "icon": invite["guild"]["icon"],
+                        },
+                        "channels": [{
+                            "id": invite["channel"]["id"],
+                            "type": 0,
+                            "name": invite["channel"]["name"],
+                            "position": 0,
+                        }],
+                        "roles": [],
+                        "members": [],
+                        "joined_at": "2026-01-01T00:00:00Z",
+                    });
+                    state.gateway.dispatch("GUILD_CREATE", &guild);
+                    (200, invite)
+                }
+                (Method::Post, ["channels", _channel, "invites"]) => {
+                    (200, json!({ "code": "fluxer-mock" }))
+                }
+                (Method::Get, ["users", id, "profile"]) => mock_profile(id, query),
+                (Method::Get, ["users", id]) => mock_user(id),
+                (Method::Post, ["search", "messages"]) => state.messages.search(body),
                 (Method::Post, ["auth", "logout"]) => {
                     state.sessions.remove(&token);
                     (204, Value::Null)
@@ -350,6 +431,12 @@ fn api(
                     state.gateway.dispatch("TYPING_START", &typing);
                     (204, Value::Null)
                 }
+                (Method::Get, ["channels", channel, "messages", "pins"]) => {
+                    messages::pins_api(method, channel, &[], state)
+                }
+                (_, ["channels", channel, "pins", rest @ ..]) => {
+                    messages::pins_api(method, channel, rest, state)
+                }
                 (_, ["channels", channel, "messages", rest @ ..]) => {
                     messages::api(method, channel, rest, query, body, state)
                 }
@@ -362,6 +449,146 @@ fn api(
 
 fn user() -> Value {
     json!({ "id": "1", "username": "marina", "global_name": "Marina", "avatar": "ava-marina" })
+}
+
+fn mock_user(id: &str) -> (u16, Value) {
+    match id {
+        "1" => (
+            200,
+            json!({
+                "id": "1",
+                "username": "marina",
+                "global_name": "Marina",
+                "avatar": "ava-marina",
+                "accent_color": 0xE06C75,
+                "bio": "Construindo comunidades abertas."
+            }),
+        ),
+        "2" => (
+            200,
+            json!({
+                "id": "2",
+                "username": "bia",
+                "global_name": "Bia",
+                "avatar": "ava-bia",
+                "accent_color": 0x61AFEF,
+                "bio": "Design, café e tipografia."
+            }),
+        ),
+        "3" => (
+            200,
+            json!({
+                "id": "3",
+                "username": "caio",
+                "global_name": null,
+                "avatar": null,
+                "bio": "Sempre online de madrugada."
+            }),
+        ),
+        "4" => (
+            200,
+            json!({
+                "id": "4",
+                "username": "davi",
+                "global_name": "Davi",
+                "avatar": null
+            }),
+        ),
+        _ => not_found(),
+    }
+}
+
+fn mock_profile(id: &str, query: &str) -> (u16, Value) {
+    let (status, user) = mock_user(id);
+    if status != 200 {
+        return (status, user);
+    }
+    let guild_id = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("guild_id="));
+    let guild_member = match (id, guild_id) {
+        ("2", Some("10")) => json!({
+            "nick": "Bia (Design)",
+            "avatar": "guild-bia",
+            "roles": ["91"],
+            "joined_at": "2025-03-14T12:00:00Z"
+        }),
+        ("1", Some("10")) => json!({
+            "nick": null,
+            "avatar": null,
+            "roles": ["90"],
+            "joined_at": "2024-11-02T09:30:00Z"
+        }),
+        (_, Some("10")) => json!({
+            "nick": null,
+            "avatar": null,
+            "roles": [],
+            "joined_at": "2025-08-20T18:15:00Z"
+        }),
+        _ => Value::Null,
+    };
+    let pronouns = match id {
+        "1" | "2" => json!("ela/dela"),
+        "3" | "4" => json!("ele/dele"),
+        _ => Value::Null,
+    };
+    let mutual = if query
+        .split('&')
+        .any(|part| part == "with_mutual_guilds=true")
+    {
+        json!([{ "id": "10", "nick": null }])
+    } else {
+        json!([])
+    };
+    let guild_member_profile = if guild_id == Some("10") && id == "2" {
+        json!({
+            "bio": "Design na comunidade Fluxer.",
+            "pronouns": "ela/dela",
+            "accent_color": 0xE06C75,
+        })
+    } else {
+        Value::Null
+    };
+    (
+        200,
+        json!({
+            "user": user,
+            "user_profile": {
+                "bio": user["bio"],
+                "pronouns": pronouns,
+                "accent_color": user["accent_color"],
+            },
+            "guild_member": guild_member,
+            "guild_member_profile": guild_member_profile,
+            "mutual_guilds": mutual,
+        }),
+    )
+}
+
+fn mock_invite(code: &str) -> (u16, Value) {
+    match code {
+        "rust-br" => (
+            200,
+            json!({
+                "code": "rust-br",
+                "guild": { "id": "30", "name": "Rust Brasil", "icon": null },
+                "channel": { "id": "301", "name": "boas-vindas" },
+                "approximate_member_count": 420,
+                "approximate_presence_count": 58,
+            }),
+        ),
+        "fluxer-pt" => (
+            200,
+            json!({
+                "code": "fluxer-pt",
+                "guild": { "id": "10", "name": "Fluxer em Português", "icon": "ico-fluxer" },
+                "channel": { "id": "102", "name": "geral" },
+                "approximate_member_count": 128,
+                "approximate_presence_count": 24,
+            }),
+        ),
+        _ => not_found(),
+    }
 }
 
 fn not_found() -> (u16, Value) {

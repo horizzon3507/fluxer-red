@@ -11,7 +11,10 @@ use jiff::{Timestamp, ZonedDateTime, civil::Date, tz::TimeZone};
 use rune::{El, Link, Span, Tx, col, el, memo, rich, row, text};
 use rune_kit::Kit;
 
-use crate::{app::State, avatars, chat::find_channel, compose, home, pictures, prefs::Density};
+use crate::{
+    app::State, avatars, chat::find_channel, compose, embeds, home, pictures, prefs::Density,
+    profile::ProfileSeed,
+};
 
 #[cfg(test)]
 std::thread_local! {
@@ -86,6 +89,10 @@ fn row_version(
                         )
                     });
                 target.hash(&mut h);
+            } else if run.kind == RunKind::Time && run.text == "R" {
+                let formatted =
+                    embeds::format_timestamp(&run.target, &run.text, Timestamp::now(), &s.zone);
+                formatted.hash(&mut h);
             }
             if run.kind == RunKind::Emoji && !run.target.is_empty() {
                 s.avatars
@@ -104,10 +111,28 @@ fn row_version(
     for file in &message.files {
         s.pictures.version(&file.id).hash(&mut h);
     }
+    for embed in &message.embeds {
+        if let Some(media) = &embed.image {
+            s.pictures
+                .version(&embeds::media_key(&media.url))
+                .hash(&mut h);
+        }
+        if let Some(thumb) = &embed.thumbnail {
+            s.pictures
+                .version(&embeds::media_key(&thumb.url))
+                .hash(&mut h);
+        }
+    }
+    for sticker in &message.stickers {
+        s.avatars
+            .version(embeds::sticker_asset(sticker).as_ref())
+            .hash(&mut h);
+    }
     s.avatars
         .version(avatars::person_asset(&message.author).as_ref())
         .hash(&mut h);
     s.role_color(&message.author.id).hash(&mut h);
+    crate::chat::is_highlighted(s, &message.id).hash(&mut h);
     s.desk.hash_message_state(&message.id, &mut h);
     h.finish()
 }
@@ -156,8 +181,24 @@ fn build(
         words = words.child(answered(reply, k));
     }
     let author = display_name(&message.author);
-    let author_color = avatars::role_color(s.role_color(&message.author.id), k);
+    let author_color_rgb = s.role_color(&message.author.id);
+    let author_color = avatars::role_color(author_color_rgb, k);
+    let author_asset = avatars::person_asset(&message.author);
+    let author_seed = ProfileSeed {
+        user_id: message.author.id.clone(),
+        community: s
+            .directory()
+            .and_then(|d| s.home.community(d))
+            .map(|c| c.id.clone()),
+        name: author.to_owned(),
+        username: None,
+        avatar: author_asset.clone(),
+        status: None,
+        color: author_color_rgb,
+        focus_return: None,
+    };
     if !goes_on {
+        let name_seed = author_seed.clone();
         words = words.child(
             row()
                 .w_full()
@@ -168,7 +209,12 @@ fn build(
                         .key("author")
                         .font(k.ty.body_medium)
                         .color(author_color)
-                        .truncate(),
+                        .truncate()
+                        .focusable(true)
+                        .focus_ring(2.0, 2.0, k.c.border_focus)
+                        .on_press(move |s: &mut State, _: &mut Tx| {
+                            s.open_profile(name_seed.clone())
+                        }),
                 )
                 .child(
                     text(clock.to_owned())
@@ -184,7 +230,21 @@ fn build(
     for file in &message.files {
         words = words.child(pictures::view(s, message, file, k));
     }
-    if message.blocks.is_empty() && message.files.is_empty() {
+    for (i, embed) in message.embeds.iter().enumerate() {
+        words = words.child(embeds::embed_view(s, embed, i, k));
+    }
+    if !message.stickers.is_empty() {
+        let mut shelf = row().gap(8.0).items_end();
+        for (i, sticker) in message.stickers.iter().enumerate() {
+            shelf = shelf.child(embeds::sticker_view(s, sticker, i, k));
+        }
+        words = words.child(shelf);
+    }
+    if message.blocks.is_empty()
+        && message.files.is_empty()
+        && message.embeds.is_empty()
+        && message.stickers.is_empty()
+    {
         words = words.child(faint(
             "O fluxer-red ainda não mostra o que há nesta mensagem.",
             k,
@@ -202,19 +262,29 @@ fn build(
     let side = if goes_on {
         el().w(FACE).shrink_by(0.0)
     } else {
-        avatars::face(s, avatars::person_asset(&message.author), author, FACE, k)
+        let face_seed = author_seed;
+        avatars::face(s, author_asset, author, FACE, k)
+            .key("author-avatar")
+            .on_press(move |s: &mut State, _: &mut Tx| s.open_profile(face_seed.clone()))
     };
-    out.child(
-        row()
-            .w_full()
-            .gap(12.0)
-            .px(16.0)
-            .pt(above)
-            .hover_group()
-            .child(side)
-            .child(words)
-            .child(compose::actions(s, message, k)),
-    )
+    let mut line = row()
+        .w_full()
+        .gap(12.0)
+        .px(16.0)
+        .pt(above)
+        .pb(if crate::chat::is_highlighted(s, &message.id) {
+            6.0
+        } else {
+            0.0
+        })
+        .hover_group()
+        .child(side)
+        .child(words)
+        .child(compose::actions(s, message, k));
+    if crate::chat::is_highlighted(s, &message.id) {
+        line = line.fill(k.c.bg_accent.alpha(0.18));
+    }
+    out.child(line)
 }
 
 /// Whether a person wrote it, and not the server.
@@ -248,12 +318,26 @@ fn answered(reply: &Reply, k: &Kit) -> El {
             reply.text
         )
     };
-    text(words)
-        .key("reply")
+    let label = text(words.clone())
         .font(k.ty.ui)
         .color(k.c.text_muted)
         .w_full()
-        .truncate()
+        .truncate();
+    if reply.id.is_empty() {
+        return label.key("reply");
+    }
+    let target = reply.id.clone();
+    row()
+        .key("reply")
+        .role("button")
+        .label(format!("Ir para a mensagem respondida: {words}"))
+        .focusable(true)
+        .focus_ring(2.0, 2.0, k.c.border_focus)
+        .w_full()
+        .radius(k.radius.sm)
+        .hover(k.c.bg_deep)
+        .child(label)
+        .on_press(move |s: &mut State, tx: &mut Tx| s.jump_to_message(&target, tx))
 }
 
 fn faint(words: &str, k: &Kit) -> El {
@@ -306,20 +390,38 @@ fn block(s: &State, message: &Message, block: &Block, k: &Kit) -> El {
         }
         BlockKind::Code if covered => words.font(k.ty.body),
         BlockKind::Code => {
-            let code = block.runs.iter().map(|run| run.text.as_str());
+            let code: String = block.runs.iter().map(|run| run.text.as_str()).collect();
+            let copy_text = code.clone();
             col()
                 .w_full()
                 .padding(10.0)
+                .gap(6.0)
                 .radius(k.radius.md)
                 .fill(k.c.bg_deep)
                 .border(1.0, k.c.border_muted)
                 .child(
-                    text(code.collect::<String>())
-                        .font(k.ty.mono)
-                        .color(k.c.text_base)
+                    row()
                         .w_full()
-                        .wrap()
-                        .selectable(true),
+                        .items_start()
+                        .gap(8.0)
+                        .child(
+                            text(code)
+                                .font(k.ty.mono)
+                                .color(k.c.text_base)
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .wrap()
+                                .selectable(true),
+                        )
+                        .child(
+                            rune_kit::Button::new("Copiar")
+                                .variant(rune_kit::ButtonVariant::Ghost)
+                                .on_press(move |_: &mut State, tx: &mut Tx| {
+                                    tx.copy(copy_text.clone());
+                                })
+                                .build(k)
+                                .key("copy-code"),
+                        ),
                 )
         }
     }
@@ -522,6 +624,14 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
                 }
                 None => words.push_str("#canal desconhecido"),
             },
+            RunKind::Time => {
+                words.push_str(&embeds::format_timestamp(
+                    &run.target,
+                    &run.text,
+                    Timestamp::now(),
+                    &s.zone,
+                ));
+            }
             _ => words.push_str(&run.text),
         }
         let range = start..words.len();
@@ -543,6 +653,12 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
         }
         match run.kind {
             RunKind::Plain | RunKind::Emoji => {}
+            RunKind::Time => {
+                style = style.bg(k.c.bg_deep, 3.0);
+                if let Some(tip) = embeds::format_tooltip(&run.target, &s.zone) {
+                    links.push(Link::new(range, String::new()).help(tip));
+                }
+            }
             RunKind::Link => {
                 style = style.color(k.c.text_accent);
                 style.underline = Some(k.c.text_accent);

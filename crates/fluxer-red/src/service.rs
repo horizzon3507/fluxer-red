@@ -15,7 +15,8 @@ use std::{
 
 use fluxer_red_net::{
     Ask, Asset, Attachment, Change, Draft, Emoji, End, Focus, Handoff, HandoffStatus, Instance,
-    NetError, News, Notice, Pace, RoomNews, Secret, Transfer, Watch,
+    InviteAccepted, InviteInfo, Message, NetError, News, Notice, Pace, Person, Profile, RoomNews,
+    Secret, Transfer, Watch,
 };
 use rune::{
     credentials::Credentials,
@@ -75,6 +76,61 @@ pub enum FileNews {
         id: String,
         address: Option<String>,
     },
+    /// The people who reacted to a message with one emoji.
+    Reactors {
+        channel: String,
+        message: String,
+        emoji: Emoji,
+        after: Option<String>,
+        people: Result<Vec<Person>, NetError>,
+    },
+    /// Pinned messages of a channel, or `None` if loading failed.
+    Search(u64, Option<fluxer_red_net::SearchOutcome>),
+    Pins {
+        channel: String,
+        messages: Option<Vec<Message>>,
+    },
+    /// Result of pinning or unpinning a message.
+    PinChanged {
+        channel: String,
+        id: String,
+        pinned: bool,
+        ok: bool,
+    },
+    /// A person's profile loaded from the server.
+    Profile {
+        requester: String,
+        user: String,
+        community: Option<String>,
+        result: Box<Result<Profile, NetError>>,
+    },
+    /// Outcome of adding, accepting, blocking, or removing a relationship.
+    SocialAction {
+        requester: String,
+        message: String,
+        ok: bool,
+    },
+    /// A direct message channel opened or created for a person.
+    DirectOpened {
+        requester: String,
+        result: Result<String, NetError>,
+    },
+    /// Preview of a server invite code.
+    InvitePreview {
+        requester: String,
+        code: String,
+        result: Box<Result<InviteInfo, NetError>>,
+    },
+    /// Outcome of accepting a server invite.
+    InviteJoined {
+        requester: String,
+        result: Box<Result<InviteAccepted, NetError>>,
+    },
+    /// Shareable invite URL created for a channel.
+    InviteCreated {
+        requester: String,
+        result: Result<String, NetError>,
+    },
 }
 
 /// Something to do to the messages of a channel.
@@ -96,6 +152,12 @@ pub enum Write {
         id: String,
         emoji: Emoji,
         on: bool,
+    },
+    /// Removes one user's reaction from a message.
+    RemoveReaction {
+        id: String,
+        emoji: Emoji,
+        user: String,
     },
 }
 
@@ -257,12 +319,157 @@ impl Service {
         });
     }
 
+    /// Fetches a person's profile, optionally in the context of one community.
+    pub fn profile(
+        &self,
+        requester: String,
+        token: Secret,
+        user: String,
+        community: Option<String>,
+    ) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("profile", move || {
+            let result = work.call(|server| server.profile(&token, &user, community.as_deref()));
+            files(FileNews::Profile {
+                requester,
+                user,
+                community,
+                result: Box::new(result),
+            });
+        });
+    }
+
+    /// Sends a friend request by username.
+    pub fn add_friend(&self, requester: String, token: Secret, target: String) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("add friend", move || {
+            let (message, ok) = match work.call(|server| server.add_friend(&token, &target)) {
+                Ok(()) => (format!("Pedido de amizade enviado para {target}."), true),
+                Err(NetError::Api { status: 404, .. }) => (
+                    "Pessoa não encontrada. Confira o nome de usuário.".into(),
+                    false,
+                ),
+                Err(_) => ("Não foi possível enviar o pedido de amizade.".into(), false),
+            };
+            files(FileNews::SocialAction {
+                requester,
+                message,
+                ok,
+            });
+        });
+    }
+
+    /// Accepts a friend request (`kind = 1`) or blocks a person (`kind = 2`).
+    pub fn put_relationship(&self, requester: String, token: Secret, user: String, kind: u64) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("put relationship", move || {
+            let (message, ok) =
+                match work.call(|server| server.put_relationship(&token, &user, kind)) {
+                    Ok(()) if kind == 2 => ("Pessoa bloqueada.".into(), true),
+                    Ok(()) => ("Pedido de amizade aceito.".into(), true),
+                    Err(_) => ("Não foi possível atualizar a amizade.".into(), false),
+                };
+            files(FileNews::SocialAction {
+                requester,
+                message,
+                ok,
+            });
+        });
+    }
+
+    /// Removes a friend, cancels/declines a request, or unblocks a person.
+    pub fn remove_relationship(&self, requester: String, token: Secret, user: String) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("remove relationship", move || {
+            let (message, ok) = match work.call(|server| server.remove_relationship(&token, &user))
+            {
+                Ok(()) => ("Relação removida.".into(), true),
+                Err(_) => ("Não foi possível remover a relação.".into(), false),
+            };
+            files(FileNews::SocialAction {
+                requester,
+                message,
+                ok,
+            });
+        });
+    }
+
+    /// Opens or creates a direct message channel with `recipient`.
+    pub fn open_dm(&self, requester: String, token: Secret, recipient: String) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("open dm", move || {
+            let result = work.call(|server| server.open_dm(&token, &recipient));
+            files(FileNews::DirectOpened { requester, result });
+        });
+    }
+
+    /// Looks up a server invite without joining yet.
+    pub fn preview_invite(&self, requester: String, token: Secret, code: String) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("preview invite", move || {
+            let result = work.call(|server| server.preview_invite(&token, &code));
+            files(FileNews::InvitePreview {
+                requester,
+                code,
+                result: Box::new(result),
+            });
+        });
+    }
+
+    /// Accepts a server invite and joins its community.
+    pub fn accept_invite(&self, requester: String, token: Secret, code: String) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("accept invite", move || {
+            let result = work.call(|server| server.accept_invite(&token, &code));
+            files(FileNews::InviteJoined {
+                requester,
+                result: Box::new(result),
+            });
+        });
+    }
+
+    /// Creates a shareable server invite URL for `channel`.
+    pub fn create_invite(&self, requester: String, token: Secret, channel: String) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("create invite", move || {
+            let result = work.call(|server| {
+                let code = server.create_invite(&token, &channel)?;
+                Ok(server.invite_url(&code))
+            });
+            files(FileNews::InviteCreated { requester, result });
+        });
+    }
+
     /// Finds the address that opens a file in a browser.
     pub fn address(&self, token: Secret, id: String, url: String) {
         let (work, files) = (self.work.clone(), self.files.clone());
         spawn("file address", move || {
             let address = work.file(|server| server.link(&token, &url));
             files(FileNews::Address { id, address });
+        });
+    }
+
+    /// Lists who reacted to a message with one emoji, optionally paging after a user ID.
+    pub fn reaction_users(
+        &self,
+        token: Secret,
+        channel: String,
+        message: String,
+        emoji: Emoji,
+        after: Option<String>,
+    ) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("reaction users", move || {
+            let people = Instance::discover(&work.address).and_then(|server| {
+                server.reaction_users(&token, &channel, &message, &emoji, after.as_deref())
+            });
+            files(FileNews::Reactors {
+                channel,
+                message,
+                emoji,
+                after,
+                people,
+            });
         });
     }
 
@@ -318,6 +525,49 @@ impl Service {
         });
     }
 
+    pub fn search(
+        &self,
+        request: u64,
+        token: Secret,
+        me: String,
+        query: fluxer_red_net::SearchQuery,
+    ) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("search", move || {
+            let result = work.file(|instance| instance.search_messages(&token, &me, &query));
+            files(FileNews::Search(request, result));
+        });
+    }
+
+    pub fn pins(&self, token: Secret, channel: String) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("pins", move || {
+            let messages = work.file(|instance| instance.pins(&token, &channel));
+            files(FileNews::Pins { channel, messages });
+        });
+    }
+
+    pub fn set_pin(&self, token: Secret, channel: String, id: String, pin: bool) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("set-pin", move || {
+            let ok = work
+                .file(|instance| {
+                    if pin {
+                        instance.pin(&token, &channel, &id)
+                    } else {
+                        instance.unpin(&token, &channel, &id)
+                    }
+                })
+                .is_some();
+            files(FileNews::PinChanged {
+                channel,
+                id,
+                pinned: pin,
+                ok,
+            });
+        });
+    }
+
     pub fn sign_out(&mut self, token: Secret) {
         self.live = None;
         self.marks = None;
@@ -351,6 +601,14 @@ impl Work {
     }
 
     fn file<T>(&self, ask: impl FnOnce(&Instance) -> Result<T, NetError>) -> Option<T> {
+        let result = self.call(ask);
+        if let Err(error) = &result {
+            eprintln!("fluxer-red: can't read a file: {error}");
+        }
+        result.ok()
+    }
+
+    fn call<T>(&self, ask: impl FnOnce(&Instance) -> Result<T, NetError>) -> Result<T, NetError> {
         let server = || self.server.lock().unwrap_or_else(|e| e.into_inner());
         let known = server().clone();
         let result = known
@@ -359,12 +617,11 @@ impl Work {
                 *server() = Some(instance.clone());
                 ask(&instance)
             });
-        if let Err(error) = &result {
-            eprintln!("fluxer-red: can't read a file: {error}");
+        if result.is_err() {
             // The server can have moved.
             *server() = None;
         }
-        result.ok()
+        result
     }
 
     fn ask_room(&self, ask: Ask) {
@@ -388,6 +645,9 @@ impl Work {
             Write::Delete { id } => instance.delete(token, channel, id),
             Write::React { me, id, emoji, on } => {
                 instance.react(token, me, channel, id, emoji, *on)
+            }
+            Write::RemoveReaction { id, emoji, user } => {
+                return instance.remove_reaction(token, channel, id, emoji, user);
             }
         }?;
         self.ask_room(Ask::Frame(frame));

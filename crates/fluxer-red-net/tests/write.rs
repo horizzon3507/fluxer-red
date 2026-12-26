@@ -178,6 +178,37 @@ fn a_reaction_comes_back_as_an_event() {
     let added = read(&react(&emoji, &id, true).unwrap());
     assert_eq!(added["d"]["emoji"], json!({ "name": "bolo", "id": "9" }));
     assert!(react(&emoji, "1", true).is_err());
+
+    // Listing who reacted returns the reacting users, and removing another user's reaction works.
+    mock.react("103", &id, "❤️", true);
+    let heart = Emoji {
+        name: "❤️".into(),
+        id: String::new(),
+    };
+    let people = instance
+        .reaction_users(&token, "103", &id, &heart, None)
+        .unwrap();
+    assert_eq!(people.len(), 1);
+    assert_eq!(people[0].id, "2");
+    assert_eq!(people[0].name, "Bia");
+
+    // Paging after the last returned user returns an empty second page.
+    assert!(
+        instance
+            .reaction_users(&token, "103", &id, &heart, Some("2"))
+            .unwrap()
+            .is_empty()
+    );
+
+    instance
+        .remove_reaction(&token, "103", &id, &heart, "2")
+        .unwrap();
+    assert!(
+        instance
+            .reaction_users(&token, "103", &id, &heart, None)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -185,4 +216,41 @@ fn writing_is_told_to_the_channel() {
     let (mock, instance, token) = open();
     instance.typing(&token, "103").unwrap();
     assert_eq!(mock.typed(), 1);
+}
+
+#[test]
+fn search_pages_stay_in_channel_and_keep_newest_first() {
+    use fluxer_red_net::{SearchOutcome, SearchQuery, SearchScope};
+    let (mock, instance, token) = open();
+    let old = mock.say("102", "Revisar projeto");
+    let new = mock.say("102", "Projeto pronto");
+    mock.say("200", "projeto privado");
+    let mut query = SearchQuery::new("projeto", SearchScope::Channel("102".into()));
+    query.hits_per_page = 1;
+    for (page, id) in [(1, new), (2, old)] {
+        query.page = page;
+        let SearchOutcome::Ready(result) = instance.search_messages(&token, "1", &query).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(result.total, 2);
+        assert_eq!(result.hits[0].message.id, id);
+    }
+}
+
+#[test]
+fn pins_can_be_listed_added_and_removed() {
+    let (mock, instance, token) = open();
+    let initial = instance.pins(&token, "102").unwrap();
+    assert_eq!(initial.len(), 1);
+
+    let id = mock.say("103", "Fixar esta mensagem");
+    assert!(instance.pins(&token, "103").unwrap().is_empty());
+    instance.pin(&token, "103", &id).unwrap();
+    let pinned = instance.pins(&token, "103").unwrap();
+    assert_eq!(pinned.len(), 1);
+    assert_eq!(pinned[0].id, id);
+
+    instance.unpin(&token, "103", &id).unwrap();
+    assert!(instance.pins(&token, "103").unwrap().is_empty());
 }

@@ -2,18 +2,24 @@
 
 mod alerts;
 mod app;
+mod autocomplete;
 mod avatars;
 mod chat;
 mod compose;
+mod embeds;
 mod home;
 mod login;
 mod message;
 mod people;
 mod pictures;
+mod pins;
 mod prefs;
+mod profile;
+mod search;
 mod service;
 mod session;
 mod settings;
+mod social;
 
 use std::{sync::Arc, time::Duration};
 
