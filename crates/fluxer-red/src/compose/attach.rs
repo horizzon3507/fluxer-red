@@ -31,6 +31,8 @@ pub enum Trouble {
     NoDialog,
 }
 
+const IMAGE_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "avif"];
+
 impl State {
     pub(super) fn choose_files(tx: &mut Tx, images: bool) {
         let options = FileDialogOptions {
@@ -41,12 +43,7 @@ impl State {
             }
             .into(),
             filters: if images {
-                vec![(
-                    "Imagens".into(),
-                    ["jpg", "jpeg", "png", "webp", "gif", "avif"]
-                        .map(String::from)
-                        .into(),
-                )]
+                vec![("Imagens".into(), IMAGE_EXTENSIONS.map(String::from).into())]
             } else {
                 vec![]
             },
@@ -132,20 +129,20 @@ impl State {
         let cache = service.preview_cache();
         let pending = compose.files.iter().skip(compose.previews.len());
         compose.previews.extend(pending.map(|file| {
-            matches!(
-                extension(file).as_str(),
-                "PNG" | "JPG" | "JPEG" | "WEBP" | "GIF"
-            )
-            .then(|| {
-                cache.load_scaled_with_limits(
-                    file.bytes.clone(),
-                    184.,
-                    2.,
-                    ImageLimits::new()
-                        .with_first_frame_only(true)
-                        .with_max_source_pixels(4096 * 4096),
-                )
-            })
+            let ext = extension(file);
+            IMAGE_EXTENSIONS
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case(&ext))
+                .then(|| {
+                    cache.load_scaled_with_limits(
+                        file.bytes.clone(),
+                        184.,
+                        2.,
+                        ImageLimits::new()
+                            .with_first_frame_only(true)
+                            .with_max_source_pixels(4096 * 4096),
+                    )
+                })
         }));
     }
 
