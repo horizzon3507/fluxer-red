@@ -291,6 +291,7 @@ fn build(
         let face_seed = author_seed;
         row()
             .key(format!("profile-author-{}", message.id))
+            .size(FACE, FACE)
             .role("button")
             .label(format!("Perfil de {author}"))
             .focusable(true)
