@@ -124,7 +124,6 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .child(text("Sair").color(k.c.danger.fg).font(k.ty.ui_medium))
                 .child(icon(&crate::glyphs::SIGN_OUT, 20.).color(k.c.danger.icon))
                 .on_press(|s: &mut State, tx: &mut Tx| {
-                    s.close_settings();
                     s.on(crate::session::Event::SignOut, tx);
                 }),
         );

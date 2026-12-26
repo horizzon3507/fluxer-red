@@ -12,9 +12,7 @@ use fluxer_red_net::{Channel, Community, Directory};
 use rune::{Cx, El, ScrollSpec, Tx, col, memo, row, text};
 use rune_kit::{
     Kit,
-    shell::{
-        PaneState, RowStatus, Sidebar, SidebarPeek, SidebarRow, SidebarToggle, SplitView, Toolbar,
-    },
+    shell::{PaneState, Sidebar, SidebarPeek, SidebarRow, SidebarToggle, SplitView, Toolbar},
 };
 
 use crate::{
@@ -354,8 +352,8 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
             .label("Comunidades")
             .focus_group()
             .items_center()
-            .gap(8.0)
-            .py(8.0)
+            .gap(10.0)
+            .py(6.0)
             .child(direct)
             .children((!s.prefs.now.hide_favorites).then(|| stars::button(starred, k)))
             .child(row().w(32.).h(1.).fill(k.c.border_base))
@@ -391,10 +389,10 @@ fn tile(
         } else {
             text(initials(name))
                 .font(k.ty.body_medium)
-                .color(k.c.text_base)
+                .color(if selected { k.c.white } else { k.c.text_base })
         }
     });
-    let indicator = if selected { 36. } else { 8. };
+    let indicator = if selected { 40. } else { 8. };
     let tile = col()
         .key(key.to_owned())
         .w(TILE)
@@ -402,7 +400,11 @@ fn tile(
         .shrink_by(0.0)
         .center()
         .radius(if selected { 14. } else { TILE / 2. })
-        .fill(k.c.layer_02)
+        .fill(if selected && place.is_some() {
+            rune::Color::srgb(0x413cdd)
+        } else {
+            k.c.layer_02
+        })
         .children((selected || unread || mentions > 0).then(|| {
             row()
                 .w(8.)
@@ -429,8 +431,9 @@ fn tile(
         .child(content);
     let mark = if mentions > 0 {
         row()
-            .h(16.0)
-            .min_w(16.0)
+            .h(22.0)
+            .min_w(22.0)
+            .border(3., k.c.page)
             .px(4.0)
             .center()
             .radius(8.0)
@@ -446,7 +449,7 @@ fn tile(
     // In the corner, over the edge.
     tile.child(
         mark.key("mark")
-            .pin(None, Some(-4.0), Some(-4.0), None)
+            .pin(None, None, Some(-4.0), Some(-4.0))
             .a11y_hidden(),
     )
 }
@@ -501,6 +504,9 @@ fn channels(
     memo("sidebar", h.finish(), || {
         let mut channel_kit = k.clone();
         channel_kit.c.text_muted = k.c.text_faint;
+        channel_kit.c.text_base = k.c.text_faint;
+        let mut unread_kit = k.clone();
+        unread_kit.c.text_muted = k.c.text_base;
         channel_kit.c.pressed = k.c.layer_03;
         let mut side = Sidebar::new()
             .label("Canais")
@@ -543,15 +549,20 @@ fn channels(
             }
             side = side.child(friends.build(k).key("friends-row"));
         }
+        // Blood emits each category followed by all its channels and threads,
+        // including threads whose immediate parent isn't in the list.
+        let mut collapsed = false;
         for channel in list {
             let name = channel_name(channel, community.is_some());
             let active = open.is_some_and(|ch| ch.id == channel.id);
-            if !active && s.home.collapsed.contains(&channel.parent) && !s.unread([channel]).0 {
+            if channel.kind == CATEGORY {
+                collapsed = s.home.collapsed.contains(&channel.id);
+            } else if collapsed && !active && s.unread([channel]) == (false, 0) {
                 continue;
             }
             side = side.child(if channel.kind == CATEGORY {
                 let id = channel.id.clone();
-                let closed = s.home.collapsed.contains(&id);
+                let closed = collapsed;
                 row()
                     .key(format!("category-{id}"))
                     .w_full()
@@ -560,13 +571,15 @@ fn channels(
                     .items_center()
                     .role("button")
                     .label(name.clone())
-                    .focusable(true)
+                    .expanded(!closed)
                     .focus_ring(2., -2., k.c.border_focus)
                     .on_press(move |s: &mut State, _: &mut Tx| {
                         if !s.home.collapsed.remove(&id) {
                             s.home.collapsed.insert(id.clone());
                         }
                     })
+                    .focusable(true)
+                    .no_focus_follows()
                     .child(
                         text(name)
                             .font(k.ty.ui_medium)
@@ -637,6 +650,7 @@ fn channels(
                                 s.open_share_invite(name.clone(), id.clone())
                             })
                             .build(k)
+                            .no_focus_follows()
                             .key("community-invite"),
                     );
                 }
@@ -647,16 +661,36 @@ fn channels(
                 let (unread, mentions) = s.unread([channel]);
                 if mentions > 0 {
                     item = item.badge(count(mentions));
-                } else if unread {
-                    item = item.status(RowStatus::Unread);
                 }
                 if unread {
                     item = item.title_style(k.ty.body_medium);
                 }
                 let item = item
-                    .build(if unread { k } else { &channel_kit })
+                    .build(if unread {
+                        &unread_kit
+                    } else if active {
+                        k
+                    } else {
+                        &channel_kit
+                    })
                     .key(format!("channel-{}", channel.id))
+                    .children((unread && !active).then(|| {
+                        row()
+                            .size(8., 8.)
+                            .radius(4.)
+                            .absolute(
+                                -12.,
+                                k.text_size(if community.is_some() { 16. } else { 21. }) - 4.,
+                            )
+                            .fill(k.c.text_base)
+                            .a11y_hidden()
+                    }))
                     .focus_ring(2.0, -2.0, k.c.border_focus);
+                let item = if unread && mentions == 0 {
+                    item.description("Não lida")
+                } else {
+                    item
+                };
                 let item = stars::with_menu(item, channel, at, s.prefs.now.hide_favorites);
                 // The arrow keys open what they land on, which must not start the browser.
                 if link { item.no_focus_follows() } else { item }
@@ -696,7 +730,7 @@ fn account_bar(
             .w_full()
             .items_center()
             .gap(8.0)
-            .pl(8.0)
+            .pl(14.0)
             .child(
                 row()
                     .key("account-profile")
@@ -714,7 +748,7 @@ fn account_bar(
                             s,
                             avatars::account_asset(&account.user),
                             account.user.display_name(),
-                            36.0,
+                            32.0,
                             k,
                         )
                         .child(
