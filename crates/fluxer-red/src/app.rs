@@ -749,6 +749,7 @@ fn directory() -> Directory {
         name: name.into(),
         parent: parent.into(),
         url: String::new(),
+        topic: String::new(),
         people: vec![],
         last: String::new(),
         seen: String::new(),
@@ -792,7 +793,10 @@ fn directory() -> Directory {
                         ..channel("100", 5, "avisos", "")
                     },
                     channel("101", 4, "Conversa", ""),
-                    channel("102", 0, "geral", "101"),
+                    Channel {
+                        topic: "Conversas e novidades".into(),
+                        ..channel("102", 0, "geral", "101")
+                    },
                     channel("106", 11, "Revisão do projeto", "102"),
                     channel("103", 0, "ajuda-com-nome-bem-comprido-para-caber", "101"),
                     channel("104", 2, "Sala de voz", "101"),
@@ -966,6 +970,9 @@ mod tests {
         assert_eq!((account_y, account_h), (composer_y, composer_h));
         assert_eq!(composer_h, 58.);
         assert_eq!(rect("rail")[2], 72.);
+        assert_eq!(rect("place")[3], 56.);
+        assert!(rect("topic")[0] > rect("title")[0]);
+        assert!(rect("topic")[0] + rect("topic")[2] < rect("search-button")[0]);
         assert!(rect("search-button")[2] > 180.);
         assert!(rect("people")[1] >= rect("place")[3]);
     }

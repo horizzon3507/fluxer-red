@@ -8,7 +8,7 @@ use fluxer_red_net::{
 };
 use jiff::Timestamp;
 use rune::{El, GrowthSpec, ScrollSpec, Tx, col, machine::Attempt, memo, row, text};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, Kit, ScrollBar, ScrollBarStyle};
 
 use crate::{alerts::compare, app::State, compose, login, message, prefs::Density};
 
@@ -374,7 +374,13 @@ pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
                     s.mark_read();
                 })
                 .child(col().grow(1.).min_h(0.).a11y_hidden())
-                .child(list.shrink_by(0.)),
+                .child(list.shrink_by(0.))
+                .scroll_bar_styled(
+                    ScrollBarStyle::from_kit(k)
+                        .always_visible()
+                        .inside()
+                        .width(6.),
+                ),
         );
     if !chat.at_end {
         let id = format!("chat-{}", chat.channel);

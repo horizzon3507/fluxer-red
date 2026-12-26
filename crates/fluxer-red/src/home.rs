@@ -109,6 +109,9 @@ pub fn view(
     let mut members = s.people.pane;
     fit_panes(window, &mut sidebar, &mut members);
     let width = window - sidebar.shown_width();
+    // SplitView sizes its toolbar around a 28 pt control. Grow the chrome
+    // to 36 pt without rescaling the contents of the panes.
+    let chrome = k.with_text_scale(k.text_scale() + 8. / 28.);
     let title = channel.map_or_else(
         || place_name(community).to_owned(),
         |c| channel_name(c, community.is_some()),
@@ -128,7 +131,7 @@ pub fn view(
                         .w(RAIL)
                         .h_full()
                         .shrink_by(0.)
-                        .pt(if cx.titlebar_inset() > 0. { 30. } else { 0. })
+                        .pt(cx.titlebar_inset().min(16.))
                         .child(rail(s, directory, community, k)),
                 )
                 .child(
@@ -137,7 +140,15 @@ pub fn view(
                         .grow(1.0)
                         .min_w(0.0)
                         .h_full()
-                        .child(channels(s, directory, community, channel, online, k)),
+                        .child(channels(
+                            s,
+                            directory,
+                            community,
+                            channel,
+                            online,
+                            k,
+                            rune_kit::shell::toolbar_height(&chrome),
+                        )),
                 ),
         )
         .child(account_bar(s, account, community, online, k));
@@ -147,20 +158,35 @@ pub fn view(
     if let (Some(_), Some(ch)) = (community, channel) {
         heading = heading.child(rune::icon(channel_icon(ch.kind), 22.).color(k.c.text_muted));
     }
-    let mut toolbar = Toolbar::new().label(title.clone()).leading(
-        heading.child(
-            text(
-                title
-                    .trim_start_matches("# ")
-                    .trim_start_matches("    ↳ ")
-                    .to_owned(),
-            )
-            .key("title")
-            .font(k.ty.body_medium)
-            .color(k.c.text_base)
-            .truncate(),
-        ),
+    heading = heading.child(
+        text(
+            title
+                .trim_start_matches("# ")
+                .trim_start_matches("    ↳ ")
+                .to_owned(),
+        )
+        .key("title")
+        .font(k.ty.body_medium)
+        .color(k.c.text_base)
+        .truncate(),
     );
+    if community.is_some()
+        && width >= 800.
+        && let Some(ch) = channel.filter(|ch| !ch.topic.is_empty())
+    {
+        heading = heading
+            .child(row().w(4.).h(4.).radius(2.).fill(k.c.layer_03))
+            .child(
+                text(ch.topic.replace(['\r', '\n'], " "))
+                    .key("topic")
+                    .min_w(0.)
+                    .max_w(width - 600.)
+                    .font(k.ty.ui_compact)
+                    .color(k.c.text_muted)
+                    .truncate(),
+            );
+    }
+    let mut toolbar = Toolbar::new().label(title.clone()).leading(heading);
     let mut trailing = Vec::new();
     if let Some(channel) = channel.filter(|_| s.own.is_some() && !friends_open) {
         let place = community.map_or("", |c| &c.id);
@@ -236,7 +262,7 @@ pub fn view(
             "Mudar a largura da lista",
             "Mudar a largura da lista de pessoas",
         )
-        .build(k)
+        .build(&chrome)
         .chain_on_layout_tx(|s: &mut State, [_, _, width, _], _| {
             fit_panes(width, &mut s.home.pane, &mut s.people.pane);
         })
@@ -376,9 +402,11 @@ fn tile(
         if place.is_none() {
             rune::icon(&glyphs::CHAT_CIRCLE, 26.).color(k.c.text_base)
         } else {
-            text(initials(name))
-                .font(k.ty.body_medium)
-                .color(if selected { k.c.white } else { k.c.text_base })
+            text(initials(name)).font(k.ty.body).color(if selected {
+                k.c.white
+            } else {
+                rune::Color::srgb(if k.dark { 0xf4f4f6 } else { 0x22252a })
+            })
         }
     });
     let indicator = if selected { 40. } else { 8. };
@@ -426,7 +454,7 @@ fn tile(
             .px(4.0)
             .center()
             .radius(8.0)
-            .fill(k.c.danger.icon)
+            .fill(crate::theme::badge_red())
             .child(
                 text(count(mentions))
                     .font(k.ty.small_medium)
@@ -460,6 +488,7 @@ fn channels(
     open: Option<&Channel>,
     online: bool,
     k: &Kit,
+    header_height: f32,
 ) -> El {
     let list = community.map_or(&directory.direct, |c| &c.channels);
     let friends_open = community.is_none() && s.social.friends_open;
@@ -504,7 +533,7 @@ fn channels(
                 row()
                     .key("place")
                     .w_full()
-                    .h(48.)
+                    .h(header_height)
                     .pl(8.)
                     .pr(8.)
                     .items_center()
@@ -675,6 +704,11 @@ fn channels(
                             .a11y_hidden()
                     }))
                     .focus_ring(2.0, -2.0, k.c.border_focus);
+                let item = if active && community.is_some() {
+                    item.fill(rune::Color::srgb(if k.dark { 0x313035 } else { 0xd5d6da }))
+                } else {
+                    item
+                };
                 let item = if unread && mentions == 0 {
                     item.description("Não lida")
                 } else {
