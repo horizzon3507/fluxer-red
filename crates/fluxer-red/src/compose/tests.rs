@@ -4,11 +4,15 @@ use super::*;
 use crate::app;
 
 fn start(scene: &str) -> Runtime<State> {
+    start_sized(scene, (360., 480.))
+}
+
+fn start_sized(scene: &str, size: (f32, f32)) -> Runtime<State> {
     let spec = app::spec();
     let (_, set) = spec.scenes.iter().find(|(name, _)| *name == scene).unwrap();
     let mut state = State::new();
     set(&mut state);
-    let mut rt = Runtime::new(state, spec.view, (360.0, 480.0), Env::new(true, 2.0));
+    let mut rt = Runtime::new(state, spec.view, size, Env::new(true, 2.0));
     settle(&mut rt);
     rt
 }
@@ -814,6 +818,8 @@ fn custom_server_emojis_render_as_images_in_messages_and_reactions() {
     assert!(rt.find("emoji-3-9-1").is_some());
     assert!(rt.find("reaction-emoji-3-9").is_some());
 
+    assert!(rt.find("reaction-emoji-3-🎉").is_some());
+
     // When the image is not cached yet, both fall back gracefully to text.
     rt.update(|s, _| s.avatars.forget());
     settle(&mut rt);
@@ -1044,6 +1050,13 @@ fn official_catalog_includes_aliases_tones_and_each_category() {
     let choices = &*emoji::CHOICES;
     assert_eq!(choices.iter().filter(|e| !e.tone).count(), 1940);
     assert_eq!(choices[0].glyph, "😀");
+    for choice in choices {
+        assert!(
+            crate::twemoji::lookup(choice.glyph).is_some(),
+            "{}",
+            choice.glyph
+        );
+    }
     for &(key, _, _) in &emoji::GROUPS[1..] {
         assert!(choices.iter().any(|e| e.group == key));
     }
@@ -1053,6 +1066,29 @@ fn official_catalog_includes_aliases_tones_and_each_category() {
             .any(|e| e.glyph == "👍" && e.aliases.contains(":+1:"))
     );
     assert!(choices.iter().any(|e| e.glyph == "👍🏻" && e.tone));
+}
+
+#[test]
+fn twemoji_tracks_the_visible_category_without_losing_focus_targets() {
+    let mut rt = start_sized("chat-reacting", (1440., 900.));
+    let flag = emoji::CHOICES
+        .iter()
+        .position(|e| e.group == "flags")
+        .unwrap();
+    let image = format!("twemoji-react-{flag}");
+    assert!(rt.find("twemoji-react-0").is_some());
+    assert!(rt.find(&image).is_none());
+    press(&mut rt, "jump-flags");
+    assert!(
+        rt.find(&image).is_some(),
+        "offset {:?} flag {:?} scroll {:?}",
+        rt.scroll_offset_f64("emoji-scroll"),
+        rt.find(&format!("react-{flag}")),
+        rt.find("emoji-scroll")
+    );
+    assert!(rt.find("twemoji-react-0").is_none());
+    press(&mut rt, "jump-people");
+    assert!(rt.find("twemoji-react-0").is_some());
 }
 
 #[test]
@@ -1072,6 +1108,22 @@ fn broadcast_mentions_require_channel_permission() {
     settle(&mut rt);
     press(&mut rt, "ac-0");
     assert_eq!(field(&rt), "@everyone ");
+}
+
+#[test]
+#[ignore = "run alone with --release --ignored --nocapture to measure opening the picker"]
+fn picker_open_time() {
+    let mut rt = start_sized("chat", (1440., 900.));
+    for _ in 0..11 {
+        let start = std::time::Instant::now();
+        rt.update(|s, _| super::reactions::open_picker_with_query(s, "3", ""));
+        rt.frame(1. / 60.);
+        let elapsed = start.elapsed();
+        assert!(rt.find("react-0").is_some());
+        println!("open_us {}", elapsed.as_micros());
+        rt.update(|s, _| s.close_picker());
+        settle(&mut rt);
+    }
 }
 
 #[test]
