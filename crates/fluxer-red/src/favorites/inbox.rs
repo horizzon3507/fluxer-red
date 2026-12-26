@@ -148,7 +148,7 @@ impl State {
         feed.hits.extend(hits);
     }
 
-    fn read_mentions(&mut self) {
+    fn mention_targets(&self) -> (Vec<String>, HashMap<String, String>) {
         let mut latest: HashMap<String, String> = HashMap::new();
         let mut ids = Vec::new();
         for h in &self.favorites.feed.hits {
@@ -159,6 +159,14 @@ impl State {
                 continue;
             };
             ids.push(h.message.id.clone());
+            // A channel ACK clears every badge, including newer mentions hidden by filters.
+            let filters = &self.favorites.feed.filters;
+            if (filters.exclude_everyone || filters.exclude_roles)
+                && c.mentions > 0
+                && (c.last.is_empty() || compare(&h.message.id, &c.last).is_lt())
+            {
+                continue;
+            }
             if !compare(&h.message.id, &c.seen).is_gt() {
                 continue;
             }
@@ -167,6 +175,11 @@ impl State {
                 last.clone_from(&h.message.id)
             }
         }
+        (ids, latest)
+    }
+
+    fn read_mentions(&mut self) {
+        let (ids, latest) = self.mention_targets();
         if ids.is_empty() {
             return;
         }
@@ -655,6 +668,25 @@ mod tests {
         s.receive_inbox(request, Some(hits));
         assert!(s.favorites.feed.hits.is_empty());
         assert!(!s.favorites.open);
+    }
+
+    #[test]
+    fn filtered_read_does_not_clear_a_newer_badge() {
+        let mut rt = scene("chat-unreads");
+        let s = &mut rt.state;
+        s.favorites.feed.filters.exclude_roles = true;
+        let hit = s
+            .favorites
+            .feed
+            .hits
+            .iter_mut()
+            .find(|h| h.channel_id == "106")
+            .unwrap();
+        hit.message.id = "902".into();
+        let (ids, targets) = s.mention_targets();
+        assert!(ids.contains(&"902".to_string()));
+        assert!(!targets.contains_key("106"));
+        assert_eq!(targets["100"], "904");
     }
 
     #[test]
