@@ -341,10 +341,10 @@ impl State {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.press_on_return();
     let prefs = s.prefs.now;
-    let k = crate::theme::kit(prefs.theme.is_dark(cx.system_dark()), prefs.font.scale());
     if let Session::SignedIn { account, link, .. } = &s.session
         && let Link::Live(directory) | Link::Lost(directory) = link
     {
+        let k = crate::theme::kit(prefs.theme.is_dark(cx.system_dark()), prefs.font.scale());
         let online = matches!(link, Link::Live(_));
         let page = home::view(s, account, directory, online, &k, cx);
         let mut layer = Vec::new();
@@ -358,7 +358,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         social::overlays(s, &k, &mut layer);
         return rune_kit::root(page, layer);
     }
-    login::view(s, &k)
+    // Fluxer defaults to dark before login, even on a light desktop.
+    let k = crate::theme::kit(prefs.theme.is_dark(true), prefs.font.scale());
+    login::view(s, &k, cx.window_width(), cx.window_height())
 }
 
 fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
@@ -754,6 +756,7 @@ fn directory() -> Directory {
         name: name.into(),
         parent: parent.into(),
         url: String::new(),
+        topic: String::new(),
         people: vec![],
         last: String::new(),
         seen: String::new(),
@@ -797,7 +800,10 @@ fn directory() -> Directory {
                         ..channel("100", 5, "avisos", "")
                     },
                     channel("101", 4, "Conversa", ""),
-                    channel("102", 0, "geral", "101"),
+                    Channel {
+                        topic: "Conversas e novidades".into(),
+                        ..channel("102", 0, "geral", "101")
+                    },
                     channel("106", 11, "Revisão do projeto", "102"),
                     channel("103", 0, "ajuda-com-nome-bem-comprido-para-caber", "101"),
                     channel("104", 2, "Sala de voz", "101"),
@@ -853,6 +859,7 @@ fn directory() -> Directory {
             Relationship {
                 id: "2".into(),
                 kind: Relationship::FRIEND,
+                status: "online".into(),
                 user: Person {
                     id: "2".into(),
                     name: "Bia".into(),
@@ -862,6 +869,7 @@ fn directory() -> Directory {
             Relationship {
                 id: "3".into(),
                 kind: Relationship::INCOMING,
+                status: String::new(),
                 user: Person {
                     id: "3".into(),
                     name: "caio".into(),
@@ -871,6 +879,7 @@ fn directory() -> Directory {
             Relationship {
                 id: "4".into(),
                 kind: Relationship::OUTGOING,
+                status: String::new(),
                 user: Person {
                     id: "4".into(),
                     name: "Davi".into(),
@@ -899,6 +908,34 @@ mod tests {
         for _ in 0..5 {
             rt.frame(1.0 / 60.0);
         }
+    }
+
+    #[test]
+    fn login_switches_between_mobile_stacked_and_split_layouts() {
+        let mut rt = runtime(State::new());
+        assert!(rt.presented("brand").is_none());
+        rt.key(KeyEvent::from(Key::Tab));
+        rt.frame(0.);
+        assert_eq!(rt.presented("card").unwrap().0[2], 312.);
+        for (width, expected) in [(720., 512.), (1100., 800.)] {
+            rt.set_viewport((width, 720.), 2.);
+            rt.frame(0.);
+            rt.frame(1.);
+            let ([x, _, w, _], _) = rt.presented("surface").unwrap();
+            assert_eq!(w, expected);
+            assert_eq!(x, (width - expected) / 2.);
+            let (brand_x, brand_y) = rt.find("brand").unwrap();
+            let (button_x, button_y) = rt.find("sign-in").unwrap();
+            if width == 720. {
+                assert!((brand_x - button_x).abs() < 1.);
+                assert!(brand_y < button_y);
+            } else {
+                assert!(brand_x < x + 288. && button_x > x + 288.);
+            }
+        }
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.frame(0.);
+        assert!(matches!(rt.state.session, Session::Starting { .. }));
     }
 
     #[test]
@@ -971,6 +1008,10 @@ mod tests {
         assert_eq!((account_y, account_h), (composer_y, composer_h));
         assert_eq!(composer_h, 58.);
         assert_eq!(rect("rail")[2], 72.);
+        assert_eq!(rect("direct")[1], 6.);
+        assert_eq!(rect("place")[3], 56.);
+        assert!(rect("topic")[0] > rect("title")[0]);
+        assert!(rect("topic")[0] + rect("topic")[2] < rect("search-button")[0]);
         assert!(rect("search-button")[2] > 180.);
         assert!(rect("people")[1] >= rect("place")[3]);
     }
