@@ -44,6 +44,7 @@ pub struct Desk {
     channels: HashMap<String, Compose>,
     /// The message with its actions open.
     menu: Option<String>,
+    emoji_menu: bool,
     deletion: Option<Deletion>,
     /// Optimistically applied edits awaiting server confirmation, keyed by `(channel, message_id)`.
     pending_edits: HashMap<(String, String), (String, PreviousEdit)>,
@@ -135,6 +136,7 @@ enum Refusal {
 impl Desk {
     pub fn open(&mut self, channel: &str) {
         self.menu = None;
+        self.emoji_menu = false;
         self.deletion = None;
         self.reactions.close();
         self.typing.forget_people();
@@ -711,9 +713,8 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         .key("compose-place")
         .w_full()
         .shrink_by(0.0)
-        .px(16.0)
-        .pt(6.0)
-        .pb(2.0)
+        .px(6.0)
+        .pb(6.0)
         .gap(6.0);
     if let Some(edit) = &compose.edit {
         out = out.child(purpose("Editando a mensagem", k));
@@ -733,9 +734,11 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
     out = out.children(attach::view(compose, s.desk.over, k));
     out = out.children(crate::autocomplete::view(s, k));
     let ready = compose.is_ready();
+    let name = name.replacen("# ", "#", 1);
     let field = TextArea::new(&compose.text)
-        .label(format!("Mensagem para {name}"))
-        .placeholder(format!("Mensagem para {name}"))
+        .plain()
+        .label(format!("Enviar mensagem para {name}"))
+        .placeholder(format!("Enviar mensagem para {name}"))
         .width(None)
         .auto_grow(1, 8)
         .on_edit_opt(|s: &mut State| s.compose().map(|c| &mut c.text))
@@ -760,26 +763,47 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         .key(FIELD);
     let clip = compose.edit.is_none().then(|| attach::button(k));
     Some(
-        out.child(
+        out.child(typing::view(s, k)).child(
             row()
+                .key("composer")
                 .w_full()
-                .gap(8.0)
-                .items_end()
+                .min_h(58.)
+                .px(18.)
+                .py(8.)
+                .radius(10.)
+                .fill(k.c.layer_01)
+                .border(1., k.c.border_muted)
+                .gap(12.0)
+                .items_center()
                 .children(clip)
                 .child(col().grow(1.0).min_w(0.0).child(field))
+                .children(compose.edit.is_none().then(|| {
+                    crate::glyphs::button(&crate::glyphs::IMAGE_SQUARE, "Anexar imagens", k)
+                        .on_press(|_: &mut State, tx: &mut Tx| State::choose_files(tx, true))
+                        .build(k)
+                        .key("attach-image")
+                }))
                 .child(
-                    Button::new(action)
-                        .variant(ButtonVariant::Submit)
-                        .disabled(!ready)
+                    Menu::new("compose-emojis")
+                        .open(s.desk.emoji_menu)
+                        .trigger(
+                            crate::glyphs::button(&crate::glyphs::SMILEY, "Inserir emoji", k)
+                                .on_press(|s: &mut State| s.desk.emoji_menu = !s.desk.emoji_menu)
+                                .build(k)
+                                .key("insert-emoji"),
+                        )
+                        .build_trigger(k),
+                )
+                .children(ready.then(|| {
+                    crate::glyphs::button(&crate::glyphs::PAPER_PLANE_TILT, action, k)
                         .on_press(|s: &mut State, tx: &mut Tx| {
                             s.submit(tx);
                             tx.focus(FIELD, false);
                         })
                         .build(k)
-                        .key("send"),
-                ),
-        )
-        .child(typing::view(s, k)),
+                        .key("send")
+                })),
+        ),
     )
 }
 
@@ -930,10 +954,33 @@ pub fn actions(s: &State, message: &Message, k: &Kit) -> El {
 
 /// The open actions and the question before a message is deleted, over everything else.
 pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
+    if s.desk.emoji_menu && (s.can_write() || s.compose_ref().is_some_and(|c| c.edit.is_some())) {
+        let mut menu = Menu::new("compose-emojis")
+            .open(true)
+            .on_close(|s: &mut State| s.desk.emoji_menu = false);
+        let mut seen = std::collections::HashSet::new();
+        for &(name, glyph) in crate::autocomplete::EMOJIS {
+            if seen.insert(glyph) {
+                menu = menu.item(
+                    MenuItem::new(format!("{glyph}  {name}"))
+                        .key(format!("insert-{name}"))
+                        .on_select_tx(move |s: &mut State, tx: &mut Tx| {
+                            s.desk.emoji_menu = false;
+                            if let Some(c) = s.compose() {
+                                c.text.insert_user(glyph);
+                            }
+                            tx.focus(FIELD, false);
+                        }),
+                );
+            }
+        }
+        menu.build_overlay(k, layer);
+    }
     if let Some(message) = s.desk.menu.as_ref().and_then(|id| s.message(id)) {
         let id = || message.id.clone();
         let reacted = id();
         let mut menu = Menu::new(menu_key(&message.id))
+            .placement(rune_kit::Placement::Left)
             .open(true)
             .on_close(|s: &mut State| s.desk.menu = None);
         if s.can_write() {

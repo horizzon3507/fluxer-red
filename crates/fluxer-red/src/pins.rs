@@ -161,8 +161,7 @@ pub fn button(s: &State, k: &Kit) -> El {
     } else {
         "Fixadas".to_owned()
     };
-    Button::new(label)
-        .variant(ButtonVariant::Ghost)
+    crate::glyphs::button(&crate::glyphs::PUSH_PIN, label, k)
         .on_press(|s: &mut State, _: &mut Tx| s.open_pins())
         .build(k)
         .key("pins-button")

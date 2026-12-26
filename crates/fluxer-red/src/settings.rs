@@ -3,18 +3,12 @@
 pub mod loudness;
 pub mod profile;
 
-use rune::{El, Icon, KeyEvent, Tx, col, icon, row, text};
+use rune::{El, KeyEvent, Tx, col, icon, row, text};
 use rune_kit::{Dialog, IconButton, IconButtonVariant, Kit, SegmentedControl, Switch};
 
 use crate::{
     app::State,
     prefs::{Density, FontSize, Prefs, Theme},
-};
-
-static GEAR: Icon = Icon {
-    name: "fluxer-red-settings",
-    view: 16.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 4.5h6m4 0h2M2 11.5h2m4 0h6"/><circle cx="10" cy="4.5" r="1.8"/><circle cx="6" cy="11.5" r="1.8"/></g>"#,
 };
 
 const BUTTON: &str = "settings-open";
@@ -81,7 +75,7 @@ pub fn is_shortcut(key: &KeyEvent) -> bool {
 }
 
 pub fn button(k: &Kit) -> El {
-    IconButton::from_el(icon(&GEAR, 16.0).color(k.c.text_muted))
+    IconButton::from_el(icon(&crate::glyphs::GEAR, 22.0).color(k.c.text_muted))
         .variant(IconButtonVariant::Ghost)
         .label("Configurações")
         .on_press(|s: &mut State, _: &mut Tx| s.open_settings())
@@ -114,7 +108,25 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             |s, tab, _| s.open_tab(tab),
             k,
         ))
-        .child(page.key(format!("settings-{tab:?}")));
+        .child(page.key(format!("settings-{tab:?}")))
+        .child(
+            row()
+                .key("sign-out")
+                .role("button")
+                .label("Sair")
+                .focusable(true)
+                .focus_ring(2., 2., k.c.border_focus)
+                .items_center()
+                .gap(8.)
+                .padding(8.)
+                .radius(k.radius.sm)
+                .hover_fill(k.c.surface_hover)
+                .child(text("Sair").color(k.c.danger.fg).font(k.ty.ui_medium))
+                .child(icon(&crate::glyphs::SIGN_OUT, 20.).color(k.c.danger.icon))
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    s.on(crate::session::Event::SignOut, tx);
+                }),
+        );
     if s.prefs.unsaved {
         body = body.child(
             hint(

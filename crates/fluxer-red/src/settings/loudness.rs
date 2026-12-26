@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use fluxer_red_net::{Change, Channel, Own, Rules, Volume};
 use jiff::{Timestamp, ToSpan};
-use rune::{El, Icon, Tx, col, icon};
+use rune::{El, Tx, col, icon};
 use rune_kit::{
     IconButton, IconButtonVariant, Kit, Select, SelectAppearance, SelectOption, SelectState,
 };
@@ -16,12 +16,6 @@ use crate::{
 };
 
 use super::{Tab, choice, field, hint};
-
-static BELL: Icon = Icon {
-    name: "fluxer-red-bell",
-    view: 16.0,
-    body: r#"<path d="M8 2a3.8 3.8 0 0 0-3.8 3.8c0 3.6-1.5 4.7-1.5 5.4h10.6c0-.7-1.5-1.8-1.5-5.4A3.8 3.8 0 0 0 8 2ZM6.7 13.6a1.5 1.5 0 0 0 2.6 0" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
 
 /// The ID of the option for the whole community. No channel has it.
 const WHOLE: &str = "whole";
@@ -183,7 +177,7 @@ fn volume_of(rules: &Rules, channel: Option<&str>) -> Volume {
 /// Opens the settings of the channel on the screen.
 pub fn button(place: &str, channel: &Channel, k: &Kit) -> El {
     let (place, id) = (place.to_owned(), channel.id.clone());
-    IconButton::from_el(icon(&BELL, 16.0).color(k.c.text_muted))
+    IconButton::from_el(icon(&crate::glyphs::BELL, 22.0).color(k.c.text_muted))
         .variant(IconButtonVariant::Ghost)
         .label("Avisos deste canal")
         .on_press(move |s: &mut State, _: &mut Tx| s.open_loudness(&place, Some(id.clone())))

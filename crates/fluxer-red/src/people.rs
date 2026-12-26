@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use fluxer_red_net::{Asset, Channel, Focus, MemberRow, Members};
-use rune::{El, GrowthSpec, Icon, ScrollAnchor, ScrollSpec, Tx, col, icon, row, text};
+use rune::{El, GrowthSpec, ScrollAnchor, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit, shell::PaneState};
 
 use crate::{
@@ -11,13 +11,7 @@ use crate::{
     session::Session,
 };
 
-static PEOPLE: Icon = Icon {
-    name: "fluxer-red-people",
-    view: 16.0,
-    body: r#"<g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 13.5v-1.3a2.7 2.7 0 0 0-2.7-2.7H4.2a2.7 2.7 0 0 0-2.7 2.7v1.3"/><circle cx="6" cy="4.8" r="2.4"/><path d="M14.5 13.5v-1.3a2.7 2.7 0 0 0-2-2.6M10.5 2.5a2.4 2.4 0 0 1 0 4.6"/></g>"#,
-};
-
-const ROW: f32 = 36.0;
+const ROW: f32 = 44.0;
 /// The server sends rows by the hundred, and up to this many hundreds.
 const PAGE: u64 = 100;
 const MOST: u64 = 10;
@@ -53,7 +47,7 @@ impl People {
     pub fn new() -> Self {
         Self {
             mode: Mode::Closed,
-            pane: PaneState::new(240.0)
+            pane: PaneState::new(264.0)
                 .range(200.0, 360.0)
                 .auto_collapse(false)
                 .collapsed(),
@@ -264,7 +258,7 @@ pub fn button(s: &State, narrow: bool, k: &Kit) -> El {
         Mode::Beside => !narrow,
         Mode::Over => true,
     };
-    IconButton::from_el(icon(&PEOPLE, 16.0).color(k.c.text_muted))
+    IconButton::from_el(icon(&crate::glyphs::USERS, 22.0).color(k.c.text_muted))
         .variant(IconButtonVariant::Ghost)
         .label(if open {
             "Esconder quem está aqui"
@@ -337,58 +331,60 @@ pub fn view(s: &State, k: &Kit) -> El {
         });
     };
     let kit = k.clone();
-    let left = if (list.rows.len() as u64) < list.size && list.rows.len() as u64 >= MOST * PAGE {
+    let limited = (list.rows.len() as u64) < list.size && list.rows.len() as u64 >= MOST * PAGE;
+    let left = if limited {
         format!("As primeiras {} de {} pessoas", MOST * PAGE, list.total)
     } else {
         format!("{} online · {} no total", list.online, list.total)
     };
-    page.child(
-        text(left)
-            .key("people-count")
-            .font(k.ty.small)
-            .color(k.c.text_muted)
-            .px(16.0)
-            .py(8.0),
-    )
-    .child(
-        col()
-            .key(format!("people-{}", list.channel))
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll(ScrollSpec::default())
-            .child(
-                col()
-                    .key("people-rows")
-                    .w_full()
-                    .role("list")
-                    .growth(GrowthSpec::default())
-                    .virtual_rows(
-                        list.rows.len(),
-                        ROW,
-                        // Someone with two highlighted roles is still listed once.
-                        |s: &State, i| match rows(s).get(i) {
-                            Some(one) if one.status.is_empty() => {
-                                format!("group-{}", one.id).into()
+    page.description(left.clone())
+        .children(limited.then(|| {
+            text(left)
+                .key("people-count")
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .px(16.0)
+                .py(8.0)
+        }))
+        .child(
+            col()
+                .key(format!("people-{}", list.channel))
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .scroll(ScrollSpec::default())
+                .child(
+                    col()
+                        .key("people-rows")
+                        .w_full()
+                        .role("list")
+                        .growth(GrowthSpec::default())
+                        .virtual_rows(
+                            list.rows.len(),
+                            ROW,
+                            // Someone with two highlighted roles is still listed once.
+                            |s: &State, i| match rows(s).get(i) {
+                                Some(one) if one.status.is_empty() => {
+                                    format!("group-{}", one.id).into()
+                                }
+                                Some(one) => format!("person-{}", one.id).into(),
+                                None => format!("gone-{i}").into(),
+                            },
+                            move |s: &State, i| match rows(s).get(i) {
+                                Some(one) => entry(s, one, &kit),
+                                None => row(),
+                            },
+                        )
+                        .on_visible_rows(|s: &mut State, seen| {
+                            let moved = s.people.set_visible(seen.clone());
+                            s.ask_people(seen.end);
+                            if moved {
+                                s.show_avatars();
                             }
-                            Some(one) => format!("person-{}", one.id).into(),
-                            None => format!("gone-{i}").into(),
-                        },
-                        move |s: &State, i| match rows(s).get(i) {
-                            Some(one) => entry(s, one, &kit),
-                            None => row(),
-                        },
-                    )
-                    .on_visible_rows(|s: &mut State, seen| {
-                        let moved = s.people.set_visible(seen.clone());
-                        s.ask_people(seen.end);
-                        if moved {
-                            s.show_avatars();
-                        }
-                        false
-                    }),
-            ),
-    )
+                            false
+                        }),
+                ),
+        )
 }
 
 fn rows(s: &State) -> &[MemberRow] {
@@ -419,17 +415,17 @@ fn entry(s: &State, one: &MemberRow, k: &Kit) -> El {
 }
 
 fn heading(name: &str, count: Option<u64>, k: &Kit) -> El {
-    let words = count.map_or_else(|| name.to_owned(), |count| format!("{name} · {count}"));
+    let words = count.map_or_else(|| name.to_owned(), |count| format!("{name}—{count}"));
     row()
         .w_full()
         .h(ROW)
         .px(16.0)
-        .pb(4.0)
+        .pb(8.0)
         .items_end()
         .role("heading")
         .child(
             text(words)
-                .font(k.ty.small_medium)
+                .font(k.ty.ui_medium)
                 .color(k.c.text_muted)
                 .truncate(),
         )
@@ -446,7 +442,7 @@ fn person(
 ) -> El {
     let (word, fill) = match status {
         Some("online") => ("online", k.c.success.icon),
-        Some("idle") => ("ausente", k.c.warning.icon),
+        Some("idle") => ("ausente", rune::Color::srgb(0xffb000)),
         Some("dnd") => ("não perturbe", k.c.danger.icon),
         _ => ("offline", k.c.text_muted),
     };
@@ -471,30 +467,49 @@ fn person(
         color,
         focus_return: Some(key.clone()),
     };
-    let mut line = row()
+    let face = avatars::face(s, asset, name, 32., k);
+    let face = if status.is_some() && !away {
+        face.child(
+            row()
+                .size(16., 16.)
+                .radius(8.)
+                .fill(fill)
+                .border(2., k.c.bg_base)
+                .center()
+                .children(match status {
+                    Some("idle") => Some(
+                        row()
+                            .size(9., 9.)
+                            .radius(5.)
+                            .fill(k.c.bg_base)
+                            .absolute(-1., -1.),
+                    ),
+                    Some("dnd") => Some(row().size(8., 2.).radius(1.).fill(k.c.bg_base)),
+                    _ => None,
+                })
+                .pin(None, None, Some(-2.), Some(-2.))
+                .a11y_hidden(),
+        )
+    } else {
+        face
+    };
+    let line = row()
+        .opacity(if away { 0.36 } else { 1. })
         .key(key)
         .w_full()
         .h(ROW)
         .px(16.0)
-        .gap(8.0)
+        .gap(10.0)
         .items_center()
         .role("listitem")
         .label(status.map_or_else(|| name.to_owned(), |_| format!("{name}, {word}")))
         .focusable(true)
         .focus_ring(2.0, -2.0, k.c.border_focus)
         .on_press(move |s: &mut State, _: &mut Tx| s.open_profile(seed.clone()))
-        .child(avatars::face(s, asset, name, 24.0, k));
-    if status.is_some() {
-        let dot = row().w(8.0).h(8.0).radius(4.0).shrink_by(0.0).a11y_hidden();
-        line = line.child(if away {
-            dot.border(1.5, fill)
-        } else {
-            dot.fill(fill)
-        });
-    }
+        .child(face);
     line.child(
         text(name.to_owned())
-            .font(k.ty.ui)
+            .font(k.ty.body_medium)
             .color(ink)
             .min_w(0.0)
             .truncate(),

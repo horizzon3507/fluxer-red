@@ -7,7 +7,7 @@ use rune::{
     AppSpec, Cx, El, KeyEvent, QuitCleanup, Tx,
     machine::{Attempt, Seq},
 };
-use rune_kit::{CopyButtonState, Kit, shell::is_sidebar_toggle};
+use rune_kit::{CopyButtonState, shell::is_sidebar_toggle};
 
 use crate::{
     alerts::Alerts,
@@ -341,7 +341,7 @@ impl State {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.press_on_return();
     let prefs = s.prefs.now;
-    let k = Kit::neutral(prefs.theme.is_dark(cx.system_dark())).with_text_scale(prefs.font.scale());
+    let k = crate::theme::kit(prefs.theme.is_dark(cx.system_dark()), prefs.font.scale());
     if let Session::SignedIn { account, link, .. } = &s.session
         && let Link::Live(directory) | Link::Lost(directory) = link
     {
@@ -388,6 +388,7 @@ fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
 }
 
 pub fn spec() -> AppSpec<State> {
+    crate::theme::register_fonts();
     AppSpec::<State> {
         min_size: Some((360.0, 480.0)),
         on_key: Some(on_key),
@@ -952,6 +953,41 @@ mod tests {
     }
 
     #[test]
+    fn desktop_chat_aligns_both_footer_surfaces_and_keeps_the_header_above_members() {
+        let mut state = State::new();
+        in_channel(&mut state);
+        state.chat = Some(sample_chat(chat::samples()));
+        people::sample(&mut state, false);
+        let mut rt = Runtime::new(state, view, (1500., 840.), Env::new(true, 1.));
+        settle(&mut rt);
+        let rect = |key| rt.presented(key).unwrap().0;
+        let [_, account_y, _, account_h] = rect("account");
+        let [_, composer_y, _, composer_h] = rect("composer");
+        assert_eq!((account_y, account_h), (composer_y, composer_h));
+        assert_eq!(composer_h, 58.);
+        assert_eq!(rect("rail")[2], 72.);
+        assert!(rect("search-button")[2] > 180.);
+        assert!(rect("people")[1] >= rect("place")[3]);
+    }
+
+    #[test]
+    fn collapsed_categories_keep_mentions_but_hide_read_threads() {
+        let mut state = State::new();
+        let mut places = directory();
+        places.communities[0].channels[4].mentions = 1;
+        signed_in(&mut state, "Marina", true, Link::Live(places));
+        state.home.open(Some("10".into()), "102".into());
+        let mut rt = Runtime::new(state, view, (1080., 720.), Env::new(true, 1.));
+        settle(&mut rt);
+        press(&mut rt, "category-101");
+        assert!(rt.find("channel-102").is_some());
+        assert!(rt.find("channel-103").is_some());
+        assert!(rt.find("channel-106").is_none());
+        press(&mut rt, "category-101");
+        assert!(rt.find("channel-106").is_some());
+    }
+
+    #[test]
     fn each_community_remembers_its_channel() {
         let mut rt = at_home();
         press(&mut rt, "channel-200");
@@ -1025,6 +1061,7 @@ mod tests {
     fn signing_out_forgets_the_open_places() {
         let mut rt = at_home();
         press(&mut rt, "community-10");
+        press(&mut rt, "settings-open");
         press(&mut rt, "sign-out");
         assert_eq!(rt.state.session, Session::SignedOut { problem: None });
         signed_in(&mut rt.state, "Bia", true, Link::Live(directory()));
@@ -1042,6 +1079,8 @@ mod tests {
                 return;
             }
             rt.key(KeyEvent::from(Key::Tab));
+            rt.frame(1.0 / 60.0);
+            rt.key(KeyEvent::from(Key::Down));
             rt.frame(1.0 / 60.0);
             rt.key(KeyEvent::from(Key::Down));
             rt.frame(1.0 / 60.0);
@@ -1250,6 +1289,7 @@ mod tests {
         assert_eq!(channel(&rt), None);
         rt.update(|s, tx| s.go_to_channel("200", tx));
         assert_eq!(channel(&rt).as_deref(), Some("200"));
+        press(&mut rt, "settings-open");
         press(&mut rt, "sign-out");
         assert_eq!(channel(&rt), None);
     }
@@ -1323,6 +1363,7 @@ mod tests {
         let mut rt = reading(1);
         rt.update(|s, tx| s.go_to_channel("200", tx));
         assert!(rt.state.recent.contains("102"));
+        press(&mut rt, "settings-open");
         press(&mut rt, "sign-out");
         assert_eq!(rt.state.recent.len(), 0);
     }
