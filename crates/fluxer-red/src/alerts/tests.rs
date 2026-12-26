@@ -245,3 +245,13 @@ fn what_comes_behind_the_settings_is_not_read_until_they_close() {
     rt.update(|s, _| s.close_settings());
     assert_eq!(marked(&rt), Some("99"));
 }
+
+#[test]
+fn a_clicked_notice_closes_the_settings() {
+    let mut rt = reading("98", "98");
+    rt.update(|s, tx| {
+        s.open_settings();
+        s.open_notice("200", tx);
+    });
+    assert_eq!(rt.state.settings.open, None);
+}
