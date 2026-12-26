@@ -294,6 +294,10 @@ impl State {
         if !matches!(&modal.phase, InvitePhase::Loading(pending) if pending == code) {
             return;
         }
+        if parse_invite_code(&modal.input.text).as_deref() != Some(code) {
+            modal.phase = InvitePhase::Idle;
+            return;
+        }
         modal.phase = match result {
             Ok(info) => InvitePhase::Ready(Box::new(info)),
             Err(NetError::Api { status: 404, .. }) => {
@@ -1761,6 +1765,24 @@ mod tests {
         rt.update(|s, tx| s.go_to_channel("200", tx));
         rt.frame(1.0 / 60.0);
         assert!(!rt.state.social.friends_open);
+    }
+
+    #[test]
+    fn stale_preview_never_hides_a_different_invite_link() {
+        let mut rt = scene("invite");
+        rt.update(|s, _| {
+            let m = s.social.invite.as_mut().unwrap();
+            let InvitePhase::Ready(info) = m.phase.clone() else {
+                panic!()
+            };
+            let code = info.code.clone();
+            m.phase = InvitePhase::Loading(code.clone());
+            m.input = TextEdit::new("different");
+            s.on_invite_preview("1", &code, Ok(*info));
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("invite-preview").is_none());
+        assert!(rt.find("invite-input").is_some());
     }
 
     #[test]
