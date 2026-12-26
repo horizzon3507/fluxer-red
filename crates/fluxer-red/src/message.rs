@@ -59,13 +59,7 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, today: Date,
             if !is_normal(message) {
                 return clock(t);
             }
-            let date = t.date();
-            let day = if date == today || date.tomorrow().is_ok_and(|next| next == today) {
-                day_name(date, today)
-            } else {
-                format!("{:02}/{:02}/{}", date.day(), date.month(), date.year())
-            };
-            format!("{day} às {}", clock(t))
+            timestamp(t, today)
         })
         .unwrap_or_default();
     let version =
@@ -635,10 +629,29 @@ fn styled_text(words: &str, mut style: Span, k: &Kit, spans: &mut Vec<Span>) {
     }
 }
 
+pub fn card_preview(s: &State, message: &Message, query: &str, k: &Kit) -> El {
+    if let Some(block) = message.blocks.first().filter(|b| !b.runs.is_empty()) {
+        return render_runs(s, message, &block.runs, true, k, Some(query));
+    }
+    text(crate::panels::preview(message))
+}
+
 fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) -> El {
-    if runs
-        .iter()
-        .all(|run| run.kind == RunKind::Plain && run.style == 0)
+    render_runs(s, message, runs, full, k, None)
+}
+
+fn render_runs(
+    s: &State,
+    message: &Message,
+    runs: &[Run],
+    full: bool,
+    k: &Kit,
+    preview: Option<&str>,
+) -> El {
+    if preview.is_none()
+        && runs
+            .iter()
+            .all(|run| run.kind == RunKind::Plain && run.style == 0)
     {
         let words: String = runs.iter().map(|run| run.text.as_str()).collect();
         let el = if words.is_ascii() {
@@ -653,7 +666,7 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
         .selectable(true);
         return if full { el.w_full() } else { el };
     }
-    let revealed = is_revealed(s, message);
+    let revealed = preview.is_none() && is_revealed(s, message);
     let mut words = String::new();
     let mut spans = Vec::new();
     let mut links = Vec::new();
@@ -757,6 +770,12 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
         }
         spans.push(style);
     }
+    if let Some(term) = preview {
+        let highlights = crate::search::highlights(&words, term, k);
+        return rich(words, spans)
+            .strikes(strikes)
+            .text_highlights(highlights);
+    }
     let mut out = rich(words, spans)
         .color(k.c.text_base)
         .selectable(true)
@@ -823,6 +842,16 @@ fn system(message: &Message) -> String {
 fn local(message: &Message, zone: &TimeZone) -> Option<ZonedDateTime> {
     let time: Timestamp = message.time.parse().ok()?;
     Some(time.to_zoned_datetime(zone.clone()))
+}
+
+pub fn timestamp(t: &ZonedDateTime, today: Date) -> String {
+    let date = t.date();
+    let day = if date == today || date.tomorrow().is_ok_and(|next| next == today) {
+        day_name(date, today)
+    } else {
+        format!("{:02}/{:02}/{}", date.day(), date.month(), date.year())
+    };
+    format!("{day} às {}", clock(t))
 }
 
 fn clock(time: &ZonedDateTime) -> String {

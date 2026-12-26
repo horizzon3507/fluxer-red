@@ -26,7 +26,30 @@ pub struct Search {
     status: Option<Result<SearchOutcome, &'static str>>,
 }
 
+pub fn highlights(words: &str, term: &str, k: &Kit) -> Vec<rune::TextHighlight> {
+    if term.is_empty() {
+        return vec![];
+    }
+    let color = rune::Color::srgb(0xffcf40).alpha(if k.dark { 0.35 } else { 0.55 });
+    let query = term.to_lowercase();
+    let mut folded = String::new();
+    let mut offsets = Vec::new();
+    for (offset, ch) in words.char_indices() {
+        folded.extend(ch.to_lowercase());
+        offsets.resize(folded.len(), offset);
+    }
+    offsets.push(words.len());
+    folded
+        .match_indices(&query)
+        .map(|(i, m)| rune::TextHighlight::new(offsets[i]..offsets[i + m.len()], color))
+        .collect()
+}
+
 impl Search {
+    pub fn term(&self) -> &str {
+        self.input.text.trim()
+    }
+
     pub fn close(&mut self) -> bool {
         let open = self.open;
         *self = Self {
@@ -76,7 +99,7 @@ impl State {
 pub fn button(s: &State, wide: bool, k: &Kit) -> El {
     // The active field occupies this slot but belongs to the results' focus scope.
     if s.search.open {
-        return row().w(if wide { 208. } else { 32. }).h(34.);
+        return row().w(if wide { 244. } else { 32. }).h(38.);
     }
     let open = |s: &mut State, _: &mut Tx| s.search.open = true;
     if wide {
@@ -206,9 +229,10 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
     }
     let panel = Panel::Search.surface(k, &title, Some(toolbar), list);
     let field = TextArea::new(&s.search.input)
-        .label("Buscar mensagens")
-        .placeholder("Buscar mensagens")
-        .width(Some(208.))
+        .label("Pesquisar mensagens")
+        .placeholder("Pesquisar mensagens")
+        .plain()
+        .width(None)
         .auto_grow(1, 1)
         .on_edit(|s: &mut State| &mut s.search.input)
         .on_change(|s: &mut State, _| {
@@ -219,6 +243,20 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .on_submit(|s: &mut State, _| s.search_page(1))
         .build(k)
         .key("search-input");
+    let clear = (!s.search.input.text.is_empty()).then(|| {
+        IconButton::from_el(text("×").color(k.c.text_muted).font(k.ty.body))
+            .size_px(22., 22.)
+            .label("Limpar pesquisa")
+            .help("Limpar pesquisa")
+            .variant(rune_kit::IconButtonVariant::Ghost)
+            .on_press(|s: &mut State| {
+                s.search.input = TextEdit::default();
+                s.search_page(1);
+                s.search.menu = None;
+            })
+            .build(k)
+            .key("search-clear")
+    });
     let header = row()
         .w_full()
         .h(48.)
@@ -226,7 +264,19 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .justify_end()
         .items_center()
         .pr(12.)
-        .child(row().fill(k.c.bg_base).child(field));
+        .child(
+            row()
+                .w(244.)
+                .h(38.)
+                .px(10.)
+                .items_center()
+                .radius(12.)
+                .fill(k.c.layer_01)
+                .border(1., k.c.border_base)
+                .child(rune::icon(&glyphs::MAGNIFYING_GLASS, 18.).color(k.c.text_faint))
+                .child(field.grow(1.).min_w(0.))
+                .children(clear),
+        );
     layer.push(
         row()
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
@@ -258,12 +308,16 @@ fn controls(search: &Search, k: &Kit) -> El {
                 s.search.menu = (s.search.menu != Some(menu)).then_some(menu)
             })
             .build(k)
-            .fill(k.c.layer_03)
+            .fill(if k.dark {
+                k.c.layer_03
+            } else {
+                rune::Color::WHITE
+            })
             .radius(6.)
     };
     let scope = match search.scope {
         None => &panels::HASH,
-        Some(SearchScope::Community(_)) => &glyphs::USERS_THREE,
+        Some(SearchScope::Community(_)) => &glyphs::USERS,
         Some(SearchScope::Direct) => &glyphs::CHAT_CIRCLE,
         _ => &glyphs::MAGNIFYING_GLASS,
     };
@@ -366,4 +420,29 @@ pub fn sample_scene(s: &mut State) {
     s.search.open = true;
     s.search.input = TextEdit::new("projeto");
     s.search.receive(s.search.request, Some(results));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn clearing_search_keeps_the_header_open_and_drops_results() {
+        let spec = crate::app::spec();
+        let (_, set) = spec
+            .scenes
+            .iter()
+            .find(|(name, _)| *name == "chat-search")
+            .unwrap();
+        let mut state = State::new();
+        set(&mut state);
+        let mut rt = rune::Runtime::new(state, spec.view, (1080., 720.), rune::Env::new(true, 1.));
+        rt.frame(0.);
+        let (x, y) = rt.find("search-clear").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        assert!(rt.state.search.open);
+        assert!(rt.state.search.term().is_empty());
+        assert!(rt.state.search.status.is_none());
+    }
 }

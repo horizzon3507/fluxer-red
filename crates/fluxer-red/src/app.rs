@@ -976,6 +976,27 @@ mod tests {
     }
 
     #[test]
+    fn desktop_search_replaces_members_and_keeps_the_composer_visible() {
+        let mut state = State::new();
+        in_channel(&mut state);
+        state.chat = Some(sample_chat(chat::samples()));
+        people::sample(&mut state, false);
+        let mut rt = Runtime::new(state, view, (1440., 900.), Env::new(true, 1.));
+        settle(&mut rt);
+        assert!(rt.presented("people").is_some());
+        press(&mut rt, "search-button");
+        settle(&mut rt);
+        assert!(rt.presented("people").is_none());
+        let [x, _, w, _] = rt.presented("composer").unwrap().0;
+        let [left, _, width, _] = rt.presented("search").unwrap().0;
+        assert_eq!(width, 420.);
+        assert!(x + w <= left);
+        rt.key(KeyEvent::from(Key::Escape));
+        settle(&mut rt);
+        assert!(rt.presented("people").is_some());
+    }
+
+    #[test]
     fn collapsed_categories_keep_mentions_but_hide_read_threads() {
         let mut state = State::new();
         let mut places = directory();
