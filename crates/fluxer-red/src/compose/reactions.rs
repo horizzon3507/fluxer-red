@@ -150,7 +150,7 @@ impl State {
         self.desk.reactions.hovered = None;
         self.desk.reactions.collapsed.clear();
         self.desk.reactions.picker = Some(id.to_owned());
-        tx.focus(choice_key(0), true);
+        tx.focus(SEARCH_FIELD, false);
     }
 
     pub(super) fn close_picker(&mut self) {

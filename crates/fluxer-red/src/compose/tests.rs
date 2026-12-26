@@ -459,20 +459,37 @@ fn focused(rt: &Runtime<State>) -> Option<String> {
 #[test]
 fn a_reaction_is_chosen_with_the_keyboard() {
     let mut rt = start("chat");
+    rt.update(|s, _| {
+        if let crate::session::Session::SignedIn {
+            link: crate::session::Link::Live(dir),
+            ..
+        } = &mut s.session
+        {
+            for guild in &mut dir.communities {
+                guild.emojis.clear();
+            }
+        }
+    });
     press(&mut rt, "more-3");
     press(&mut rt, "react");
     assert!(rt.state.desk.reactions.choosing("3"));
+    key(&mut rt, Key::Down, false);
     assert_eq!(focused(&rt).as_deref(), Some("react-0"));
     key(&mut rt, Key::Right, false);
     assert_eq!(focused(&rt).as_deref(), Some("react-1"));
-    key(&mut rt, Key::Escape, false);
+    key(&mut rt, Key::Enter, false);
+    assert!(rt.state.desk.reactions.is_busy("3", "😃"));
     assert!(!rt.state.desk.reactions.choosing("3"));
 
-    press(&mut rt, "more-3");
+    press(&mut rt, "more-2");
     press(&mut rt, "react");
     key(&mut rt, Key::Enter, false);
+    assert!(!rt.state.desk.reactions.choosing("2"));
+    assert!(rt.state.desk.reactions.is_busy("2", "😃"));
+    press(&mut rt, "more-3");
+    press(&mut rt, "react");
+    key(&mut rt, Key::Escape, false);
     assert!(!rt.state.desk.reactions.choosing("3"));
-    assert!(rt.state.desk.reactions.is_busy("3", "😀"));
 }
 
 #[test]
@@ -687,6 +704,8 @@ fn a_reaction_shows_immediately_and_rolls_back_on_refusal() {
     assert_eq!(reaction(&rt, "😀"), None);
     press(&mut rt, "more-3");
     press(&mut rt, "react");
+    rt.paste("grinning face");
+    settle(&mut rt);
     key(&mut rt, Key::Enter, false);
     assert_eq!(reaction(&rt, "😀"), Some((1, true)));
     reacted(&mut rt, "😀", Err(offline()));
