@@ -358,7 +358,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         social::overlays(s, &k, &mut layer);
         return rune_kit::root(page, layer);
     }
-    login::view(s, &k)
+    login::view(s, &k, cx.window_width(), cx.window_height())
 }
 
 fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
@@ -893,6 +893,29 @@ mod tests {
         rt.pointer_up(x, y);
         for _ in 0..5 {
             rt.frame(1.0 / 60.0);
+        }
+    }
+
+    #[test]
+    fn login_switches_between_mobile_stacked_and_split_layouts() {
+        let mut rt = runtime(State::new());
+        assert!(rt.presented("surface").is_none());
+        assert_eq!(rt.presented("card").unwrap().0[2], 312.);
+        for (width, expected) in [(720., 512.), (1100., 800.)] {
+            rt.set_viewport((width, 720.), 2.);
+            rt.frame(0.);
+            rt.frame(1.);
+            let ([x, _, w, _], _) = rt.presented("surface").unwrap();
+            assert_eq!(w, expected);
+            assert_eq!(x, (width - expected) / 2.);
+            let (brand_x, brand_y) = rt.find("brand").unwrap();
+            let (button_x, button_y) = rt.find("sign-in").unwrap();
+            if width == 720. {
+                assert!((brand_x - button_x).abs() < 1.);
+                assert!(brand_y < button_y);
+            } else {
+                assert!(brand_x < x + 288. && button_x > x + 288.);
+            }
         }
     }
 

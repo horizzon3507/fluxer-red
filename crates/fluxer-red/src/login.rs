@@ -1,6 +1,6 @@
 //! The screens before the person is in, and while the first connection opens.
 
-use rune::{El, TextStyle, Tx, col, row, text};
+use rune::{Align, Color, El, Shape, TextStyle, Tx, canvas, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Callout, ControlSize, CopyButton, Kit, Spinner};
 
 use crate::{
@@ -8,11 +8,134 @@ use crate::{
     session::{Event, Link, Problem, Session},
 };
 
-const WIDTH: f32 = 312.0;
+pub fn view(s: &State, k: &Kit, width: f32, height: f32) -> El {
+    let mobile = width < 640.;
+    let split = width >= 896.;
+    let form_width = if mobile {
+        (width - 48.).min(448.)
+    } else {
+        430.
+    };
+    let form = form(s, k, form_width);
+    let ink = if k.dark {
+        Color::srgb(0xf4f4f6)
+    } else {
+        k.c.text_base
+    };
+    let window = sky(width, height, k.dark);
+    if mobile {
+        return window
+            .items_center()
+            .py(32.)
+            .gap(32.)
+            .child(wordmark(32., ink))
+            .child(form);
+    }
+    let border = ink.alpha(if k.dark { 0.08 } else { 0.15 });
+    let card = if split {
+        row()
+            .size(800., 448.)
+            .center()
+            .child(
+                col()
+                    .key("brand")
+                    .w(287.)
+                    .center()
+                    .gap(24.)
+                    .child(logo(128.))
+                    .child(wordmark(32., ink)),
+            )
+            .child(el().size(1., 446.).fill(k.c.text_muted.alpha(0.15)))
+            .child(col().w(510.).center().child(form))
+    } else {
+        col()
+            .w(512.)
+            .items_center()
+            .py(40.)
+            .gap(22.)
+            .child(
+                row()
+                    .key("brand")
+                    .center()
+                    .gap(10.)
+                    .child(logo(28.))
+                    .child(wordmark(24., ink)),
+            )
+            .child(form)
+    };
+    window.center().child(
+        card.key("surface")
+            .radius(8.)
+            .fill(k.c.page)
+            .border(1., border)
+            .shadow(16., 36., Color::BLACK.alpha(0.32)),
+    )
+}
 
-pub fn view(s: &State, k: &Kit) -> El {
-    let card = col().key("card").w(WIDTH).gap(20.0);
-    let card = match &s.session {
+// SVG paths from the Fluxer auth brand panel (https://fluxer.com/login).
+fn logo(size: f32) -> El {
+    canvas(
+        Shape::new()
+            .view_box(512., 512.)
+            .fill_svg(include_str!("../assets/fluxer-waves.path"), Color::WHITE),
+    )
+    .size(size, size)
+    .radius(size / 2.)
+    .fill(Color::srgb(0x4641d9))
+}
+
+fn wordmark(height: f32, ink: Color) -> El {
+    canvas(
+        Shape::new()
+            .view_box(1374., 366.)
+            .fill_svg(include_str!("../assets/fluxer-wordmark.path"), ink),
+    )
+    .key("wordmark")
+    .size(height * 1374. / 366., height)
+    .role("img")
+    .label("Fluxer")
+}
+
+fn sky(width: f32, height: f32, dark: bool) -> El {
+    let sky = col().key("window").w_full().h_full();
+    if !dark {
+        return sky.gradient(Color::srgb(0xf4f4ff), Color::srgb(0xdedcf8));
+    }
+    let mut stars = Shape::new().view_box(width, height);
+    // Positions in viewport percentages, as in Fluxer's SpaceBackground.
+    #[rustfmt::skip]
+    const SMALL: &[(u8,u8)] = &[
+        (4, 12), (9, 68), (11, 88), (14, 28), (21, 15), (24, 34),
+        (26, 53), (33, 7), (35, 38), (39, 66), (46, 48), (48, 82),
+        (53, 24), (58, 92), (64, 31), (68, 18), (71, 86), (73, 47),
+        (87, 78), (91, 64), (7, 36), (16, 80), (19, 66), (32, 20),
+        (37, 90), (51, 14), (57, 33), (72, 86), (84, 25), (96, 56),
+    ];
+    #[rustfmt::skip]
+    const LARGE: &[(u8,u8)] = &[
+        (6, 8), (18, 58), (29, 74), (42, 9), (61, 62), (81, 11),
+        (9, 42), (27, 24), (45, 70), (66, 52), (89, 46),
+    ];
+    let color = Color::srgb(0xeee8ff).alpha(0.32);
+    for (size, points) in [(1., SMALL), (3., LARGE)] {
+        for &(x, y) in points {
+            let x = width * f32::from(x) / 100.;
+            let y = height * f32::from(y) / 100.;
+            stars = stars.rounded_rect([x, y, size, size], size / 2., color);
+        }
+    }
+    sky.gradient(Color::srgb(0x05040d), Color::srgb(0x0d0a1c))
+        .child(
+            canvas(stars)
+                .absolute(0., 0.)
+                .size(width, height)
+                .a11y_hidden(),
+        )
+}
+
+fn form(s: &State, k: &Kit, width: f32) -> El {
+    let card = col().key("card").w(width).gap(18.);
+    match &s.session {
         Session::Restoring { .. } => card.child(busy("Entrando na sua conta…", k)),
         Session::Unconfirmed => card
             .child(heading(
@@ -24,8 +147,8 @@ pub fn view(s: &State, k: &Kit) -> El {
             .child(quiet("Entrar com outra conta", Event::SignIn, k).key("sign-in")),
         Session::SignedOut { problem } => {
             let mut card = card.child(heading(
-                "Entre no Fluxer",
-                "Você confirma a entrada no navegador. O fluxer-red nunca pede a sua senha.",
+                "Entrar ou criar uma conta",
+                "Confirme a entrada no navegador.\nO fluxer-red nunca pede sua senha.",
                 k,
             ));
             if let Some(problem) = problem {
@@ -56,8 +179,8 @@ pub fn view(s: &State, k: &Kit) -> El {
                     .w_full()
                     .items_center()
                     .py(16.0)
-                    .radius(k.radius.md)
-                    .fill(k.c.bg_base)
+                    .radius(8.)
+                    .fill(k.c.layer_02)
                     .border(1.0, k.c.border_base)
                     .child(
                         text(code.clone())
@@ -80,21 +203,27 @@ pub fn view(s: &State, k: &Kit) -> El {
                     .gap(8.0)
                     .child(
                         Button::new("Abrir de novo")
+                            .control_size(ControlSize::Large)
                             .on_press(move |_: &mut State, tx: &mut Tx| {
                                 let _ = tx.open_url_redacted(&again);
                             })
                             .build(k)
                             .key("open")
+                            .h(36.)
+                            .radius(8.)
                             .grow(1.0),
                     )
                     .child(
                         CopyButton::new(page.clone())
+                            .control_size(ControlSize::Large)
                             .show_label(true)
                             .label("Copiar link")
                             .copied_label("Link copiado")
                             .bind(&s.copied, |s: &mut State| &mut s.copied)
                             .build(k)
                             .key("copy")
+                            .h(36.)
+                            .radius(8.)
                             .grow(1.0),
                     ),
             )
@@ -117,14 +246,7 @@ pub fn view(s: &State, k: &Kit) -> El {
             }
             card.child(quiet("Sair", Event::SignOut, k).key("sign-out"))
         }
-    };
-    col()
-        .key("window")
-        .w_full()
-        .h_full()
-        .center()
-        .fill(k.c.page)
-        .child(card)
+    }
 }
 
 fn outdated(k: &Kit) -> El {
@@ -176,19 +298,21 @@ fn heading(title: &str, detail: &str, k: &Kit) -> El {
     col()
         .key("heading")
         .w_full()
-        .gap(6.0)
+        .gap(18.)
         .child(
             text(title.to_owned())
                 .key("title")
                 .role("heading")
                 .font(
                     TextStyle {
-                        size: 20.0,
+                        size: k.ty.body.size * 1.25,
                         ..k.ty.ui_medium
                     }
-                    .lh(26.0),
+                    .lh(k.ty.body.size * 1.875),
                 )
                 .color(k.c.text_base)
+                .w_full()
+                .align(Align::Center)
                 .wrap(),
         )
         .child(
@@ -196,6 +320,8 @@ fn heading(title: &str, detail: &str, k: &Kit) -> El {
                 .key("detail")
                 .font(k.ty.body)
                 .color(k.c.text_muted)
+                .w_full()
+                .align(Align::Center)
                 .wrap(),
         )
 }
@@ -225,10 +351,26 @@ fn quiet(label: &str, event: Event, k: &Kit) -> El {
 }
 
 fn action(label: &str, variant: ButtonVariant, event: Event, k: &Kit) -> El {
+    let accent = k.c.text_accent;
     Button::new(label)
         .variant(variant)
+        .skin_with(move |skin| {
+            if variant == ButtonVariant::Contrast {
+                skin.fill(Color::srgb(0x413cdd))
+                    .sheen(None)
+                    .shadows(vec![])
+                    .ring(None)
+                    .hover(Color::srgb(0x3833c2))
+                    .pressed(Color::srgb(0x312ca9))
+                    .ink(Color::WHITE)
+            } else {
+                skin.ink(accent)
+            }
+        })
         .control_size(ControlSize::Large)
         .on_press(move |s: &mut State, tx: &mut Tx| s.on(event.clone(), tx))
         .build(k)
+        .radius(8.)
+        .h(36.)
         .w_full()
 }
