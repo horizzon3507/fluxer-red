@@ -1,3 +1,5 @@
+mod icons;
+mod inbox;
 use crate::{
     app::State,
     chat,
@@ -5,12 +7,14 @@ use crate::{
     session::Session,
 };
 use fluxer_red_net::{SavedPage, SearchHit};
+use inbox::{Feed, Tab};
 use rune::{El, TextEdit, Tx, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, TextArea};
 
 #[derive(Default)]
 pub struct Favorites {
     pub open: bool,
+    feed: Feed,
     filter: TextEdit,
     only_files: bool,
     older: bool,
@@ -25,6 +29,7 @@ impl Favorites {
         let open = self.open;
         *self = Self {
             request: self.request + 1,
+            feed: self.feed.reset(),
             ..Default::default()
         };
         open
@@ -48,6 +53,7 @@ impl State {
     ) {
         self.favorites.close();
         self.favorites.open = true;
+        self.favorites.feed.tab = Tab::Saved;
         self.favorites.older = before.is_some();
         self.favorites.loading = true;
         if let (Some(service), Session::SignedIn { account, .. }) = (&self.service, &self.session) {
@@ -77,8 +83,8 @@ impl State {
 }
 
 pub fn button(k: &Kit) -> El {
-    crate::glyphs::button(&crate::glyphs::STAR, "Favoritos", k)
-        .on_press(|s: &mut State| s.load_favorites(None, None))
+    crate::glyphs::button(&icons::TRAY, "Caixa de entrada", k)
+        .on_press(|s: &mut State| s.select_tab(s.favorites.feed.tab))
         .build(k)
         .key("favorites-button")
 }
@@ -88,6 +94,22 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !f.open {
         return;
     }
+    let content = if f.feed.tab == Tab::Saved {
+        saved(s, k)
+    } else {
+        inbox::content(s, k)
+    };
+    let body = row()
+        .w_full()
+        .h_full()
+        .child(inbox::rail(s, k))
+        .child(rune::col().w(1.).h_full().fill(k.c.border_base))
+        .child(content.grow(1.).min_w(0.).h_full());
+    Panel::Favorites.show(k, layer, "Caixa de entrada", None, body);
+}
+
+fn saved(s: &State, k: &Kit) -> El {
+    let f = &s.favorites;
     let mut body = Panel::Favorites.list();
     let status = |note: &str| text(note.to_owned()).font(k.ty.ui).color(k.c.text_muted);
     if f.loading {
@@ -219,7 +241,33 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .px(4.)
         .child(filter.grow(1.).min_w(0.))
         .child(clip);
-    Panel::Favorites.show(k, layer, "Favoritos", Some(toolbar), body);
+    rune::col()
+        .child(
+            row()
+                .w_full()
+                .min_h(56.)
+                .items_center()
+                .px(12.)
+                .child(toolbar.grow(1.).min_w(0.)),
+        )
+        .child(body)
+}
+
+pub fn sample_inbox(s: &mut State, mentions: bool, empty: bool) {
+    s.select_tab(if mentions { Tab::Mentions } else { Tab::Unread });
+    let mut hits = vec![];
+    if !empty {
+        for (channel, id, words) in [
+            ("100", "904", "Novidades da semana"),
+            ("106", "903", "Já conferiram a nova versão do projeto?"),
+        ] {
+            hits.push(SearchHit {
+                channel_id: channel.into(),
+                message: chat::sample(id, words),
+            });
+        }
+    }
+    s.receive_inbox(s.favorites.request, Some(hits));
 }
 
 pub fn sample_scene(s: &mut State) {

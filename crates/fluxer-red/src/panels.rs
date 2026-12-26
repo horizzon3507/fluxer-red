@@ -104,7 +104,7 @@ impl Panel {
         if sidebar {
             content = content.child(row().w_full().h(1.).fill(k.c.border_base));
         }
-        let mut panel = match self {
+        let panel = match self {
             Self::Search => row().key("search").fill(k.c.page),
             Self::Pins => row()
                 .key("pins")
@@ -125,20 +125,7 @@ impl Panel {
         .border(1., k.c.border_base)
         .label(title.to_owned());
         if matches!(self, Self::Favorites) {
-            panel = panel
-                .child(
-                    col().w(45.).py(8.).items_center().child(
-                        row()
-                            .w(30.)
-                            .h(30.)
-                            .items_center()
-                            .justify_center()
-                            .radius(6.)
-                            .fill(k.c.layer_03)
-                            .child(icon(&BOOKMARK, 16.).color(k.c.text_base)),
-                    ),
-                )
-                .child(col().w(1.).h_full().fill(k.c.border_base));
+            return panel.child(body);
         }
         panel.child(content.child(body))
     }
