@@ -99,6 +99,10 @@ impl Avatars {
 impl State {
     /// Queues downloads for community icons and avatars currently reachable on the screen.
     pub fn show_avatars(&mut self) {
+        self.queue_avatars(true);
+    }
+
+    fn queue_avatars(&mut self, enqueue_missing: bool) {
         let wanted = self.needed_assets();
         let Some(service) = &self.service else {
             return;
@@ -107,7 +111,7 @@ impl State {
             return;
         }
         for asset in wanted {
-            if !self.avatars.all.contains_key(&asset) {
+            if enqueue_missing && !self.avatars.all.contains_key(&asset) {
                 self.avatars.order.push_back(asset.clone());
                 self.avatars.all.insert(asset.clone(), Slot::Waiting);
             }
@@ -134,7 +138,8 @@ impl State {
             };
         }
         self.avatars.trim();
-        self.show_avatars();
+        // Drain the pending batch without re-enqueuing images evicted by this download.
+        self.queue_avatars(false);
     }
 
     /// Display role color (`0xRRGGBB`) for `user_id` in the open community, or `0` for none.
