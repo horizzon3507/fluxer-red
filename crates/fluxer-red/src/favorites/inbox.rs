@@ -739,6 +739,9 @@ mod tests {
         click(&mut rt, "inbox-saved", 0.6);
         assert_eq!(rt.state.favorites.feed.tab, Tab::Saved);
         assert!(rt.find("favorites-files").is_some());
+        rt.key(rune::KeyEvent::from(rune::Key::Escape));
+        rt.frame(0.7);
+        assert!(!rt.state.favorites.open);
     }
 
     #[test]

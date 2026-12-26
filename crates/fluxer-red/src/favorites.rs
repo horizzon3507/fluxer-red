@@ -55,6 +55,7 @@ impl State {
         self.favorites.page = None;
         self.favorites.error = None;
         self.favorites.open = true;
+        self.favorites.feed = self.favorites.feed.reset();
         self.favorites.feed.tab = Tab::Saved;
         self.favorites.older = before.is_some();
         self.favorites.loading = true;
