@@ -108,6 +108,11 @@ impl State {
         }
     }
 
+    pub fn close_quick_navigation(&mut self) {
+        self.social.quick = None;
+        self.mark_read();
+    }
+
     pub fn open_friends(&mut self, tx: &mut Tx) {
         self.note_covered();
         self.home.go_to(None);
@@ -1454,7 +1459,7 @@ pub fn overlays(s: &State, k: &Kit, height: f32, layer: &mut Vec<El>) {
                         .key("quick-search"),
                 )
                 .child(matches),
-            |s| s.social.quick = None,
+            State::close_quick_navigation,
             k,
         )
         .build(k, layer);
@@ -1648,8 +1653,8 @@ pub fn overlays(s: &State, k: &Kit, height: f32, layer: &mut Vec<El>) {
                 if let Some(seconds) = age {
                     let expiry = match *seconds {
                         0 => "Este link de convite nunca expira.".into(),
-                        604800 => "Seu link de convite expira em 7 dias.".into(),
-                        n => format!("Seu link de convite expira em {n} s."),
+                        604800 => "Validade: 7 dias a partir da criação.".into(),
+                        n => format!("Validade: {n} s a partir da criação."),
                     };
                     body = body.child(
                         text(expiry)
