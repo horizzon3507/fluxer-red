@@ -213,6 +213,7 @@ impl State {
                 after,
                 people,
             } => self.on_reactors(&channel, &message, &emoji, after.as_deref(), people),
+            FileNews::Gifs(request, result) => self.receive_gifs(request, result),
             FileNews::Search(request, result) => self.search.receive(request, result),
             FileNews::Favorites(request, result) => self.favorites.receive(request, result),
             FileNews::Pins { channel, messages } => self.on_pins(channel, messages),

@@ -1,6 +1,7 @@
 //! Writing: the field below the messages, what is on its way, and the actions of a message.
 
 mod attach;
+pub mod expressions;
 mod reactions;
 mod sending;
 mod typing;
@@ -45,6 +46,7 @@ pub struct Desk {
     /// The message with its actions open.
     menu: Option<String>,
     emoji_menu: bool,
+    pub expressions: expressions::Picker,
     deletion: Option<Deletion>,
     /// Optimistically applied edits awaiting server confirmation, keyed by `(channel, message_id)`.
     pending_edits: HashMap<(String, String), (String, PreviousEdit)>,
@@ -137,6 +139,7 @@ impl Desk {
     pub fn open(&mut self, channel: &str) {
         self.menu = None;
         self.emoji_menu = false;
+        self.expressions.close();
         self.deletion = None;
         self.reactions.close();
         self.typing.forget_people();
@@ -382,6 +385,7 @@ impl State {
         let answer = compose.answer.take();
         compose.queue.push_back(Outgoing {
             draft: Draft {
+                sticker: None,
                 nonce: Timestamp::now().as_nanosecond().to_string(),
                 text: words,
                 reply: answer.as_ref().map(|a| a.id.clone()),
@@ -782,6 +786,7 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
                         .build(k)
                         .key("attach-image")
                 }))
+                .children(compose.edit.is_none().then(|| expressions::buttons(s, k)))
                 .child(
                     Menu::new("compose-emojis")
                         .open(s.desk.emoji_menu)
@@ -873,6 +878,13 @@ pub fn outgoing(s: &State, channel: &str, i: usize, k: &Kit) -> El {
                 .truncate(),
         );
     }
+    if let Some(sticker) = &out.draft.sticker {
+        place = place.child(line(
+            &format!("Figurinha: {}", sticker.name),
+            k.c.text_muted,
+            k,
+        ));
+    }
     if !out.draft.text.is_empty() {
         place = place.child(
             text(out.draft.text.clone())
@@ -899,12 +911,16 @@ pub fn outgoing(s: &State, channel: &str, i: usize, k: &Kit) -> El {
                             .key("send-again"),
                     )
                     .child(
-                        Button::new("Voltar ao texto")
-                            .variant(ButtonVariant::Ghost)
-                            .disabled(in_the_way.is_some())
-                            .on_press(|s: &mut State, tx: &mut Tx| s.take_back(tx))
-                            .build(k)
-                            .key("take-back"),
+                        Button::new(if out.draft.sticker.is_some() {
+                            "Descartar figurinha"
+                        } else {
+                            "Voltar ao texto"
+                        })
+                        .variant(ButtonVariant::Ghost)
+                        .disabled(in_the_way.is_some())
+                        .on_press(|s: &mut State, tx: &mut Tx| s.take_back(tx))
+                        .build(k)
+                        .key("take-back"),
                     ),
             );
             match in_the_way {
@@ -1156,6 +1172,7 @@ pub fn sample(s: &mut State) {
         compose.text = TextEdit::new("Combinado! Levo o bolo\ne o café.");
         let out = |nonce: &str, words: &str| Outgoing {
             draft: Draft {
+                sticker: None,
                 nonce: nonce.into(),
                 text: words.into(),
                 reply: None,
@@ -1185,6 +1202,7 @@ pub fn sample_files(s: &mut State) {
         compose.trouble = Some(Trouble::TooBig("férias.mp4".into()));
         compose.queue = [Outgoing {
             draft: Draft {
+                sticker: None,
                 nonce: "a".into(),
                 text: String::new(),
                 reply: None,

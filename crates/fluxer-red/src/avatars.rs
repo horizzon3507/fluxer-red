@@ -170,6 +170,9 @@ impl State {
         {
             push(asset);
         }
+        for asset in crate::compose::expressions::assets(self) {
+            push(asset);
+        }
         if let Some(card) = &self.profile
             && let Some(asset) = card.avatar_asset()
         {
@@ -512,6 +515,7 @@ mod tests {
                 channels: vec![],
                 colors: Default::default(),
                 emojis: vec![],
+                stickers: vec![],
             })
             .collect();
         s.session = Session::SignedIn {
@@ -551,6 +555,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             emojis: vec![],
+            stickers: vec![],
         };
         let mut new = old.clone();
         new.colors.remove("2");
@@ -598,6 +603,7 @@ mod tests {
                     channels: vec![],
                     colors: Default::default(),
                     emojis: vec![],
+                    stickers: vec![],
                 }],
                 direct: vec![],
                 relationships: vec![],
@@ -657,6 +663,7 @@ mod tests {
                         channels: vec![],
                         colors: Default::default(),
                         emojis: vec![],
+                        stickers: vec![],
                     },
                     Community {
                         id: "20".into(),
@@ -666,6 +673,7 @@ mod tests {
                         channels: vec![],
                         colors: Default::default(),
                         emojis: vec![],
+                        stickers: vec![],
                     },
                 ],
                 direct: vec![fluxer_red_net::Channel {

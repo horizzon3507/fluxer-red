@@ -1,0 +1,533 @@
+//! Composer popout. Its search and selection never replace the channel draft.
+use std::sync::Arc;
+
+use fluxer_red_net::{Asset, Gif, GifAction, GifPage, Sticker};
+use rune::{
+    Color, El, Mods, ScrollSpec, TextEdit, Tx, col, el, icon, image::SurfaceFit, row, text,
+};
+use rune_kit::{Kit, Placement, Popover, TextArea};
+
+use super::{Draft, FIELD, Outgoing, Session, State, Timestamp};
+use crate::glyphs;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Gifs,
+    Favorites,
+    Stickers,
+    Emoji,
+}
+
+#[derive(Default)]
+pub struct Picker {
+    tab: Option<Tab>,
+    query: TextEdit,
+    request: Arc<()>,
+    results: Option<Result<Vec<Gif>, ()>>,
+    selected: Option<Sticker>,
+    guild: Option<String>,
+}
+
+impl Picker {
+    pub fn close(&mut self) {
+        *self = Self::default();
+    }
+    fn gifs(&self) -> &[Gif] {
+        self.results
+            .as_ref()
+            .and_then(|r| r.as_deref().ok())
+            .unwrap_or_default()
+    }
+}
+
+fn sticker_asset(sticker: &Sticker) -> Asset {
+    Asset::Sticker {
+        id: sticker.id.clone(),
+        format: sticker.format,
+    }
+}
+
+fn groups(s: &State) -> impl Iterator<Item = &fluxer_red_net::Community> {
+    s.directory()
+        .into_iter()
+        .flat_map(|d| &d.communities)
+        .filter(|g| g.available && !g.stickers.is_empty())
+}
+
+fn stickers(s: &State) -> impl Iterator<Item = &Sticker> {
+    let p = &s.desk.expressions;
+    let q = p.query.text.trim().to_lowercase();
+    groups(s)
+        .filter(|g| p.guild.as_ref().is_none_or(|id| id == &g.id))
+        .flat_map(|g| &g.stickers)
+        .filter(move |v| v.name.to_lowercase().contains(&q))
+}
+
+pub fn assets(s: &State) -> Vec<Asset> {
+    let p = &s.desk.expressions;
+    match p.tab {
+        Some(Tab::Stickers) => stickers(s).take(96).map(sticker_asset).collect(),
+        Some(_) => p
+            .gifs()
+            .iter()
+            .filter(|g| !g.preview.is_empty())
+            .take(96)
+            .map(|g| Asset::Gif(g.preview.clone()))
+            .collect(),
+        None => vec![],
+    }
+}
+
+impl State {
+    fn switch_tab(&mut self, tab: Tab, tx: &mut Tx) {
+        self.desk.expressions.close();
+        if tab == Tab::Emoji {
+            self.desk.emoji_menu = true;
+            return;
+        }
+        self.desk.emoji_menu = false;
+        self.desk.expressions.tab = Some(tab);
+        self.expression_search();
+        tx.focus_when_shown("expression-search", false);
+    }
+
+    fn expression_search(&mut self) {
+        let p = &mut self.desk.expressions;
+        let query = p.query.text.trim();
+        match p.tab {
+            Some(Tab::Gifs) => {
+                let page = if query.is_empty() {
+                    GifPage::Featured
+                } else {
+                    GifPage::Search(query.chars().take(256).collect())
+                };
+                self.fetch_gifs(page);
+            }
+            Some(Tab::Favorites) => self.fetch_gifs(GifPage::Favorites),
+            Some(Tab::Stickers) => {
+                let first = stickers(self).next().cloned();
+                self.desk.expressions.selected = first;
+                self.show_avatars();
+            }
+            _ => {}
+        }
+    }
+
+    fn fetch_gifs(&mut self, page: GifPage) {
+        let p = &mut self.desk.expressions;
+        p.request = Arc::new(());
+        p.results = None;
+        if let (Some(service), Session::SignedIn { account, .. }) = (&self.service, &self.session) {
+            service.gifs(Arc::downgrade(&p.request), account.token.clone(), page);
+        }
+    }
+
+    pub fn receive_gifs(&mut self, request: Arc<()>, result: Option<Vec<Gif>>) {
+        let p = &mut self.desk.expressions;
+        if Arc::ptr_eq(&request, &p.request) {
+            p.results = Some(result.ok_or(()));
+            self.show_avatars();
+        }
+    }
+
+    fn choose_gif(&mut self, action: &GifAction, tx: &mut Tx) {
+        match action {
+            GifAction::Share(url) => self.send_expression(url.clone(), None, tx),
+            GifAction::Browse(GifPage::Favorites) => self.switch_tab(Tab::Favorites, tx),
+            GifAction::Browse(page) => {
+                if let GifPage::Search(q) = page {
+                    self.desk.expressions.query = TextEdit::new(q.clone());
+                }
+                self.fetch_gifs(page.clone());
+                tx.focus("expression-search", false);
+            }
+        }
+    }
+
+    fn send_expression(&mut self, text: String, sticker: Option<Sticker>, tx: &mut Tx) {
+        if !self.can_write() {
+            return;
+        }
+        let Some(channel) = self.chat.as_ref().map(|c| c.channel.clone()) else {
+            return;
+        };
+        let Some(c) = self.compose().filter(|c| c.edit.is_none()) else {
+            return;
+        };
+        let answer = c.answer.take();
+        c.queue.push_back(Outgoing {
+            draft: Draft {
+                nonce: Timestamp::now().as_nanosecond().to_string(),
+                text,
+                sticker,
+                files: vec![],
+                reply: answer.as_ref().map(|a| a.id.clone()),
+            },
+            answer,
+        });
+        self.desk.expressions.close();
+        self.send_next(&channel);
+        tx.scroll_to_bottom(format!("chat-{channel}"));
+        tx.focus_when_shown(FIELD, false);
+    }
+}
+
+const TABS: [(Tab, &str); 4] = [
+    (Tab::Gifs, "GIFs"),
+    (Tab::Favorites, "Favoritos"),
+    (Tab::Stickers, "Figurinhas"),
+    (Tab::Emoji, "Emojis"),
+];
+
+fn button(label: &str, k: &Kit) -> El {
+    row()
+        .center()
+        .role("button")
+        .label(label.to_owned())
+        .focusable(true)
+        .focus_ring(2., -2., k.c.border_focus)
+        .radius(6.)
+        .hover_fill(k.c.layer_03)
+}
+
+pub fn buttons(s: &State, k: &Kit) -> El {
+    let mut bar = row().gap(4.);
+    for ((tab, label), (glyph, key)) in TABS.into_iter().zip([
+        (&glyphs::GIF, "insert-gif"),
+        (&glyphs::STAR, "insert-favorite"),
+        (&glyphs::STICKER, "insert-sticker"),
+    ]) {
+        let mut b = button(label, k)
+            .key(key)
+            .w(32.)
+            .h(32.)
+            .child(icon(glyph, 22.).color(k.c.icon_base));
+        if s.desk.expressions.tab == Some(tab) {
+            b = b.fill(k.c.layer_03);
+        }
+        bar = bar.child(b.on_press(move |s: &mut State, tx: &mut Tx| {
+            if s.desk.expressions.tab == Some(tab) {
+                s.desk.expressions.close();
+            } else {
+                s.switch_tab(tab, tx);
+            }
+        }));
+    }
+    bar
+}
+
+pub fn overlay(s: &State, k: &Kit, w: f32, h: f32, layer: &mut Vec<El>) {
+    let p = &s.desk.expressions;
+    let Some(tab) = p.tab.filter(|_| s.can_write()) else {
+        return;
+    };
+    let width = (w - 20.).min(590.);
+    let height = (h - 108.).clamp(200., 688.);
+    let mut nav = row().gap(if width < 360. { 2. } else { 8. });
+    for (t, label) in TABS {
+        let active = tab == t;
+        let mut b = button(label, k)
+            .key(format!("tab-{label}"))
+            .px(if width < 360. { 4. } else { 8. })
+            .h(28.);
+        if active {
+            b = b.fill(k.c.layer_04);
+        }
+        nav = nav.child(
+            b.child(
+                text(label)
+                    .font(if width < 360. {
+                        k.ty.small_medium
+                    } else {
+                        k.ty.ui_medium
+                    })
+                    .color(if active {
+                        k.c.text_base
+                    } else {
+                        k.c.text_muted
+                    }),
+            )
+            .on_press(move |s: &mut State, tx: &mut Tx| s.switch_tab(t, tx)),
+        );
+    }
+    let placeholder = match tab {
+        Tab::Stickers => p
+            .selected
+            .as_ref()
+            .map_or("Pesquisar figurinhas", |v| v.name.as_str()),
+        Tab::Favorites => "Pesquisar favoritos",
+        _ => "Pesquisar Klipy",
+    };
+    let field = TextArea::new(&p.query)
+        .plain()
+        .width(None)
+        .label("Pesquisar")
+        .placeholder(placeholder.to_owned())
+        .auto_grow(1, 1)
+        .on_edit(|s: &mut State| &mut s.desk.expressions.query)
+        .on_change(|s: &mut State, _| {
+            if s.desk.expressions.tab != Some(Tab::Favorites) {
+                s.expression_search();
+            }
+        })
+        .on_submit(|s: &mut State, tx: &mut Tx| {
+            if let Some(v) = s.desk.expressions.selected.clone() {
+                s.send_expression(String::new(), Some(v), tx);
+            } else if let Some(g) = visible_gifs(&s.desk.expressions)
+                .first()
+                .map(|g| g.action.clone())
+            {
+                s.choose_gif(&g, tx);
+            } else {
+                s.expression_search();
+            }
+        })
+        .build(k)
+        .key("expression-search")
+        .grow(1.)
+        .min_w(0.);
+    let search = row()
+        .w_full()
+        .h(44.)
+        .px(12.)
+        .items_center()
+        .gap(8.)
+        .radius(6.)
+        .fill(Color::srgb(if k.dark { 0x242129 } else { 0xd5d5d6 }))
+        .border(1., k.c.border_base)
+        .child(icon(&glyphs::MAGNIFYING_GLASS, 18.).color(k.c.text_faint))
+        .child(field);
+    let header = col()
+        .padding(12.)
+        .gap(12.)
+        .w_full()
+        .child(nav)
+        .child(search);
+    let content = if tab == Tab::Stickers {
+        sticker_grid(s, k, width, height - 108.)
+    } else {
+        gif_grid(s, k, width, height - 108.)
+    };
+    let panel = col().w(width).h(height).child(header).child(content);
+    Popover::new("expressions")
+        .anchor_key("composer")
+        .placement(Placement::TopEnd)
+        .gutter(0.)
+        .padding(0.)
+        .width(width + 2.)
+        .max_width(width + 2.)
+        .surface_fill(Color::srgb(if k.dark { 0x2a2730 } else { 0xfbfbfc }))
+        .label("Expressões")
+        .close_on_escape(true)
+        .open(true)
+        .focus_return_key(FIELD)
+        .on_close(|s: &mut State| s.desk.expressions.close())
+        .child(panel)
+        .build_overlay(k, layer);
+}
+
+fn visible_gifs(p: &Picker) -> Vec<&Gif> {
+    let query = p.query.text.to_lowercase();
+    p.gifs()
+        .iter()
+        .filter(|g| p.tab != Some(Tab::Favorites) || g.title.to_lowercase().contains(&query))
+        .collect()
+}
+
+fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
+    let p = &s.desk.expressions;
+    let mut grid = col()
+        .w(width)
+        .h(height)
+        .padding(12.)
+        .gap(8.)
+        .fill(if k.dark { k.c.bg_deep } else { k.c.layer_03 })
+        .scroll(ScrollSpec::default());
+    let items = visible_gifs(p);
+    if items.is_empty() {
+        let msg = match p.results {
+            None => "Carregando…",
+            Some(Err(_)) => "Não foi possível carregar. Tentar novamente",
+            _ => "Nenhum resultado",
+        };
+        return grid.child(
+            button(msg, k)
+                .child(text(msg).font(k.ty.ui).color(k.c.text_muted))
+                .on_press(|s: &mut State| s.expression_search()),
+        );
+    }
+    let size = (width - 32.) / 2.;
+    for (i, pair) in items.chunks(2).enumerate() {
+        let mut line = row().gap(8.).shrink_by(0.);
+        for (j, gif) in pair.iter().enumerate() {
+            let action = gif.action.clone();
+            let mut tile = button(&gif.title, k)
+                .w(size)
+                .h(size * 0.48)
+                .key(format!("gif-{}", i * 2 + j))
+                .fill(k.c.layer_01);
+            let img = s.avatars.get(&Asset::Gif(gif.preview.clone()));
+            if let Some(img) = img {
+                tile = tile.pixels_fit(img.pixels(), SurfaceFit::Fill);
+            }
+            let mut caption = row().w_full().h_full().center().gap(4.).radius(6.);
+            let mut color = k.c.text_base;
+            match &action {
+                GifAction::Browse(GifPage::Favorites) => {
+                    color = Color::srgb(0xffffff);
+                    caption = caption
+                        .fill(Color::srgb(0x4641d9))
+                        .child(icon(&glyphs::STAR, 20.).color(color));
+                }
+                GifAction::Browse(page) => {
+                    caption = caption
+                        .fill(Color::srgb(if k.dark { 0x000000 } else { 0xffffff }).alpha(0.68));
+                    if *page == GifPage::Trending {
+                        caption = caption.child(icon(&glyphs::TREND_UP, 20.).color(color));
+                    }
+                }
+                GifAction::Share(url) => {
+                    let url = url.clone();
+                    tile = tile.on_press_with(Mods::SHIFT, move |s: &mut State| {
+                        if let Some(c) = s.compose() {
+                            c.text.insert_user(&url);
+                        }
+                    });
+                }
+            }
+            if matches!(action, GifAction::Browse(_)) || img.is_none() {
+                tile = tile.child(
+                    caption.child(
+                        text(gif.title.clone())
+                            .font(k.ty.body_medium)
+                            .color(color)
+                            .truncate(),
+                    ),
+                );
+            }
+            line = line
+                .child(tile.on_press(move |s: &mut State, tx: &mut Tx| s.choose_gif(&action, tx)));
+        }
+        grid = grid.child(line);
+    }
+    grid
+}
+
+fn sticker_image(s: &State, v: &Sticker, size: f32, k: &Kit) -> El {
+    match s.avatars.get(&sticker_asset(v)) {
+        Some(img) => el()
+            .w(size)
+            .h(size)
+            .pixels_fit(img.pixels(), SurfaceFit::Fit),
+        None => text(v.name.clone())
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+            .truncate(),
+    }
+}
+
+fn sticker_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
+    let p = &s.desk.expressions;
+    let mut rail = col()
+        .w(46.)
+        .h(height)
+        .items_center()
+        .py(8.)
+        .gap(8.)
+        .scroll(ScrollSpec::default());
+    let mut grid = col()
+        .w(width - 46.)
+        .h(height - 48.)
+        .padding(8.)
+        .gap(8.)
+        .fill(Color::srgb(if k.dark { 0x2a2730 } else { 0xdee0e4 }))
+        .scroll(ScrollSpec::default());
+    let columns = if width < 460. { 3 } else { 4 };
+    let size = ((width - 78.) / columns as f32 - 8.).min(120.);
+    let query = p.query.text.to_lowercase();
+    let mut any = false;
+    for g in groups(s) {
+        let id = g.id.clone();
+        let face =
+            |size| crate::avatars::face(s, crate::avatars::community_asset(g), &g.name, size, k);
+        rail = rail.child(button(&g.name, k).w(32.).h(32.).child(face(24.)).on_press(
+            move |s: &mut State| {
+                let p = &mut s.desk.expressions;
+                p.guild = if p.guild.as_ref() == Some(&id) {
+                    None
+                } else {
+                    Some(id.clone())
+                };
+                s.expression_search();
+            },
+        ));
+        if p.guild.as_ref().is_some_and(|id| id != &g.id) {
+            continue;
+        }
+        let matches: Vec<_> = g
+            .stickers
+            .iter()
+            .filter(|v| v.name.to_lowercase().contains(query.trim()))
+            .collect();
+        if matches.is_empty() {
+            continue;
+        }
+        any = true;
+        grid = grid.child(
+            row()
+                .h(36.)
+                .items_center()
+                .px(12.)
+                .gap(8.)
+                .child(face(16.))
+                .child(
+                    text(g.name.clone())
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_muted)
+                        .truncate(),
+                )
+                .child(icon(&glyphs::CARET_DOWN, 14.).color(k.c.icon_base)),
+        );
+        for chunk in matches.chunks(columns) {
+            let mut line = row().gap(8.).shrink_by(0.);
+            for &v in chunk {
+                let mut b = button(&v.name, k)
+                    .w(size)
+                    .h(size)
+                    .key(format!("sticker-{}", v.id))
+                    .child(sticker_image(s, v, size, k));
+                if p.selected.as_ref() == Some(v) {
+                    b = b.fill(k.c.layer_04);
+                }
+                let hovered = v.clone();
+                let sent = v.clone();
+                line = line.child(
+                    b.on_hover(move |s: &mut State| {
+                        s.desk.expressions.selected = Some(hovered.clone())
+                    })
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        s.send_expression(String::new(), Some(sent.clone()), tx)
+                    }),
+                );
+            }
+            grid = grid.child(line);
+        }
+    }
+    if !any {
+        grid = grid.child(
+            text("Nenhuma figurinha encontrada")
+                .font(k.ty.ui)
+                .color(k.c.text_muted),
+        );
+    }
+    let mut inspector = row().h(48.).px(16.).gap(8.).items_center();
+    if let Some(v) = &p.selected {
+        inspector = inspector.child(sticker_image(s, v, 32., k)).child(
+            text(v.name.clone())
+                .font(k.ty.body)
+                .color(k.c.text_base)
+                .truncate(),
+        );
+    }
+    row().child(rail).child(col().child(grid).child(inspector))
+}

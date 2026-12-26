@@ -148,3 +148,11 @@ test "server emojis arrive on ready and update via guild emojis update" {
     assert g.directory.communities[0].emojis[0].name == "festa"
     assert g.directory.communities[0].emojis[0].animated
 }
+
+test "guild stickers load on ready and disappear on removal" {
+    let g = new_gateway()
+    assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"guilds\":[{\"id\":\"1\",\"stickers\":[{\"id\":\"9\",\"name\":\"wave\",\"format_type\":4}]}]}}", 0)? == .Ready
+    assert g.directory.communities[0].stickers[0].format == 4
+    assert receive(mut g, b"{\"op\":0,\"s\":2,\"t\":\"GUILD_STICKERS_UPDATE\",\"d\":{\"guild_id\":\"1\",\"stickers\":[]}}", 0)? == .Directory
+    assert g.directory.communities[0].stickers.len() == 0
+}

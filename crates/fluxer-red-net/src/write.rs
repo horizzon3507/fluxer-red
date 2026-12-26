@@ -15,6 +15,7 @@ pub struct Draft {
     /// The message it answers.
     pub reply: Option<String>,
     pub files: Vec<Attachment>,
+    pub sticker: Option<crate::Sticker>,
 }
 
 /// What a reaction is made with.
@@ -39,6 +40,9 @@ impl Instance {
         moved: impl Fn() + 'static,
     ) -> Result<String, NetError> {
         let mut body = json!({ "content": draft.text, "nonce": draft.nonce });
+        if let Some(sticker) = &draft.sticker {
+            body["sticker_ids"] = json!([sticker.id]);
+        }
         if let Some(id) = &draft.reply {
             body["message_reference"] = json!({ "message_id": id });
         }
@@ -250,7 +254,7 @@ fn emoji_part(emoji: &Emoji) -> String {
 }
 
 /// Text as one part of the path of an address.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut out = String::new();
     for byte in text.bytes() {
         if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {

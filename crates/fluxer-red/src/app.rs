@@ -349,6 +349,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         let page = home::view(s, account, directory, online, &k, cx);
         let mut layer = Vec::new();
         compose::overlays(s, &k, &mut layer);
+        compose::expressions::overlay(s, &k, cx.window_width(), cx.window_height(), &mut layer);
         pictures::overlay(s, &k, cx, &mut layer);
         crate::pins::overlay(s, &k, &mut layer);
         crate::search::overlay(s, &k, &mut layer);
@@ -778,6 +779,7 @@ fn directory() -> Directory {
             channels,
             colors,
             emojis,
+            stickers: vec![],
         };
     Directory {
         communities: vec![
