@@ -38,7 +38,7 @@ test "what was read comes with the session and moves with it" {
     assert shown(g) == "false 0 false 0"
     assert say(mut g, "801", "100", "")? == .Directory
     assert shown(g) == "true 0 false 0"
-    assert say(mut g, "802", "100", "")? == .Event
+    assert say(mut g, "802", "100", "")? == .Directory
     assert say(mut g, "901", "200", "")? == .Directory
     assert shown(g) == "true 0 true 1"
     assert event(mut g, "MESSAGE_ACK", "{\"channel_id\":\"200\",\"message_id\":\"901\",\"mention_count\":0}")? == .Directory
