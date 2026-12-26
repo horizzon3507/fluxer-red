@@ -379,13 +379,13 @@ pub fn emoji(s: &State, id: &str, size: f32) -> Option<El> {
 }
 
 /// Renders a community icon image if cached, or `None` so the rail tile falls back to initials.
-pub fn tile_icon(s: &State, community: &Community, k: &Kit) -> Option<El> {
+pub fn tile_icon(s: &State, community: &Community, selected: bool) -> Option<El> {
     let asset = community_asset(community)?;
     let image = s.avatars.get(&asset)?;
     Some(
         el().w_full()
             .h_full()
-            .radius(k.radius.md)
+            .radius(if selected { 14. } else { 22. })
             .pixels_fit(image.pixels(), SurfaceFit::Fill)
             .a11y_hidden(),
     )

@@ -953,6 +953,24 @@ mod tests {
     }
 
     #[test]
+    fn desktop_chat_aligns_both_footer_surfaces_and_keeps_the_header_above_members() {
+        let mut state = State::new();
+        in_channel(&mut state);
+        state.chat = Some(sample_chat(chat::samples()));
+        people::sample(&mut state, false);
+        let mut rt = Runtime::new(state, view, (1500., 840.), Env::new(true, 1.));
+        settle(&mut rt);
+        let rect = |key| rt.presented(key).unwrap().0;
+        let [_, account_y, _, account_h] = rect("account");
+        let [_, composer_y, _, composer_h] = rect("composer");
+        assert_eq!((account_y, account_h), (composer_y, composer_h));
+        assert_eq!(composer_h, 58.);
+        assert_eq!(rect("rail")[2], 72.);
+        assert!(rect("search-button")[2] > 180.);
+        assert!(rect("people")[1] >= rect("place")[3]);
+    }
+
+    #[test]
     fn each_community_remembers_its_channel() {
         let mut rt = at_home();
         press(&mut rt, "channel-200");

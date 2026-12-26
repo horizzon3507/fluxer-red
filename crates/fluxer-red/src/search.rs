@@ -51,12 +51,36 @@ impl State {
     }
 }
 
-pub fn button(k: &Kit) -> El {
-    Button::new("Buscar")
-        .variant(ButtonVariant::Ghost)
-        .on_press(|s: &mut State, _: &mut Tx| s.search.open = true)
-        .build(k)
-        .key("search-button")
+pub fn button(wide: bool, k: &Kit) -> El {
+    let open = |s: &mut State, _: &mut Tx| s.search.open = true;
+    if wide {
+        rune::row()
+            .w(208.)
+            .h(34.)
+            .px(10.)
+            .gap(8.)
+            .items_center()
+            .radius(8.)
+            .fill(k.c.layer_01)
+            .border(1., k.c.border_base)
+            .role("button")
+            .label("Buscar mensagens")
+            .focusable(true)
+            .focus_ring(2., 0., k.c.border_focus)
+            .on_press(open)
+            .child(rune::icon(&crate::glyphs::MAGNIFYING_GLASS, 18.).color(k.c.text_faint))
+            .child(
+                rune::text("Buscar mensagens")
+                    .font(k.ty.ui)
+                    .color(k.c.text_faint)
+                    .truncate(),
+            )
+    } else {
+        crate::glyphs::button(&crate::glyphs::MAGNIFYING_GLASS, "Buscar mensagens", k)
+            .on_press(open)
+            .build(k)
+    }
+    .key("search-button")
 }
 
 fn page_button(k: &Kit, label: &'static str, page: u32) -> El {

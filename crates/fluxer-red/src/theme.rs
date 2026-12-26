@@ -66,6 +66,9 @@ pub fn kit(dark: bool, scale: f32) -> Kit {
     t.text_small_medium = t.ui_medium;
     t.text_xsmall = t.small;
     t.text_xsmall_medium = t.small_medium;
+    let mut area = rune_kit::TextAreaMetrics::kit(&k);
+    area.style = k.ty.body;
+    k.metrics.text_area = Some(area);
     k.with_text_scale(scale)
 }
 

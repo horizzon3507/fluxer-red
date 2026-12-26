@@ -14,12 +14,6 @@ pub const MAX: usize = 10;
 /// How big a file can be on fluxer.com without a paid plan.
 pub const MAX_BYTES: u64 = 25 * 1024 * 1024;
 
-static CLIP: Icon = Icon {
-    name: "fluxer-red-clip",
-    view: 16.0,
-    body: r#"<path d="M13 7.5 8 12.5a3.2 3.2 0 0 1-4.5-4.5l5.2-5.2a2.1 2.1 0 0 1 3 3L6.6 10.9a1 1 0 0 1-1.5-1.5L9.8 4.7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-
 static REMOVE: Icon = Icon {
     name: "fluxer-red-remove",
     view: 16.0,
@@ -161,7 +155,7 @@ fn why(trouble: &Trouble) -> String {
 }
 
 pub fn button(k: &Kit) -> El {
-    IconButton::from_el(icon(&CLIP, 16.0).color(k.c.text_muted))
+    IconButton::from_el(icon(&crate::glyphs::PLUS, 22.0).color(k.c.text_muted))
         .variant(IconButtonVariant::Ghost)
         .label("Anexar arquivos")
         .on_press(|_: &mut State, tx: &mut Tx| State::choose_files(tx))

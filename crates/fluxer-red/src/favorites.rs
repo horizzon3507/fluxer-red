@@ -68,8 +68,7 @@ impl State {
 }
 
 pub fn button(k: &Kit) -> El {
-    Button::new("Favoritos")
-        .variant(ButtonVariant::Ghost)
+    crate::glyphs::button(&crate::glyphs::STAR, "Favoritos", k)
         .on_press(|s: &mut State| s.load_favorites(None, None))
         .build(k)
         .key("favorites-button")

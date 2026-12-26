@@ -31,7 +31,7 @@ pub fn builds() -> usize {
     ROW_BUILDS.get()
 }
 
-pub const FACE: f32 = 36.0;
+pub const FACE: f32 = 40.0;
 /// Messages of the same person closer than this share a header.
 const TOGETHER: i64 = 7 * 60;
 const DEFAULT: u64 = 0;
@@ -54,7 +54,8 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, today: Date,
         .then(|| time.as_ref().map(|t| day_name(t.date(), today)))
         .flatten();
     let clock = time.as_ref().map(clock).unwrap_or_default();
-    let version = row_version(s, message, goes_on, day_label.as_deref(), &clock);
+    let version =
+        row_version(s, message, goes_on, day_label.as_deref(), &clock) ^ u64::from(k.dark);
     memo(message.id.as_str(), version, || {
         #[cfg(test)]
         ROW_BUILDS.set(ROW_BUILDS.get() + 1);
@@ -171,8 +172,8 @@ fn build(
 
     // The room between messages, and between the parts of one.
     let (above, inside) = match (s.prefs.now.density, goes_on) {
-        (Density::Cozy, false) => (14.0, 4.0),
-        (Density::Cozy, true) => (4.0, 4.0),
+        (Density::Cozy, false) => (16.0, 1.0),
+        (Density::Cozy, true) => (2.0, 1.0),
         (Density::Compact, false) => (6.0, 1.0),
         (Density::Compact, true) => (0.0, 1.0),
     };
@@ -220,7 +221,7 @@ fn build(
                     text(clock.to_owned())
                         .key("time")
                         .font(k.ty.small)
-                        .color(k.c.text_muted)
+                        .color(k.c.text_faint)
                         .shrink_by(0.0),
                 ),
         );

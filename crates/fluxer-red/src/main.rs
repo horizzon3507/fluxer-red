@@ -8,6 +8,7 @@ mod chat;
 mod compose;
 mod embeds;
 mod favorites;
+mod glyphs;
 mod home;
 mod login;
 mod message;
@@ -53,6 +54,14 @@ fn main() {
         },
         || None,
     );
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--licenses")) {
+        println!(
+            "{}\n{}",
+            include_str!("../assets/fonts/LICENSE-IBM-PLEX.txt"),
+            include_str!("../assets/LICENSE-Phosphor.txt")
+        );
+        return;
+    }
     rune::prewarm_gpu();
     // Headless runs take flags, and always draw with the defaults.
     if !std::env::args().skip(1).any(|arg| arg.starts_with("--")) {

@@ -711,9 +711,8 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         .key("compose-place")
         .w_full()
         .shrink_by(0.0)
-        .px(16.0)
-        .pt(6.0)
-        .pb(2.0)
+        .px(6.0)
+        .pb(6.0)
         .gap(6.0);
     if let Some(edit) = &compose.edit {
         out = out.child(purpose("Editando a mensagem", k));
@@ -734,6 +733,7 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
     out = out.children(crate::autocomplete::view(s, k));
     let ready = compose.is_ready();
     let field = TextArea::new(&compose.text)
+        .plain()
         .label(format!("Mensagem para {name}"))
         .placeholder(format!("Mensagem para {name}"))
         .width(None)
@@ -760,16 +760,22 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         .key(FIELD);
     let clip = compose.edit.is_none().then(|| attach::button(k));
     Some(
-        out.child(
+        out.child(typing::view(s, k)).child(
             row()
+                .key("composer")
                 .w_full()
+                .min_h(58.)
+                .px(12.)
+                .py(8.)
+                .radius(10.)
+                .fill(k.c.layer_01)
+                .border(1., k.c.border_muted)
                 .gap(8.0)
-                .items_end()
+                .items_center()
                 .children(clip)
                 .child(col().grow(1.0).min_w(0.0).child(field))
                 .child(
-                    Button::new(action)
-                        .variant(ButtonVariant::Submit)
+                    crate::glyphs::button(&crate::glyphs::PAPER_PLANE_TILT, action, k)
                         .disabled(!ready)
                         .on_press(|s: &mut State, tx: &mut Tx| {
                             s.submit(tx);
@@ -778,8 +784,7 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
                         .build(k)
                         .key("send"),
                 ),
-        )
-        .child(typing::view(s, k)),
+        ),
     )
 }
 
