@@ -1926,6 +1926,31 @@ mod tests {
     }
 
     #[test]
+    fn reused_invites_show_lifetime_from_creation_not_remaining_time() {
+        let mut rt = scene("share-invite");
+        for (age, expected) in [
+            (Some(604800), Some("Validade: 7 dias a partir da criação.")),
+            (Some(3600), Some("Validade: 3600 s a partir da criação.")),
+            (Some(0), Some("Este link de convite nunca expira.")),
+            (None, None),
+        ] {
+            rt.update(|s, _| {
+                let modal = s.social.share.as_mut().unwrap();
+                modal.phase = SharePhase::Ready("https://fluxer.gg/aurora".into(), age);
+            });
+            for _ in 0..20 {
+                rt.frame(1. / 60.);
+            }
+            let expiry = rt
+                .elements()
+                .into_iter()
+                .find(|el| el.key.as_deref() == Some("invite-expiry"))
+                .and_then(|el| el.text);
+            assert_eq!(expiry.as_deref(), expected);
+        }
+    }
+
+    #[test]
     fn invite_preserves_initial_case() {
         assert_eq!(invite_initials("Clube das Artes"), "CdA");
     }
