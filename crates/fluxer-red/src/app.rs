@@ -1014,6 +1014,20 @@ mod tests {
     }
 
     #[test]
+    fn header_star_toggles_the_channel_without_opening_saved_messages() {
+        let mut rt = at_home();
+        press(&mut rt, "community-10");
+        press(&mut rt, "channel-102");
+        press(&mut rt, "star-channel");
+        assert!(rt.find("unstar-channel").is_some());
+        assert!(!rt.state.favorites.open);
+        press(&mut rt, "rail-favorites");
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+        press(&mut rt, "unstar-channel");
+        assert!(rt.find("favorites-welcome").is_some());
+    }
+
+    #[test]
     fn synced_stars_ignore_other_accounts_and_follow_access_changes() {
         use fluxer_red_net::{FavoriteChannel, FavoriteChannels};
         let mut rt = at_home();

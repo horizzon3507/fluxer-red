@@ -41,6 +41,14 @@ struct Picker {
 }
 
 impl Stars {
+    fn action_label(&self, id: &str) -> &'static str {
+        if self.contains(id) {
+            "Remover dos Canais favoritos"
+        } else {
+            "Adicionar aos Canais favoritos"
+        }
+    }
+
     fn contains(&self, id: &str) -> bool {
         self.list.channels.iter().any(|ch| ch.id == id)
     }
@@ -222,6 +230,25 @@ pub(super) fn button(active: bool, k: &Kit) -> El {
                 .a11y_hidden()
         }))
         .child(icon(&glyphs::STAR, 28.).color(if active { k.c.white } else { k.c.text_base }))
+}
+
+pub(super) fn header_button(s: &State, ch: &Channel, k: &Kit) -> Option<El> {
+    if s.prefs.now.hide_favorites || !eligible(ch) {
+        return None;
+    }
+    let id = ch.id.clone();
+    let stars = &s.home.stars;
+    let (glyph, key) = if stars.contains(&id) {
+        (&glyphs::STAR, "unstar-channel")
+    } else {
+        (&glyphs::STAR_OUTLINE, "star-channel")
+    };
+    Some(
+        glyphs::button(glyph, stars.action_label(&id), k)
+            .build(k)
+            .key(key)
+            .on_press(move |s: &mut State, tx: &mut Tx| s.toggle_channel(&id, None, tx)),
+    )
 }
 
 pub(super) fn with_menu(item: El, ch: &Channel, place: String, hidden: bool) -> El {
@@ -617,11 +644,7 @@ pub fn overlays(s: &State, d: &Directory, k: &Kit, layer: &mut Vec<El>) {
         && let Some((place, _)) = chat::find_channel(d, id)
     {
         let at = place.unwrap_or("").to_owned();
-        let label = if stars.contains(id) {
-            "Remover dos Canais favoritos"
-        } else {
-            "Adicionar aos Canais favoritos"
-        };
+        let label = stars.action_label(id);
         let target = id.clone();
         let id = id.clone();
         Menu::new("channel-actions")

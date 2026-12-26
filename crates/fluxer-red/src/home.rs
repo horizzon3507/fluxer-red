@@ -190,8 +190,9 @@ pub fn view(
         let place = community.map_or("", |c| &c.id);
         trailing.push(loudness::button(place, channel, k));
     }
-    if channel.is_some() && !friends_open {
+    if let Some(ch) = channel.filter(|_| !friends_open) {
         trailing.push(crate::pins::button(s, k));
+        trailing.extend(stars::header_button(s, ch, k));
     }
     if s.chat.is_some() && !friends_open {
         trailing.push(crate::favorites::button(k));
