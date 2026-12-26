@@ -985,7 +985,8 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
         for &(name, glyph) in crate::autocomplete::EMOJIS {
             if seen.insert(glyph) {
                 menu = menu.item(
-                    MenuItem::new(format!("{glyph}  {name}"))
+                    MenuItem::new(name)
+                        .lead(crate::twemoji::image(glyph, 18.).unwrap_or_else(|| text(glyph)))
                         .key(format!("insert-{name}"))
                         .on_select_tx(move |s: &mut State, tx: &mut Tx| {
                             s.desk.emoji_menu = false;

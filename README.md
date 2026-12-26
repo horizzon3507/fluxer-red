@@ -77,4 +77,6 @@ curl -X PUT http://127.0.0.1:4780/api/v1/people/2 -H "Authorization: flx_mock_1"
   -d '{"name": "Bia", "status": "dnd"}'
 ```
 
+Emojis: [Twemoji 17.0.2](https://github.com/jdecked/twemoji), © Twitter, Inc., Jason Sofonia, Justine De Caires e colaboradores. [Créditos](crates/fluxer-red/assets/twemoji/NOTICE.md) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). SVGs originais do Fluxer, compactados sem alterações.
+
 Licença: [AGPL-3.0-or-later](LICENSE).
