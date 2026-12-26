@@ -637,7 +637,16 @@ fn emoji_line(
                     .role("img")
                     .label(run.text.clone())
                     .items_center()
-                    .child(image),
+                    .child(image)
+                    // Keep the original grapheme in Rune's selectable text flow.
+                    .children(run.target.is_empty().then(|| {
+                        text(run.text.clone())
+                            .absolute(0., 0.)
+                            .size(size, size)
+                            .opacity(0.)
+                            .selectable(true)
+                            .a11y_hidden()
+                    })),
             );
             start = idx + 1;
         }
