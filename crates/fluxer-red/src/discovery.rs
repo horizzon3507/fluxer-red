@@ -126,9 +126,6 @@ impl State {
     fn submit_discovery(&mut self) {
         let d = &mut self.discovery;
         d.query.query = d.input.text.trim().to_owned();
-        if d.query.query.is_empty() {
-            d.query.language = None;
-        }
         self.discover(0);
     }
 
@@ -898,6 +895,13 @@ const CATEGORY_NAMES: [&str; 9] = [
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn clearing_a_draft_preserves_language() {
+        let mut s = State::new();
+        s.discovery.query.language = Some("en-US".into());
+        s.submit_discovery();
+        assert_eq!(s.discovery.query.language.as_deref(), Some("en-US"));
+    }
     use super::*;
 
     fn page(id: &str) -> DiscoveryResults {
