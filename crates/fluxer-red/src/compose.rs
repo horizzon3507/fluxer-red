@@ -68,7 +68,7 @@ pub struct Compose {
     /// The message the next one answers.
     answer: Option<Answer>,
     edit: Option<Edit>,
-    rejected_sticker: Option<String>,
+    rejected_stickers: VecDeque<(Outgoing, Refusal)>,
     /// Sent one at a time, so they arrive in order.
     queue: VecDeque<Outgoing>,
     first: Phase,
@@ -566,16 +566,17 @@ impl State {
                 {
                     compose.sending = None;
                     compose.first = phase;
-                    if let Some(sticker) = &draft.sticker
+                    if draft.sticker.is_some()
                         && matches!(result, Err(NetError::Api { .. }))
+                        && let Phase::Failed(reason) = phase
+                        && let Some(out) = compose.queue.pop_front()
                     {
-                        compose.rejected_sticker = Some(sticker.name.clone());
+                        compose.rejected_stickers.push_back((out, reason));
                         compose.first = Phase::Idle;
-                    }
-                    if compose.first == Phase::Idle {
+                    } else if result.is_ok() {
                         compose.queue.pop_front();
-                        self.send_next(channel);
                     }
+                    self.send_next(channel);
                 }
             }
             Write::Edit { id, text } => {
@@ -732,24 +733,39 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         .px(6.0)
         .pb(6.0)
         .gap(6.0);
-    if let Some(name) = &compose.rejected_sticker {
+    if let Some((failed, reason)) = compose.rejected_stickers.front()
+        && let Some(sticker) = &failed.draft.sticker
+    {
         out = out.child(
             row()
                 .w_full()
                 .items_center()
                 .key("sticker-refused")
+                .child(col().grow(1.).min_w(0.).child(problem(
+                    &format!("Figurinha {}: {}", sticker.name, why(*reason)),
+                    k,
+                )))
                 .child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
-                        .child(problem(&format!("O Fluxer recusou a figurinha {name}."), k)),
+                    Button::new("Tentar de novo")
+                        .disabled(!s.can_write())
+                        .on_press(|s: &mut State| {
+                            if let Some(channel) = s.chat.as_ref().map(|c| c.channel.clone())
+                                && let Some(c) = s.compose()
+                                && let Some((out, _)) = c.rejected_stickers.pop_front()
+                            {
+                                c.queue.push_back(out);
+                                s.send_next(&channel);
+                            }
+                        })
+                        .build(k)
+                        .key("retry-sticker"),
                 )
                 .child(
                     Button::new("Fechar")
                         .variant(ButtonVariant::Ghost)
                         .on_press(|s: &mut State| {
                             if let Some(c) = s.compose() {
-                                c.rejected_sticker = None;
+                                c.rejected_stickers.pop_front();
                             }
                         })
                         .build(k)

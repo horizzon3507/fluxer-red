@@ -1175,3 +1175,27 @@ fn direct_messages_do_not_offer_community_stickers() {
     settle(&mut rt);
     assert!(rt.find("sticker-1f525").is_none());
 }
+
+#[test]
+fn slowmode_keeps_the_sticker_for_manual_retry_without_holding_the_queue() {
+    let mut rt = start("chat-stickers");
+    press(&mut rt, "sticker-1f525");
+    let nonce = compose(&rt).queue[0].draft.nonce.clone();
+    write(&mut rt, "seguinte");
+    key(&mut rt, Key::Enter, false);
+    finish(
+        &mut rt,
+        Err(NetError::Api {
+            status: 400,
+            code: "SLOWMODE_RATE_LIMITED".into(),
+            retry_after: Some(std::time::Duration::from_secs(3)),
+        }),
+    );
+    assert_eq!(compose(&rt).rejected_stickers[0].1, Refusal::Wait(3));
+    assert_eq!(sent(&rt), ["seguinte"]);
+    press(&mut rt, "retry-sticker");
+    assert_eq!(sent(&rt), ["seguinte", ""]);
+    finish(&mut rt, Ok(()));
+    assert_eq!(compose(&rt).queue[0].draft.nonce, nonce);
+    assert_eq!(compose(&rt).first, Phase::Busy);
+}
