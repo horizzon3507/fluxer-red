@@ -448,7 +448,6 @@ fn sign_out(k: &Kit) -> El {
         .child(icon(&crate::glyphs::SIGN_OUT, 20.).color(k.c.danger.icon))
         .child(text("Sair").color(k.c.danger.fg).font(k.ty.ui_medium))
         .on_press(|s: &mut State, tx: &mut Tx| {
-            s.close_settings();
             s.on(crate::session::Event::SignOut, tx);
         })
 }

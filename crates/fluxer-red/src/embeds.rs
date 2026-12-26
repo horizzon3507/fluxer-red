@@ -7,7 +7,7 @@ use rune_kit::Kit;
 
 use crate::app::State;
 
-const EMBED_MAX_WIDTH: f32 = 440.0;
+const EMBED_MAX_WIDTH: f32 = EMBED_IMAGE_MAX_W + 30.0;
 const EMBED_IMAGE_MAX_W: f32 = 400.0;
 const EMBED_IMAGE_MAX_H: f32 = 260.0;
 const THUMB_SIZE: f32 = 72.0;
@@ -203,7 +203,7 @@ pub fn embed_view(s: &State, embed: &Embed, index: usize, k: &Kit) -> El {
         body = body.child(embed_fields(embed, k));
     }
 
-    let mut content = col().grow(1.0).min_w(0.0).gap(8.0).padding(10.0);
+    let mut content = col().grow(1.0).min_w(0.0).gap(12.0).padding(12.0);
     if let Some(thumb) = &embed.thumbnail {
         let mut header = row().w_full().gap(10.0).items_start().child(body);
         if let Some(img) = s.pictures.image(&media_key(&thumb.url)) {

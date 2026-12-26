@@ -648,6 +648,9 @@ fn the_author_can_still_edit_their_own_message_in_a_readonly_channel() {
     press(&mut rt, "edit");
     assert!(rt.find(FIELD).is_some());
     assert!(rt.find("attach").is_none());
+    press(&mut rt, "insert-emoji");
+    press(&mut rt, "insert-alegria");
+    assert!(field(&rt).contains("😂"));
     press(&mut rt, "step-back");
     assert!(rt.find(FIELD).is_none());
     assert!(rt.find("read-only").is_some());
@@ -937,4 +940,11 @@ fn composer_emoji_inserts_into_the_draft() {
     press(&mut rt, "insert-alegria");
     assert_eq!(field(&rt), "😂");
     assert!(rt.find("send").is_some());
+}
+
+#[test]
+fn the_reaction_row_opens_the_same_picker_as_the_menu() {
+    let mut rt = start("chat");
+    press(&mut rt, "add-reaction-3");
+    assert!(rt.find("reaction-search").is_some());
 }
