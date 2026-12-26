@@ -97,8 +97,6 @@ pub fn update_members(mut list: Members, communities: Vec<Community>, frame: str
 
 priv fn read_item(item: Item, communities: Vec<Community>, community: str) -> MemberRow {
     if item.member is Some(member) {
-        let username = member.user.username ?? ""
-        let discriminator = member.user.discriminator ?? ""
         let who = person(member.user)
         let nick = member.nick ?? ""
         let status = "offline"
@@ -109,7 +107,7 @@ priv fn read_item(item: Item, communities: Vec<Community>, community: str) -> Me
         }
         return MemberRow {
             id: who.id.clone()
-            tag: if username != "" && discriminator != "" { "${username}#${discriminator}" } else { username.clone() }
+            tag: user_tag(member.user)
             name: if nick != "" { nick.clone() } else { who.name.clone() }
             status: status
             count: 0

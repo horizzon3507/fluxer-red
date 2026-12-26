@@ -742,7 +742,7 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
     };
     let suggestions = crate::autocomplete::view(s, k, !compose.files.is_empty());
     out = out.children(attach::view(compose, s.desk.over, suggestions.is_none(), k));
-    out = out.children(suggestions);
+    out = out.child(typing::view(s, k));
     let ready = compose.is_ready();
     let name = name.replacen("# ", "#", 1);
     let field = TextArea::new(&compose.text)
@@ -776,30 +776,36 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         .is_none()
         .then(|| attach::button(s.desk.attachment_menu, k));
     Some(
-        out.child(typing::view(s, k)).child(
-            row()
-                .key("composer")
-                .w_full()
-                .min_h(58.)
-                .px(18.)
-                .py(8.)
-                .radius(10.)
-                .fill(k.c.layer_01)
-                .border(1., k.c.border_muted)
-                .gap(4.0)
-                .items_center()
-                .children(clip)
-                .child(col().grow(1.0).min_w(0.0).child(field))
-                .child(expressions::buttons(s, k, compose.edit.is_some()))
-                .children(ready.then(|| {
-                    crate::glyphs::button(&crate::glyphs::PAPER_PLANE_TILT, action, k)
-                        .on_press(|s: &mut State, tx: &mut Tx| {
-                            s.submit(tx);
-                            tx.focus(FIELD, false);
-                        })
-                        .build(k)
-                        .key("send")
-                })),
+        out.child(
+            col().w_full().children(suggestions).child(
+                row()
+                    .key("composer")
+                    .w_full()
+                    .min_h(58.)
+                    .px(18.)
+                    .py(8.)
+                    .radius(10.)
+                    .fill(k.c.layer_01)
+                    .border(1., k.c.border_muted)
+                    .gap(4.0)
+                    .items_center()
+                    .children(clip)
+                    .child(col().grow(1.0).min_w(0.0).child(field))
+                    .child(expressions::buttons(s, k, compose.edit.is_some()))
+                    .children(
+                        (ready && (s.prefs.now.show_send_button || k.touch_controls())).then(
+                            || {
+                                crate::glyphs::button(&crate::glyphs::PAPER_PLANE_TILT, action, k)
+                                    .on_press(|s: &mut State, tx: &mut Tx| {
+                                        s.submit(tx);
+                                        tx.focus(FIELD, false);
+                                    })
+                                    .build(k)
+                                    .key("send")
+                            },
+                        ),
+                    ),
+            ),
         ),
     )
 }

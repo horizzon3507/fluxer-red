@@ -207,6 +207,14 @@ fn look(s: &State, k: &Kit) -> El {
             ),
             k,
         ))
+        .child(switch(
+            "show-send-button",
+            "Mostrar botão de envio",
+            "No modo de toque, o botão aparece sempre que houver algo para enviar.",
+            prefs.show_send_button,
+            |s, tx| s.change_prefs(|p| p.show_send_button ^= true, tx),
+            k,
+        ))
 }
 
 fn notices(s: &State, k: &Kit) -> El {
