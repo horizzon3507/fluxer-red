@@ -250,8 +250,18 @@ impl State {
             FileNews::InviteJoined { requester, result } => {
                 self.on_invite_joined(&requester, *result, tx);
             }
-            FileNews::InviteCreated { requester, result } => {
-                self.on_invite_created(&requester, result);
+            FileNews::InviteSent {
+                requester,
+                request,
+                recipient,
+                ok,
+            } => self.on_invite_sent(&requester, request, &recipient, ok),
+            FileNews::InviteCreated {
+                requester,
+                request,
+                result,
+            } => {
+                self.on_invite_created(&requester, request, result);
             }
         }
     }

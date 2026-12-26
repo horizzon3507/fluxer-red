@@ -262,7 +262,7 @@ fn favorites_list_messages_across_channels_and_remove_them() {
 }
 
 #[test]
-fn search_pages_stay_in_channel_and_keep_newest_first() {
+fn search_pages_stay_in_channel_and_follow_sort_order() {
     use fluxer_red_net::{SearchOutcome, SearchQuery, SearchScope};
     let (mock, instance, token) = open();
     let old = mock.say("102", "Revisar projeto");
@@ -270,14 +270,17 @@ fn search_pages_stay_in_channel_and_keep_newest_first() {
     mock.say("200", "projeto privado");
     let mut query = SearchQuery::new("projeto", SearchScope::Channel("102".into()));
     query.hits_per_page = 1;
-    for (page, id) in [(1, new), (2, old)] {
+    for (page, id) in [(1, &new), (2, &old), (1, &old)] {
+        if page == 1 && id == &old {
+            query.sort = fluxer_red_net::SearchSort::Oldest;
+        }
         query.page = page;
         let SearchOutcome::Ready(result) = instance.search_messages(&token, "1", &query).unwrap()
         else {
             panic!()
         };
         assert_eq!(result.total, 2);
-        assert_eq!(result.hits[0].message.id, id);
+        assert_eq!(&result.hits[0].message.id, id);
     }
 }
 

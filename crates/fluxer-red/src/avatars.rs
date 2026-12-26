@@ -562,6 +562,7 @@ mod tests {
             attempt: rune::machine::Attempt(0),
             account: crate::session::Account {
                 user: User {
+                    discriminator: None,
                     id: "1".into(),
                     username: "marina".into(),
                     global_name: Some("Marina".into()),
@@ -625,6 +626,7 @@ mod tests {
             attempt: rune::machine::Attempt(0),
             account: crate::session::Account {
                 user: User {
+                    discriminator: None,
                     id: "1".into(),
                     username: "marina".into(),
                     global_name: Some("Marina".into()),
@@ -683,6 +685,7 @@ mod tests {
             attempt: rune::machine::Attempt(0),
             account: crate::session::Account {
                 user: User {
+                    discriminator: None,
                     id: "1".into(),
                     username: "marina".into(),
                     global_name: Some("Marina".into()),

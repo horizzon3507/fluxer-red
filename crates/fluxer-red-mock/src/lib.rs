@@ -427,9 +427,10 @@ fn api(
                     state.gateway.dispatch("GUILD_CREATE", &guild);
                     (200, invite)
                 }
-                (Method::Post, ["channels", _channel, "invites"]) => {
-                    (200, json!({ "code": "fluxer-mock" }))
-                }
+                (Method::Post, ["channels", _channel, "invites"]) => (
+                    200,
+                    json!({ "code": "fluxer-mock", "max_age": body["max_age"] }),
+                ),
                 (Method::Get, ["users", id, "profile"]) => mock_profile(id, query),
                 (Method::Get, ["users", id]) => mock_user(id),
                 (Method::Post, ["search", "messages"]) => state.messages.search(body),
