@@ -1,5 +1,7 @@
 //! A person's profile card, opened from the member list, a message author or the account bar.
 
+mod full;
+
 use fluxer_red_net::{
     Asset, GuildMemberProfile, MutualGuild, NetError, Profile, ProfileDetails, ProfileUser,
     Relationship,
@@ -38,6 +40,7 @@ enum View {
     Popout,
     Menu,
     Full,
+    Mutual,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +51,10 @@ pub struct ProfileCard {
 }
 
 impl ProfileCard {
+    fn expanded(&self) -> bool {
+        matches!(self.view, View::Full | View::Mutual)
+    }
+
     #[cfg(test)]
     pub fn user_id(&self) -> &str {
         &self.seed.user_id
@@ -192,7 +199,7 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
     };
     if let Some(target) = &card.seed.focus_return {
         panel = panel.focus_return(target.clone());
-        if card.view != View::Full && cx.window_width() >= 650. {
+        if !card.expanded() && cx.window_width() >= 650. {
             let side = if target == "account-profile" {
                 Side::Top
             } else if target.starts_with("profile-author-") {
@@ -203,6 +210,14 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
             layer.push(panel.anchored(target.clone(), side, Align::Start, 0.));
             return;
         }
+    }
+    if card.expanded() {
+        layer.push(
+            el().absolute(0., 0.)
+                .w_full()
+                .h_full()
+                .fill(Color::srgb(0).alpha(0.8)),
+        );
     }
     layer.push(
         col()
@@ -222,7 +237,7 @@ fn show_full(s: &mut State) {
 }
 
 fn full_profile_link(el: El, card: &ProfileCard, k: &Kit) -> El {
-    if card.view == View::Full {
+    if card.expanded() {
         return el;
     }
     el.role("button")
@@ -256,13 +271,27 @@ fn profile_panel(
         .and_then(Profile::accent_color)
         .map(rgb_color)
         .unwrap_or(k.c.layer_03);
+    if card.expanded() {
+        return full::panel(
+            s,
+            card,
+            k,
+            cx,
+            full::Content {
+                loaded,
+                name,
+                accent,
+                is_self,
+            },
+        );
+    }
     let content = col()
         .fill(background(k))
         .corners([0., 0., 3.5, 3.5])
         .w_full()
         .shrink_by(0.)
         .child(header(s, card, name, accent, k))
-        .child(details(s, card, loaded, name, is_self, k))
+        .child(details(s, card, loaded, name, false, k))
         .child(
             col()
                 .key("profile-actions")
@@ -275,7 +304,7 @@ fn profile_panel(
         .key("profile-card")
         .role("dialog")
         .label("Perfil")
-        .w((cx.window_width() - 16.).clamp(1., if card.view == View::Full { 560. } else { 305. }))
+        .w((cx.window_width() - 16.).clamp(1., 305.))
         .max_h((cx.window_height() - 16.).clamp(1., 525.))
         .padding(2.5)
         .min_h(0.)
@@ -305,11 +334,20 @@ fn identity(card: &ProfileCard, loaded: Option<&Profile>, name: &str, k: &Kit) -
         .or(card.seed.username.as_deref());
     let pronouns = loaded.map(Profile::pronouns).unwrap_or("");
     let is_bot = loaded.is_some_and(|p| p.user.bot);
-    let size = (480. / name.chars().count() as f32).clamp(17., 20.);
+    let title_font = if card.expanded() {
+        font(k, 24., 600., 30.)
+    } else {
+        font(
+            k,
+            (480. / name.chars().count() as f32).clamp(17., 20.),
+            500.,
+            24.,
+        )
+    };
     let mut title = row().items_center().gap(6.).child(full_profile_link(
         text(name.to_owned())
             .key("profile-name")
-            .font(font(k, size, 500., 24.))
+            .font(title_font)
             .color(k.c.text_base)
             .min_w(0.)
             .truncate(),
@@ -352,7 +390,13 @@ fn identity(card: &ProfileCard, loaded: Option<&Profile>, name: &str, k: &Kit) -
     identity
 }
 
-fn membership(s: &State, card: &ProfileCard, profile: &Profile, k: &Kit) -> Option<El> {
+fn membership(
+    s: &State,
+    card: &ProfileCard,
+    profile: &Profile,
+    stack_dates: bool,
+    k: &Kit,
+) -> Option<El> {
     let joined = profile
         .joined_at()
         .and_then(|iso| iso.parse::<Timestamp>().ok());
@@ -366,7 +410,7 @@ fn membership(s: &State, card: &ProfileCard, profile: &Profile, k: &Kit) -> Opti
     if created.is_none() && joined.is_none() {
         return None;
     }
-    let mut dates = if k.ty.ui.size > 14. {
+    let mut dates = if stack_dates || k.ty.ui.size > 14. {
         col()
     } else {
         row().items_center()
@@ -380,7 +424,7 @@ fn membership(s: &State, card: &ProfileCard, profile: &Profile, k: &Kit) -> Opti
             .radius(8.)
             .fill(Color::srgb(0x413cdd))
             .child(icon(&FLUXER, 16.).color(k.c.white));
-        dates = dates.child(date_row("Fluxer", Some(mark), created, k));
+        dates = dates.child(date_row("Fluxer", Some(mark), created, card.expanded(), k));
     }
     if let Some(joined) = joined {
         let guild = s.directory().and_then(|d| {
@@ -388,11 +432,27 @@ fn membership(s: &State, card: &ProfileCard, profile: &Profile, k: &Kit) -> Opti
                 .iter()
                 .find(|c| Some(&c.id) == card.seed.community.as_ref())
         });
-        let mark = guild.map(|c| avatars::face(s, avatars::community_asset(c), &c.name, 16., k));
+        let mark = guild.map(|c| {
+            if card.expanded() && c.icon.is_empty() {
+                col()
+                    .size(16., 16.)
+                    .radius(8.)
+                    .center()
+                    .fill(k.c.layer_03)
+                    .child(
+                        text(crate::home::initials(&c.name))
+                            .font(font(k, 8., 500., 10.))
+                            .color(k.c.text_faint),
+                    )
+            } else {
+                avatars::face(s, avatars::community_asset(c), &c.name, 16., k)
+            }
+        });
         dates = dates.child(date_row(
             guild.map_or("Comunidade", |c| &c.name),
             mark,
             joined,
+            card.expanded(),
             k,
         ));
     }
@@ -414,19 +474,19 @@ fn details(
     card: &ProfileCard,
     loaded: Option<&Profile>,
     name: &str,
-    is_self: bool,
+    stack_dates: bool,
     k: &Kit,
 ) -> El {
     let bio = loaded.map(Profile::bio).unwrap_or("");
-    let mutual_count = loaded.map_or(0, |p| p.mutual_guilds.len());
-
-    let mut body = col()
-        .key("profile-body")
-        .w_full()
-        .px(16.)
-        .pt(14.)
-        .gap(8.)
-        .child(identity(card, loaded, name, k));
+    let mut body = col().key("profile-body").w_full().shrink_by(0.);
+    body = if card.expanded() {
+        body.px(17.).pt(20.).pb(17.).gap(13.)
+    } else {
+        body.px(16.)
+            .pt(14.)
+            .gap(8.)
+            .child(identity(card, loaded, name, k))
+    };
     if !bio.is_empty() {
         body = body.child(
             text(bio.to_owned())
@@ -436,7 +496,7 @@ fn details(
                 .wrap(),
         );
     }
-    if let Some(meta) = loaded.and_then(|profile| membership(s, card, profile, k)) {
+    if let Some(meta) = loaded.and_then(|profile| membership(s, card, profile, stack_dates, k)) {
         body = body.child(meta);
     }
     if let Some(member) = loaded.and_then(|p| p.guild_member.as_ref()) {
@@ -459,22 +519,6 @@ fn details(
                 .child(text("Cargos").font(k.ty.ui_medium).color(k.c.text_base))
                 .child(roles.wrap()),
         );
-    }
-    if card.view == View::Full && !is_self {
-        if mutual_count > 0 {
-            let label = if mutual_count == 1 {
-                "1 comunidade em comum".to_owned()
-            } else {
-                format!("{mutual_count} comunidades em comum")
-            };
-            body = body.child(
-                text(label)
-                    .key("profile-mutual")
-                    .font(k.ty.small)
-                    .color(k.c.text_muted),
-            );
-        }
-        body = body.child(relationship(s, k, &card.seed.user_id));
     }
     match &card.phase {
         Phase::Loading => {
@@ -503,13 +547,12 @@ fn action(card: &ProfileCard, is_self: bool, k: &Kit) -> El {
     } else {
         ("profile-dm", "Enviar mensagem", &CHAT)
     };
-    row()
+    let button = row()
         .key(key)
         .role("button")
         .label(label)
         .focusable(true)
         .focus_ring(2., 2., k.c.border_focus)
-        .w_full()
         .h(34. * scale.max(1.))
         .border(1., k.c.white.alpha(0.18))
         .center()
@@ -526,7 +569,12 @@ fn action(card: &ProfileCard, is_self: bool, k: &Kit) -> El {
             }
         })
         .child(icon(glyph, 16.).color(k.c.white))
-        .child(text(label).font(font(k, 13., 600., 18.)).color(k.c.white))
+        .child(text(label).font(font(k, 13., 600., 18.)).color(k.c.white));
+    if card.expanded() {
+        button.px(11.)
+    } else {
+        button.w_full()
+    }
 }
 
 // FluxerIconMark.tsx, fluxerapp/fluxer (AGPL-3.0-or-later).
@@ -547,61 +595,81 @@ static PENCIL: Icon = Icon {
     body: r#"<path fill="none" stroke="currentColor" stroke-width="1.2" d="M2 11l9-9 3 3-9 9H2ZM9 4l3 3"/>"#,
 };
 fn header(s: &State, card: &ProfileCard, name: &str, accent: Color, k: &Kit) -> El {
-    let mut banner = el().key("profile-banner").w_full().h(105.).fill(accent);
+    let banner = banner(s, card, accent, 105.);
+    let avatar = avatar(s, card, name, k, 80.).absolute(10., 55.);
+    col()
+        .w_full()
+        .h(140.)
+        .child(banner)
+        .child(full_profile_link(avatar, card, k))
+}
+
+fn banner(s: &State, card: &ProfileCard, accent: Color, height: f32) -> El {
+    let mut banner = el().key("profile-banner").w_full().h(height).fill(accent);
     if let Some(asset) = card.banner_asset()
         && let Some(image) = s.avatars.get(&asset)
     {
         banner = banner.pixels_fit(image.pixels(), SurfaceFit::Fill);
     }
+    banner
+}
+
+fn avatar(s: &State, card: &ProfileCard, name: &str, k: &Kit, size: f32) -> El {
+    let scale = size / 80.;
+    let border = if card.expanded() { size / 24. } else { 4. };
+    let outer = size + 2. * border;
+    let face = if card.expanded() && card.avatar_asset().is_none() {
+        full::default_avatar(&card.seed.user_id, size, k)
+    } else {
+        avatars::face(s, card.avatar_asset(), name, size, k)
+    };
     let mut avatar = col()
         .key("profile-avatar")
-        .absolute(10., 55.)
-        .w(88.)
-        .h(88.)
-        .radius(44.)
+        .size(outer, outer)
+        .radius(outer / 2.)
         .fill(background(k))
         .center()
-        .child(avatars::face(s, card.avatar_asset(), name, 80., k));
+        .child(face);
     if let Some(status) = card.seed.status.as_deref() {
-        let dot = col().w(16.).h(16.).radius(8.).center();
+        let dot = col()
+            .size(16. * scale, 16. * scale)
+            .radius(8. * scale)
+            .center();
         let (label, mark) = match status {
             "online" => ("Online", dot.fill(Color::srgb(0x1aaf6e))),
             "idle" => (
                 "Ausente",
                 dot.fill(Color::srgb(0xf0b232)).child(
                     el().absolute(0., 0.)
-                        .w(11.)
-                        .h(11.)
-                        .radius(6.)
+                        .size(11. * scale, 11. * scale)
+                        .radius(6. * scale)
                         .fill(background(k)),
                 ),
             ),
             "dnd" => (
                 "Não perturbe",
-                dot.fill(k.c.danger.icon)
-                    .child(el().w(10.).h(3.).radius(2.).fill(background(k))),
+                dot.fill(k.c.danger.icon).child(
+                    el().size(10. * scale, 3. * scale)
+                        .radius(2. * scale)
+                        .fill(background(k)),
+                ),
             ),
-            _ => ("Offline", dot.border(4., k.c.text_faint)),
+            _ => ("Offline", dot.border(4. * scale, k.c.text_faint)),
         };
         avatar = avatar.child(
             col()
-                .absolute(60., 60.)
+                .absolute(outer - 28. * scale, outer - 28. * scale)
                 .key("profile-status")
                 .role("img")
                 .label(label)
-                .w(24.)
-                .h(24.)
-                .radius(12.)
+                .size(24. * scale, 24. * scale)
+                .radius(12. * scale)
                 .center()
                 .fill(background(k))
                 .child(mark),
         );
     }
-    col()
-        .w_full()
-        .h(140.)
-        .child(banner)
-        .child(full_profile_link(avatar, card, k))
+    avatar
 }
 
 fn relationship(s: &State, k: &Kit, user: &str) -> El {
@@ -617,16 +685,20 @@ fn relationship(s: &State, k: &Kit, user: &str) -> El {
         _ => "Adicionar amigo",
     };
     let uid = user.to_owned();
+    let change = move |s: &mut State| match kind {
+        Some(Relationship::FRIEND | Relationship::OUTGOING | Relationship::BLOCKED) => {
+            s.remove_friend(uid.clone())
+        }
+        Some(Relationship::INCOMING) => s.accept_friend(uid.clone()),
+        _ => {
+            s.send_friend_request_by_id(uid.clone());
+        }
+    };
+    if s.profile.as_ref().is_some_and(ProfileCard::expanded) {
+        return full::relationship_button(k, kind, label, change);
+    }
     Button::new(label)
-        .on_press(move |s: &mut State| match kind {
-            Some(Relationship::FRIEND | Relationship::OUTGOING | Relationship::BLOCKED) => {
-                s.remove_friend(uid.clone())
-            }
-            Some(Relationship::INCOMING) => s.accept_friend(uid.clone()),
-            _ => {
-                s.send_friend_request_by_id(uid.clone());
-            }
-        })
+        .on_press(change)
         .build(k)
         .key("profile-relationship")
 }
@@ -635,7 +707,7 @@ fn rgb_color(rgb: u64) -> Color {
     Color::srgb((rgb & 0xFF_FFFF) as u32)
 }
 
-fn date_row(label: &str, mark: Option<El>, ts: Timestamp, k: &Kit) -> El {
+fn date_row(label: &str, mark: Option<El>, ts: Timestamp, expanded: bool, k: &Kit) -> El {
     let d = ts.to_zoned_datetime(jiff::tz::TimeZone::UTC).date();
     let month = match d.month() {
         1 => "jan",
@@ -654,7 +726,6 @@ fn date_row(label: &str, mark: Option<El>, ts: Timestamp, k: &Kit) -> El {
     let value = format!("{} de {}. de {}", d.day(), month, d.year());
     let mut line = row()
         .pr(8.)
-        .w_full()
         .shrink_by(1.)
         .items_center()
         .gap(4.)
@@ -663,7 +734,16 @@ fn date_row(label: &str, mark: Option<El>, ts: Timestamp, k: &Kit) -> El {
     if let Some(mark) = mark {
         line = line.child(mark);
     }
-    line.child(
+    if expanded {
+        return line.child(
+            text(value)
+                .font(k.ty.ui)
+                .color(k.c.text_base)
+                .min_w(0.)
+                .wrap(),
+        );
+    }
+    line.w_full().child(
         text(value)
             .w(0.)
             .grow(1.)
@@ -672,6 +752,37 @@ fn date_row(label: &str, mark: Option<El>, ts: Timestamp, k: &Kit) -> El {
             .min_w(0.)
             .wrap(),
     )
+}
+
+pub const LUNA: &str = "1459154740838400001";
+
+pub fn sample_full(s: &mut State) {
+    sample(s);
+    let Some(card) = s.profile.as_mut() else {
+        return;
+    };
+    card.view = View::Full;
+    card.seed.user_id = LUNA.into();
+    card.seed.name = "Luna".into();
+    card.seed.username = Some("luna".into());
+    card.seed.status = Some("online".into());
+    card.seed.avatar = None;
+    card.seed.focus_return = None;
+    if let Phase::Ready(p) = &mut card.phase {
+        p.user.id = LUNA.into();
+        p.user.username = "luna".into();
+        p.user.global_name = Some("Luna".into());
+        p.user.avatar = None;
+        p.user_profile = Some(ProfileDetails {
+            bio: Some("Design e ilustração.".into()),
+            ..Default::default()
+        });
+        p.guild_member = Some(GuildMemberProfile {
+            joined_at: Some("2026-11-30T12:00:00Z".into()),
+            ..Default::default()
+        });
+        p.mutual_guilds.truncate(1);
+    }
 }
 
 /// Opens a sample profile card with rich details, for scenes.
@@ -827,6 +938,28 @@ mod tests {
         press(&mut rt, "profile-avatar");
         assert!(rt.find("profile-relationship").is_some());
         assert!(rt.find("profile-mutual").is_some());
+    }
+
+    #[test]
+    fn full_profile_switches_tabs_and_opens_a_mutual_community() {
+        let mut rt = scene("profile-full");
+        assert!(rt.find("profile-bio").is_some());
+        press(&mut rt, "profile-mutual");
+        assert!(rt.find("profile-bio").is_none());
+        assert!(rt.find("profile-community-10").is_some());
+        press(&mut rt, "profile-overview");
+        assert!(rt.find("profile-bio").is_some());
+        press(&mut rt, "profile-mutual");
+        press(&mut rt, "profile-community-10");
+        assert!(rt.state.profile.is_none());
+        assert_eq!(
+            rt.state
+                .home
+                .community(rt.state.directory().unwrap())
+                .unwrap()
+                .name,
+            "Estúdio Aurora"
+        );
     }
 
     #[test]
