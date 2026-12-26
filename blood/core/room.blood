@@ -201,6 +201,7 @@ priv struct WireSticker {
     priv id: str
     priv name: Option<str>
     priv format_type: Option<u64>
+    priv animated: Option<bool>
 }
 
 @derive(std.Json)
@@ -517,6 +518,11 @@ priv fn safe_url(raw: str) -> str {
     if raw.starts_with("https://") || raw.starts_with("http://") { raw.clone() } else { "" }
 }
 
+priv fn sticker_format(wire: WireSticker) -> u64 {
+    if wire.animated ?? false { return 2 }
+    return wire.format_type ?? 1
+}
+
 priv fn read_stickers(items: Option<Vec<WireSticker>>, fallback: Option<Vec<WireSticker>>) -> Vec<Sticker> {
     let stickers: Vec<Sticker> = Vec.new()
     if items is Some(wires) {
@@ -525,7 +531,7 @@ priv fn read_stickers(items: Option<Vec<WireSticker>>, fallback: Option<Vec<Wire
                 stickers.push(Sticker {
                     id: wires[i].id.clone()
                     name: (wires[i].name ?? "").clone()
-                    format: wires[i].format_type ?? 1
+                    format: sticker_format(wires[i])
                 })
             }
         }
@@ -537,7 +543,7 @@ priv fn read_stickers(items: Option<Vec<WireSticker>>, fallback: Option<Vec<Wire
                     stickers.push(Sticker {
                         id: wires[i].id.clone()
                         name: (wires[i].name ?? "").clone()
-                        format: wires[i].format_type ?? 1
+                        format: sticker_format(wires[i])
                     })
                 }
             }

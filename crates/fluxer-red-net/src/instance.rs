@@ -142,7 +142,8 @@ impl Instance {
             }
             Asset::Sticker { id, format } if !id.is_empty() => {
                 let ext = match format {
-                    1 | 2 => "png",
+                    1 => "png",
+                    2 => "webp?size=320&animated=true",
                     4 => "gif",
                     _ => return None,
                 };
@@ -263,6 +264,13 @@ mod tests {
                 animated: false,
             }),
             None
+        );
+        assert_eq!(
+            instance.asset_url(&Asset::Sticker {
+                id: "89".into(),
+                format: 2
+            }),
+            Some("https://fluxerusercontent.com/stickers/89.webp?size=320&animated=true".into())
         );
         assert_eq!(
             instance.asset_url(&Asset::Sticker {
