@@ -62,6 +62,11 @@ pub(super) fn panel(
         tabs = tabs
             .role("tablist")
             .focus_group()
+            .focus_group_active(if card.view == View::Mutual {
+                "profile-mutual"
+            } else {
+                "profile-overview"
+            })
             .label("Perfil")
             .child(tab(
                 "profile-overview",
