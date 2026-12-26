@@ -84,8 +84,17 @@ impl State {
     }
 }
 
-pub fn button(k: &Kit) -> El {
-    crate::glyphs::button(&icons::TRAY, "Caixa de entrada", k)
+pub fn button(s: &State, k: &Kit) -> El {
+    let color = if s.favorites.open {
+        k.c.text_base
+    } else {
+        k.c.icon_base
+    };
+    IconButton::from_el(rune::icon(&icons::TRAY, 24.).color(color))
+        .variant(IconButtonVariant::Ghost)
+        .label("Caixa de entrada")
+        .help("Caixa de entrada")
+        .pressed(s.favorites.open)
         .on_press(|s: &mut State| s.select_tab(s.favorites.feed.tab))
         .build(k)
         .key("favorites-button")

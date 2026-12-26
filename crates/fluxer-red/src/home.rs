@@ -170,7 +170,7 @@ pub fn view(
         trailing.push(crate::pins::button(s, k));
     }
     if s.chat.is_some() && !friends_open {
-        trailing.push(crate::favorites::button(k));
+        trailing.push(crate::favorites::button(s, k));
     }
     if listed && !friends_open {
         trailing.push(people::button(s, narrow, k));
