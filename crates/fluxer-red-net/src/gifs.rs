@@ -26,16 +26,31 @@ pub enum GifAction {
 
 impl Instance {
     pub fn gifs(&self, token: &Secret, page: &GifPage) -> Result<Vec<Gif>, NetError> {
-        let path = match page {
+        let mut path = match page {
             GifPage::Featured => "/gifs/featured?locale=pt-BR".into(),
             GifPage::Trending => "/gifs/trending?locale=pt-BR".into(),
             GifPage::Search(q) => format!("/gifs/search?locale=pt-BR&q={}", escape(q)),
             GifPage::Favorites => "/users/@me/favorites/boot".into(),
         };
-        let value: Value = self
-            .http
-            .json(Method::GET, &self.url(&path), Some(token), None)?;
-        parse(page, &value)
+        let mut results = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            let value: Value = self
+                .http
+                .json(Method::GET, &self.url(&path), Some(token), None)?;
+            results.extend(parse(page, &value)?);
+            if page != &GifPage::Favorites {
+                break;
+            }
+            let Some(cursor) = value["next_cursor"].as_str().filter(|v| !v.is_empty()) else {
+                break;
+            };
+            if !seen.insert(cursor.to_owned()) {
+                return Err(NetError::BadAnswer("repeated favorites cursor".into()));
+            }
+            path = format!("/users/@me/favorites/boot?cursor={}", escape(cursor));
+        }
+        Ok(results)
     }
 }
 
