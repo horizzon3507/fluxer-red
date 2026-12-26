@@ -11,6 +11,7 @@ pub struct Instance {
     pub(crate) address: String,
     /// Has the version, and no slash at the end.
     pub(crate) api: String,
+    pub discovery_enabled: bool,
     gateway: String,
     pub(crate) webapp: String,
     /// Where community icons and user avatars are served, if announced.
@@ -20,6 +21,10 @@ pub struct Instance {
 /// An icon or avatar served from the instance's media CDN.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Asset {
+    Banner {
+        community: String,
+        hash: String,
+    },
     Icon {
         community: String,
         hash: String,
@@ -49,6 +54,21 @@ const ASSET_SIZE: u32 = 128;
 #[derive(Deserialize)]
 struct Discovery {
     endpoints: Endpoints,
+    #[serde(default)]
+    features: Features,
+    #[serde(default)]
+    community: CommunityOptions,
+}
+
+#[derive(Default, Deserialize)]
+struct Features {
+    discovery_enabled: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+struct CommunityOptions {
+    #[serde(default)]
+    single_community: bool,
 }
 
 #[derive(Deserialize)]
@@ -69,7 +89,11 @@ impl Instance {
         let address = address.trim_end_matches('/');
         let local = is_local(address);
         let http = Http::new(!local);
-        let Discovery { endpoints } = http.json(
+        let Discovery {
+            endpoints,
+            features,
+            community,
+        } = http.json(
             Method::GET,
             &format!("{address}/.well-known/fluxer"),
             None,
@@ -82,6 +106,8 @@ impl Instance {
             .map(|m| checked(m, "https", local))
             .transpose()?;
         Ok(Self {
+            discovery_enabled: features.discovery_enabled != Some(false)
+                && !community.single_community,
             api: format!("{}/v1", checked(&endpoints.api_public, "https", local)?),
             gateway: checked(&endpoints.gateway, "wss", local)?,
             webapp: checked(&endpoints.webapp, "https", local)?,
@@ -113,6 +139,9 @@ impl Instance {
     pub fn asset_url(&self, asset: &Asset) -> Option<String> {
         let base = self.media.as_deref()?;
         match asset {
+            Asset::Banner { community, hash } if !community.is_empty() && !hash.is_empty() => {
+                Some(format!("{base}/banners/{community}/{hash}.png?size=512"))
+            }
             Asset::Icon { community, hash } if !community.is_empty() && !hash.is_empty() => Some(
                 format!("{base}/icons/{community}/{hash}.png?size={ASSET_SIZE}"),
             ),
@@ -203,6 +232,7 @@ mod tests {
     #[test]
     fn asset_urls_follow_the_media_cdn_layout() {
         let instance = Instance {
+            discovery_enabled: true,
             http: Http::new(true),
             address: "https://fluxer.com".into(),
             api: "https://fluxer.com/api/v1".into(),

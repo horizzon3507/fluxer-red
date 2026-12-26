@@ -85,6 +85,12 @@ pub enum FileNews {
         people: Result<Vec<Person>, NetError>,
     },
     Favorites(u64, Option<fluxer_red_net::SavedPage>),
+    Discovery(
+        u64,
+        Option<Vec<fluxer_red_net::discovery::Category>>,
+        Option<fluxer_red_net::discovery::DiscoveryResults>,
+    ),
+    DiscoveryJoin(u64, String, bool),
     Search(u64, Option<fluxer_red_net::SearchOutcome>),
     /// Pinned messages of a channel, or `None` if loading failed.
     Pins {
@@ -546,6 +552,35 @@ impl Service {
         });
     }
 
+    pub fn discover(
+        &self,
+        request: u64,
+        token: Secret,
+        query: fluxer_red_net::discovery::DiscoveryQuery,
+        categories: bool,
+    ) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("discovery", move || {
+            let list = if categories {
+                work.file(|instance| instance.discover_categories(&token))
+            } else {
+                None
+            };
+            let result = work.file(|instance| instance.discover_communities(&token, &query));
+            files(FileNews::Discovery(request, list, result));
+        });
+    }
+
+    pub fn join_discovered(&self, request: u64, token: Secret, id: String) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("discovery-join", move || {
+            let ok = work
+                .call(|instance| instance.join_discovered(&token, &id))
+                .is_ok();
+            files(FileNews::DiscoveryJoin(request, id, ok));
+        });
+    }
+
     pub fn search(
         &self,
         request: u64,
@@ -819,9 +854,14 @@ impl Work {
         show: &dyn Fn(Answer),
         notify: &dyn Fn(Notice),
     ) -> Option<Answer> {
+        let mut discovery_enabled = true;
         loop {
             match Instance::discover(&self.address) {
                 Ok(instance) => {
+                    if discovery_enabled != instance.discovery_enabled {
+                        discovery_enabled = instance.discovery_enabled;
+                        show(Answer::DiscoveryEnabled(discovery_enabled));
+                    }
                     let mut tell = |news| match news {
                         News::Live(directory) => show(Answer::Live(directory)),
                         News::Members(list) => show(Answer::Members(list)),

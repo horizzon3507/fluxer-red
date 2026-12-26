@@ -7,6 +7,7 @@ publish.workspace = true
 description = "fluxer-red's HTTP and gateway client for a Fluxer instance"
 
 [dependencies]
+form_urlencoded = "1"
 fluxer-red-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

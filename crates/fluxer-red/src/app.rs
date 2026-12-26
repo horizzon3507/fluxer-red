@@ -39,6 +39,7 @@ pub struct State {
     pub pictures: Pictures,
     pub avatars: Avatars,
     pub pins: crate::pins::Pins,
+    pub discovery: crate::discovery::Discovery,
     pub search: crate::search::Search,
     pub favorites: crate::favorites::Favorites,
     pub autocomplete: crate::autocomplete::Autocomplete,
@@ -68,6 +69,7 @@ impl State {
             pictures: Pictures::default(),
             avatars: Avatars::default(),
             pins: crate::pins::Pins::default(),
+            discovery: Default::default(),
             search: Default::default(),
             favorites: Default::default(),
             autocomplete: crate::autocomplete::Autocomplete::default(),
@@ -95,6 +97,16 @@ impl State {
     }
 
     pub fn on(&mut self, event: Event, tx: &mut Tx) {
+        if let Event::Answer(attempt, Answer::DiscoveryEnabled(enabled)) = event {
+            if self.is_current(attempt) {
+                self.discovery.disabled = !enabled;
+                if !enabled && self.home.exploring {
+                    self.home.exploring = false;
+                    self.follow_home(tx);
+                }
+            }
+            return;
+        }
         if let Event::Answer(attempt, Answer::Members(list)) = event {
             if self.is_current(attempt) {
                 self.people.on(list);
@@ -136,6 +148,7 @@ impl State {
         let effects = self.session.step(&mut self.seq, event);
         if !matches!(self.session, Session::SignedIn { .. }) {
             self.home.forget();
+            self.discovery.reset();
             self.recent.clear();
             self.desk = Desk::default();
             self.people.forget();
@@ -191,6 +204,9 @@ impl State {
 
     /// Opens the messages of the channel on the screen, or closes them if there is none.
     pub fn follow_home(&mut self, tx: &mut Tx) {
+        if !self.home.exploring {
+            self.discovery.leave();
+        }
         self.follow_people(tx);
         self.show_avatars();
         if let (Some(service), Some(_)) = (&self.service, self.directory()) {
@@ -353,6 +369,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::pins::overlay(s, &k, &mut layer);
         crate::search::overlay(s, &k, &mut layer);
         crate::favorites::overlay(s, &k, &mut layer);
+        crate::discovery::overlay(s, &k, &mut layer);
         settings::overlay(s, &k, &mut layer);
         profile::overlays(s, &k, &mut layer);
         social::overlays(s, &k, &mut layer);
@@ -426,6 +443,14 @@ pub fn spec() -> AppSpec<State> {
             ("server-error", |s| failed(s, Problem::Server)),
             ("signed-in", |s| {
                 signed_in(s, "Marina", true, Link::Live(directory()))
+            }),
+            ("discover", |s| {
+                let mut dir = directory();
+                dir.communities.truncate(1);
+                dir.communities[0].name = "Equipe Azul".into();
+                dir.communities[0].icon.clear();
+                signed_in(s, "Rafa", true, Link::Live(dir));
+                crate::discovery::sample_scene(s);
             }),
             ("community", |s| {
                 signed_in(s, "Marina", true, Link::Live(directory()));
@@ -950,6 +975,41 @@ mod tests {
         let mut rt = Runtime::new(state, view, (1080.0, 720.0), Env::new(true, 2.0));
         rt.frame(0.0);
         rt
+    }
+
+    #[test]
+    fn discovery_opens_from_the_rail_and_returns_to_the_previous_channel() {
+        let mut rt = at_home();
+        rt.update(|s, tx| s.go_to_channel("102", tx));
+        settle(&mut rt);
+        press(&mut rt, "discover");
+        assert!(rt.state.home.exploring);
+        assert!(rt.state.chat.is_none());
+        assert!(rt.presented("discover-search").is_some());
+        press(&mut rt, "community-10");
+        assert!(!rt.state.home.exploring);
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+        rt.update(|s, _| s.discovery.disabled = true);
+        settle(&mut rt);
+        assert!(rt.presented("discover").is_none());
+    }
+
+    #[test]
+    fn discovery_cards_fit_the_reference_grid_in_both_themes() {
+        for dark in [false, true] {
+            let mut s = State::new();
+            signed_in(&mut s, "Rafa", true, Link::Live(directory()));
+            crate::discovery::sample_scene(&mut s);
+            let mut rt = Runtime::new(s, view, (1280., 800.), Env::new(dark, 1.));
+            settle(&mut rt);
+            let card = |i| rt.presented(&format!("discover-card-{i}")).unwrap().0;
+            assert_eq!(card(0), [428., 76., 400., 329.]);
+            assert_eq!(card(1)[0] - card(0)[0], 416.);
+            assert_eq!(card(2)[1] - card(0)[1], 345.);
+            press(&mut rt, "discover-card-0");
+            settle(&mut rt);
+            assert!(rt.presented("discover-join").is_some());
+        }
     }
 
     #[test]

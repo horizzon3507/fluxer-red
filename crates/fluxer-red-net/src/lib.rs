@@ -1,6 +1,7 @@
 //! Talks to a Fluxer instance over HTTP and its gateway. Every call blocks, so call it off the UI thread.
 
 mod account;
+pub mod discovery;
 mod files;
 mod gateway;
 mod handoff;

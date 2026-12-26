@@ -175,6 +175,9 @@ impl State {
         {
             push(asset);
         }
+        if self.home.exploring {
+            self.discovery.assets().for_each(&mut push);
+        }
         let open_community = self.directory().and_then(|d| self.home.community(d));
         if let Some(community) = open_community
             && let Some(asset) = community_asset(community)

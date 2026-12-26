@@ -6,6 +6,7 @@ mod autocomplete;
 mod avatars;
 mod chat;
 mod compose;
+mod discovery;
 mod embeds;
 mod favorites;
 mod glyphs;
