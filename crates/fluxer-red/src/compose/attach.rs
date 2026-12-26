@@ -218,15 +218,15 @@ pub fn button(open: bool, k: &Kit) -> El {
 pub fn view(compose: &Compose, over: bool, show_cards: bool, k: &Kit) -> Option<El> {
     let mut out = col().key("attached").w_full().gap(6.0);
     let mut any = false;
-    if show_cards && compose.edit.is_none() && !compose.files.is_empty() {
+    if compose.edit.is_none() && !compose.files.is_empty() {
         any = true;
         let mut chips = row()
             .key("chips")
             .w_full()
             .scroll_x()
-            .h(232.)
-            .pt(20.)
-            .pb(12.)
+            .h(if show_cards { 232. } else { 40. })
+            .pt(if show_cards { 20. } else { 4. })
+            .pb(if show_cards { 12. } else { 4. })
             .px(16.)
             .gap(24.)
             .radius(8.)
@@ -234,6 +234,26 @@ pub fn view(compose: &Compose, over: bool, show_cards: bool, k: &Kit) -> Option<
             .role("list")
             .label("Anexos");
         for (i, file) in compose.files.iter().enumerate() {
+            if !show_cards {
+                chips = chips.child(
+                    row()
+                        .key(format!("chip-{i}"))
+                        .role("listitem")
+                        .label(file.name.clone())
+                        .items_center()
+                        .shrink_by(0.)
+                        .gap(4.)
+                        .child(
+                            text(file.name.clone())
+                                .font(k.ty.small)
+                                .color(k.c.text_base)
+                                .max_w(144.)
+                                .truncate(),
+                        )
+                        .child(remove_button(i, file, k)),
+                );
+                continue;
+            }
             chips = chips.child(chip(
                 i,
                 file,
@@ -348,26 +368,30 @@ fn chip(i: usize, file: &Attachment, preview: Option<&Image>, k: &Kit) -> El {
                 ),
         )
         .child(
-            IconButton::from_el(icon(&TRASH_FILL, 18.0).color(k.c.danger.icon))
-                .variant(IconButtonVariant::Ghost)
-                .label(format!("Tirar {}", file.name))
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    if let Some(compose) = s.compose()
-                        && i < compose.files.len()
-                    {
-                        compose.files.remove(i);
-                        if i < compose.previews.len() {
-                            compose.previews.remove(i);
-                        }
-                        compose.trouble = None;
-                    }
-                    tx.focus(FIELD, false);
-                })
-                .build(k)
-                .key("remove")
+            remove_button(i, file, k)
                 .absolute(174., -8.)
                 .fill(k.c.layer_01)
                 .border(1., k.c.border_base)
                 .radius(8.),
         )
+}
+
+fn remove_button(i: usize, file: &Attachment, k: &Kit) -> El {
+    IconButton::from_el(icon(&TRASH_FILL, 18.0).color(k.c.danger.icon))
+        .variant(IconButtonVariant::Ghost)
+        .label(format!("Tirar {}", file.name))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            if let Some(compose) = s.compose()
+                && i < compose.files.len()
+            {
+                compose.files.remove(i);
+                if i < compose.previews.len() {
+                    compose.previews.remove(i);
+                }
+                compose.trouble = None;
+            }
+            tx.focus(FIELD, false);
+        })
+        .build(k)
+        .key("remove")
 }

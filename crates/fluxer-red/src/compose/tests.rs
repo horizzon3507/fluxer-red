@@ -979,10 +979,13 @@ fn suggestions_share_space_with_attached_cards_at_minimum_height() {
     let mut rt = start("chat-attaching");
     write(&mut rt, " :a");
     assert!(rt.find("autocomplete").is_some());
-    assert!(rt.find("chips").is_none());
+    assert!(rt.find("chips").is_some());
+    assert!(rt.find("remove").is_some());
     for control in [FIELD, "send"] {
         assert!((0.0..480.).contains(&rt.find(control).unwrap().1));
     }
+    press(&mut rt, "remove");
+    assert_eq!(compose(&rt).files.len(), 1);
     key(&mut rt, Key::Escape, false);
     assert!(rt.find("chips").is_some());
 }
