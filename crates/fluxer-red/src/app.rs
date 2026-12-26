@@ -353,9 +353,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::pins::overlay(s, &k, &mut layer);
         crate::search::overlay(s, &k, &mut layer);
         crate::favorites::overlay(s, &k, &mut layer);
-        settings::overlay(s, &k, &mut layer);
+        settings::overlay(s, &k, cx, &mut layer);
         profile::overlays(s, &k, cx, &mut layer);
-        social::overlays(s, &k, &mut layer);
+        social::overlays(s, &k, cx.window_height(), &mut layer);
         return rune_kit::root(page, layer);
     }
     // Fluxer defaults to dark before login, even on a light desktop.
@@ -458,6 +458,11 @@ pub fn spec() -> AppSpec<State> {
                 thread.channel = "106".into();
                 s.chat = Some(thread);
             }),
+            ("chat-favorites-empty", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                crate::favorites::empty_scene(s);
+            }),
             ("chat-favorites", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
@@ -547,6 +552,21 @@ pub fn spec() -> AppSpec<State> {
                 signed_in(s, "Marina", true, Link::Live(directory()));
                 s.social.friends_open = true;
             }),
+            ("friends-add", |s| {
+                signed_in(s, "Marina", true, Link::Live(directory()));
+                s.social.friends_open = true;
+                s.social.tab = social::FriendsTab::Add;
+            }),
+            ("share-invite", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                s.open_share_invite("Fluxer em Português".into(), "102".into());
+                s.on_invite_created(
+                    "1",
+                    s.social.share.as_ref().unwrap().request,
+                    Ok(("https://fluxer.gg/fluxer-br".into(), Some(604800))),
+                );
+            }),
             ("invite", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
@@ -623,6 +643,10 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
                 s.settings.open = Some(Tab::Look);
+            }),
+            ("settings-themes", |s| {
+                in_channel(s);
+                s.settings.open = Some(Tab::Themes);
             }),
             ("settings-notices", |s| {
                 in_channel(s);
@@ -711,6 +735,7 @@ fn failed(s: &mut State, problem: Problem) {
 fn signed_in(s: &mut State, name: &str, saved: bool, link: Link) {
     let account = Account {
         user: User {
+            discriminator: Some("1200".into()),
             id: "1".into(),
             username: "marina".into(),
             global_name: Some(name.into()),
@@ -1026,6 +1051,27 @@ mod tests {
         assert!(rect("topic")[0] + rect("topic")[2] < rect("search-button")[0]);
         assert!(rect("search-button")[2] > 180.);
         assert!(rect("people")[1] >= rect("place")[3]);
+    }
+
+    #[test]
+    fn desktop_search_replaces_members_and_keeps_the_composer_visible() {
+        let mut state = State::new();
+        in_channel(&mut state);
+        state.chat = Some(sample_chat(chat::samples()));
+        people::sample(&mut state, false);
+        let mut rt = Runtime::new(state, view, (1440., 900.), Env::new(true, 1.));
+        settle(&mut rt);
+        assert!(rt.presented("people").is_some());
+        press(&mut rt, "search-button");
+        settle(&mut rt);
+        assert!(rt.presented("people").is_none());
+        let [x, _, w, _] = rt.presented("composer").unwrap().0;
+        let [left, _, width, _] = rt.presented("search").unwrap().0;
+        assert_eq!(width, 420.);
+        assert!(x + w <= left);
+        rt.key(KeyEvent::from(Key::Escape));
+        settle(&mut rt);
+        assert!(rt.presented("people").is_some());
     }
 
     #[test]

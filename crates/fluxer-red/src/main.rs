@@ -12,6 +12,7 @@ mod glyphs;
 mod home;
 mod login;
 mod message;
+mod panels;
 mod people;
 mod pictures;
 mod pins;
@@ -67,7 +68,7 @@ fn main() {
             }
         }
         println!(
-            "{}\n{}",
+            "{}\n{}\nI Like Food by Steve Schoger, Hero Patterns (https://heropatterns.com/), via Fluxer. Rendered in white at 6% opacity. CC BY 4.0 https://creativecommons.org/licenses/by/4.0/",
             include_str!("../assets/fonts/LICENSE-IBM-PLEX.txt"),
             include_str!("../assets/LICENSE-Phosphor.txt")
         );

@@ -78,7 +78,7 @@ impl State {
             return crate::not_found();
         };
         let query = body["content"].as_str().unwrap_or_default().to_lowercase();
-        let matches: Vec<_> = self
+        let mut matches: Vec<_> = self
             .channels
             .get(channel)
             .into_iter()
@@ -92,6 +92,9 @@ impl State {
                     .contains(&query)
             })
             .collect();
+        if body["sort_order"] == "asc" {
+            matches.reverse();
+        }
         let page = body["page"].as_u64().unwrap_or(1).clamp(1, 400) as usize;
         let limit = body["hits_per_page"].as_u64().unwrap_or(25).clamp(1, 25) as usize;
         let messages: Vec<_> = matches

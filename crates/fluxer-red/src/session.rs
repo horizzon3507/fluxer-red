@@ -208,6 +208,7 @@ mod tests {
     fn account() -> Account {
         Account {
             user: User {
+                discriminator: None,
                 id: "1".into(),
                 username: "marina".into(),
                 global_name: None,
