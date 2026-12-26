@@ -371,6 +371,37 @@ fn api(
                     state.gateway.dispatch("CHANNEL_CREATE", &channel);
                     (200, channel)
                 }
+                (Method::Get, ["discovery", "categories"]) => {
+                    (200, json!([{"id":0,"name":"Gaming"}]))
+                }
+                (Method::Get, ["discovery", "guilds"]) => {
+                    let mut guilds = vec![
+                        json!({"id":"42","name":"Pixel Arcade","member_count":12400,"online_count":843,"description":"Play together on Fridays."}),
+                    ];
+                    for param in query.split('&') {
+                        if let Some((key, value)) = param.split_once('=') {
+                            let matches = match key {
+                                "query" => {
+                                    "pixel arcade".contains(&value.replace('+', " ").to_lowercase())
+                                }
+                                "category" | "offset" => value == "0",
+                                "language" => value == "en-US",
+                                _ => true,
+                            };
+                            if !matches {
+                                guilds.clear();
+                            }
+                        }
+                    }
+                    (200, json!({"guilds":guilds,"total":guilds.len()}))
+                }
+                (Method::Post, ["discovery", "guilds", "42", "join"]) => {
+                    let guild = json!({"id":"42","properties":{"name":"Pixel Arcade","icon":null},
+                        "channels":[{"id":"421","type":0,"name":"games","position":0}],
+                        "roles":[],"members":[],"joined_at":"2026-01-01T00:00:00Z"});
+                    state.gateway.dispatch("GUILD_CREATE", &guild);
+                    (204, Value::Null)
+                }
                 (Method::Get, ["invites", code]) => mock_invite(code),
                 (Method::Post, ["invites", code]) => {
                     let (status, invite) = mock_invite(code);

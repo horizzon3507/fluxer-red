@@ -213,6 +213,12 @@ impl State {
                 after,
                 people,
             } => self.on_reactors(&channel, &message, &emoji, after.as_deref(), people),
+            FileNews::Discovery(request, categories, result) => {
+                if self.home.exploring && self.discovery.receive(request, categories, result) {
+                    self.show_avatars();
+                }
+            }
+            FileNews::DiscoveryJoin(request, id, ok) => self.discovery_joined(request, id, ok, tx),
             FileNews::Search(request, result) => self.search.receive(request, result),
             FileNews::Favorites(request, result) => self.favorites.receive(request, result),
             FileNews::Pins { channel, messages } => self.on_pins(channel, messages),
