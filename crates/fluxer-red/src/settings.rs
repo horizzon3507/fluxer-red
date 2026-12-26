@@ -532,6 +532,14 @@ fn look(s: &State, k: &Kit) -> El {
         .w_full()
         .gap(24.0)
         .child(profile::message_preview(s, k))
+        .child(switch(
+            "show-favorites",
+            "Mostrar Canais favoritos",
+            "Mostrar Canais favoritos na lista de comunidades e nos menus",
+            !prefs.hide_favorites,
+            |s, tx| s.set_favorites_hidden(!s.prefs.now.hide_favorites, tx),
+            k,
+        ))
         .child(
             col().gap(16.).child(heading("Tema", k)).child(
                 row()

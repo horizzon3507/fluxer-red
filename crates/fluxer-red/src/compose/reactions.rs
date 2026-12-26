@@ -20,6 +20,9 @@ use super::emoji::{CHOICES, GROUPS};
 
 const COLUMNS: usize = 11;
 const SIZE: f32 = 48.0;
+const HEADING: f32 = 32.;
+const SECTION_GAP: f32 = 8.;
+const GRID_PADDING: f32 = 12.;
 const PICKER: &str = "reactions";
 const SEARCH_FIELD: &str = "reaction-search";
 const REACTORS_PAGE: usize = 100;
@@ -31,6 +34,7 @@ pub struct Reactions {
     /// Filter typed into the emoji picker.
     search: TextEdit,
     hovered: Option<PickEntry>,
+    scroll_row: usize,
     collapsed: std::collections::HashSet<&'static str>,
     usage: std::collections::HashMap<usize, usize>,
     /// Reaction requests in flight, with the message's reactions before each one.
@@ -113,6 +117,7 @@ impl Reactions {
     pub fn close(&mut self) {
         self.picker = None;
         self.search.clear();
+        self.scroll_row = 0;
         self.hovered = None;
         self.refused = None;
         self.reactors = None;
@@ -147,6 +152,7 @@ impl State {
         self.desk.menu = None;
         self.desk.reactions.reactors = None;
         self.desk.reactions.search.clear();
+        self.desk.reactions.scroll_row = 0;
         self.desk.reactions.hovered = None;
         self.desk.reactions.collapsed.clear();
         self.desk.reactions.picker = Some(id.to_owned());
@@ -156,6 +162,7 @@ impl State {
     pub(super) fn close_picker(&mut self) {
         self.desk.reactions.picker = None;
         self.desk.reactions.search.clear();
+        self.desk.reactions.scroll_row = 0;
         self.desk.reactions.hovered = None;
     }
 
@@ -246,6 +253,7 @@ impl State {
     pub(super) fn react(&mut self, id: &str, emoji: Emoji) {
         self.desk.reactions.picker = None;
         self.desk.reactions.search.clear();
+        self.desk.reactions.scroll_row = 0;
         self.desk.reactions.hovered = None;
         let Some(chat) = &self.chat else { return };
         let channel = chat.channel.clone();
@@ -544,11 +552,17 @@ fn chip(s: &State, message: &Message, reaction: &Reaction, k: &Kit) -> El {
         .fill(fill)
         .hover_fill(k.c.surface_hover)
         .border(1.0, border);
-    if !reaction.id.is_empty()
-        && let Some(image) = avatars::emoji(s, &reaction.id, 20.0)
-    {
+    if let Some(image) = reaction_image(s, &reaction.id, &reaction.name, 20.) {
         chip = chip
-            .child(image.key(format!("reaction-emoji-{}-{}", message.id, reaction.id)))
+            .child(image.key(format!(
+                "reaction-emoji-{}-{}",
+                message.id,
+                if reaction.id.is_empty() {
+                    &reaction.name
+                } else {
+                    &reaction.id
+                }
+            )))
             .child(
                 text(count.to_string())
                     .font(k.ty.body_medium)
@@ -724,6 +738,13 @@ pub fn emoji_panel(
 
     let columns = ((max_width - 64.) / SIZE).floor().clamp(1., COLUMNS as f32);
     let grid_w = SIZE * columns;
+    let height = (max_height - 120.).clamp(96., 578.);
+    // Keep all focus targets for keyboard and category jumps, but rasterize only
+    // the viewport and a small margin. The grid, including server cells, is fixed-size.
+    let rows = |len: usize| len.div_ceil(columns as usize) as f32 * SIZE;
+    let top = s.desk.reactions.scroll_row as f32 * SIZE;
+    let visible = (top - 2. * SIZE)..(top + height + 2. * SIZE);
+    let mut y = GRID_PADDING;
     let width = grid_w + 64.;
     let surface = if k.dark {
         k.c.bg_deep
@@ -731,7 +752,7 @@ pub fn emoji_panel(
         rune::Color::srgb(0xfbfbfc)
     };
     let grid = rune::Color::srgb(if k.dark { 0x2a2730 } else { 0xdee0e4 });
-    let mut sections = col().w(grid_w).gap(8.).shrink_by(0.);
+    let mut sections = col().w(grid_w).gap(SECTION_GAP).shrink_by(0.);
     let mut rail = col().w(46.).items_center().py(8.).gap(8.).fill(surface);
     let jump = |key: &'static str, target: String, label: &'static str, glyph: El| {
         col()
@@ -762,7 +783,7 @@ pub fn emoji_panel(
             .items_center()
             .gap(6.)
             .w_full()
-            .h(32.)
+            .h(HEADING)
             .children(
                 (key == "frequent").then(|| icon(&super::emoji::CLOCK, 16.).color(k.c.text_muted)),
             )
@@ -792,6 +813,7 @@ pub fn emoji_panel(
             })
     };
     if let Some(glyph) = &custom_unicode {
+        y += HEADING + SECTION_GAP;
         let use_custom = select.clone();
         let emoji = Emoji {
             name: glyph.clone(),
@@ -800,6 +822,7 @@ pub fn emoji_panel(
         sections = sections.child(
             row()
                 .key("react-custom-unicode")
+                .h(HEADING)
                 .role("button")
                 .label(format!("Reagir com {glyph}"))
                 .focusable(true)
@@ -812,9 +835,12 @@ pub fn emoji_panel(
                 .radius(k.radius.md)
                 .fill(k.c.surface_base)
                 .hover_fill(k.c.surface_hover)
-                .child(text(glyph.clone()).font(k.ty.body))
                 .child(
-                    text(format!("Usar {glyph}"))
+                    crate::twemoji::image(glyph, 20.)
+                        .unwrap_or_else(|| text(glyph.clone()).font(k.ty.body)),
+                )
+                .child(
+                    text("Usar emoji")
                         .font(k.ty.small)
                         .color(k.c.text_muted)
                         .truncate(),
@@ -823,6 +849,10 @@ pub fn emoji_panel(
         );
     }
     if let Some(first) = server.first() {
+        y += HEADING + SECTION_GAP;
+        if !collapsed.contains("server-emojis") {
+            y += rows(server.len()) + SECTION_GAP;
+        }
         let guild = s.directory().and_then(|d| s.home.community(d));
         let tile = guild
             .and_then(|g| avatars::tile_icon(s, g, false))
@@ -881,6 +911,8 @@ pub fn emoji_panel(
             icon(glyph, 22.).color(k.c.text_muted),
         ));
         sections = sections.child(heading(key, label));
+        y += HEADING + SECTION_GAP;
+        let group_height = rows(indices.len());
         if !collapsed.contains(key) {
             sections = sections.child(
                 row()
@@ -889,10 +921,23 @@ pub fn emoji_panel(
                     .focus_group()
                     .w(grid_w)
                     .flex_wrap()
-                    .children(indices.into_iter().map(|i| {
-                        highlight(standard_choice(select.clone(), i, k), &target(i)).key(target(i))
+                    .children(indices.into_iter().enumerate().map(|(pos, i)| {
+                        let row_y = y + (pos / columns as usize) as f32 * SIZE;
+                        highlight(
+                            standard_choice(
+                                select.clone(),
+                                i,
+                                k,
+                                visible
+                                    .contains(&row_y)
+                                    .then(|| format!("twemoji-{}", target(i))),
+                            ),
+                            &target(i),
+                        )
+                        .key(target(i))
                     })),
             );
+            y += group_height + SECTION_GAP;
         }
     }
     if server.is_empty() && standard.is_empty() && custom_unicode.is_none() {
@@ -985,11 +1030,19 @@ pub fn emoji_panel(
                                 .shrink()
                                 .min_h(0.)
                                 .w_full()
-                                .h((max_height - 120.).clamp(96., 578.))
+                                .h(height)
+                                .on_scroll_offset_state(|s: &mut State, pos, tx| {
+                                    let row = (pos.offset[1] / SIZE) as usize;
+                                    if s.desk.reactions.scroll_row == row {
+                                        tx.live_only();
+                                    } else {
+                                        s.desk.reactions.scroll_row = row;
+                                    }
+                                })
                                 .scroll(ScrollSpec::default())
                                 .fill(grid)
                                 .px(8.)
-                                .py(12.)
+                                .py(GRID_PADDING)
                                 .child(sections),
                         )
                         .child(inspector),
@@ -1035,7 +1088,18 @@ fn server_choice(
     btn.on_press(move |s: &mut State, tx: &mut Tx| select(s, tx, emoji.clone()))
 }
 
+fn reaction_image(s: &State, id: &str, name: &str, size: f32) -> Option<El> {
+    if id.is_empty() {
+        crate::twemoji::image(name, size)
+    } else {
+        avatars::emoji(s, id, size)
+    }
+}
+
 fn emoji_glyph(glyph: &str, k: &Kit) -> El {
+    if let Some(image) = crate::twemoji::image(glyph, 32.) {
+        return image;
+    }
     let mut font = k.ty.body;
     font.size = 32.;
     text(glyph.to_owned())
@@ -1044,7 +1108,12 @@ fn emoji_glyph(glyph: &str, k: &Kit) -> El {
         .truncate()
 }
 
-fn standard_choice(select: impl Fn(&mut State, &mut Tx, Emoji) + 'static, i: usize, k: &Kit) -> El {
+fn standard_choice(
+    select: impl Fn(&mut State, &mut Tx, Emoji) + 'static,
+    i: usize,
+    k: &Kit,
+    image_key: Option<String>,
+) -> El {
     let (glyph, name) = (CHOICES[i].glyph, CHOICES[i].name);
     let emoji = Emoji {
         name: glyph.into(),
@@ -1063,7 +1132,7 @@ fn standard_choice(select: impl Fn(&mut State, &mut Tx, Emoji) + 'static, i: usi
         .on_hover(move |s: &mut State| {
             s.desk.reactions.hovered = Some(PickEntry::Standard { index: i })
         })
-        .child(emoji_glyph(glyph, k))
+        .children(image_key.map(|key| emoji_glyph(glyph, k).key(key)))
         .on_press(move |s: &mut State, tx: &mut Tx| select(s, tx, emoji.clone()))
 }
 
@@ -1092,7 +1161,7 @@ fn reactors_overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 id: r.id.clone(),
             };
             let msg_id = msg.id.clone();
-            let glyph = avatars::emoji(s, &r.id, 20.).unwrap_or_else(|| {
+            let glyph = reaction_image(s, &r.id, &r.name, 20.).unwrap_or_else(|| {
                 text(if r.id.is_empty() {
                     r.name.clone()
                 } else {

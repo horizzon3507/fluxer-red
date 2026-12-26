@@ -81,6 +81,7 @@ impl State {
             && !self.people_cover()
             && !self.search.open
             && !self.favorites.open
+            && !self.home.stars.picking()
             && self.settings.open.is_none()
             && self.social.quick.is_none()
             && !friends_visible

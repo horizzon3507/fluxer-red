@@ -15,6 +15,11 @@ impl Mock {
         self.state().gateway.user_settings.clone()
     }
 
+    /// Simulate another device winning the next preferences write.
+    pub fn race_preferences(&self, snapshot: String) {
+        self.state().concurrent_preferences = Some(snapshot);
+    }
+
     /// The account's nickname in a community.
     pub fn nick(&self, community: &str) -> Option<String> {
         let mut state = self.state();
@@ -60,6 +65,12 @@ pub(crate) fn patch(path: &[&str], body: &Value, state: &mut State) -> (u16, Val
         ["users", "@me", "settings"] => {
             if too_long(&body["custom_status"], &[("text", 128)]) {
                 return invalid();
+            }
+            if body.get("synced_preferences_base_hash").is_some()
+                && let Some(snapshot) = state.concurrent_preferences.take()
+            {
+                gateway.user_settings["synced_preferences"] = json!(snapshot);
+                return (409, json!({"code":"SYNCED_PREFERENCES_CONFLICT"}));
             }
             merge(&mut gateway.user_settings, body);
             let settings = gateway.user_settings.clone();
