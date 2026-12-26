@@ -427,7 +427,7 @@ fn header(s: &State, directory: &Directory, k: &Kit, width: f32) -> El {
                 row()
                     .items_center()
                     .gap(8.)
-                    .child(icon(&crate::glyphs::USERS_THREE, 24.).color(k.c.text_muted))
+                    .child(icon(&crate::glyphs::USERS, 24.).color(k.c.text_muted))
                     .child(
                         text("Meus amigos")
                             .font(k.ty.body_medium)
@@ -709,7 +709,7 @@ pub fn friends_view(s: &State, directory: &Directory, k: &Kit, width: f32) -> El
                 .justify_center()
                 .gap(12.)
                 .px(20.)
-                .child(icon(&crate::glyphs::USERS_THREE, 64.).color(k.c.text_faint))
+                .child(icon(&crate::glyphs::USERS, 64.).color(k.c.text_faint))
                 .child(
                     text(if query.is_empty() {
                         empty
