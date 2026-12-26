@@ -1091,6 +1091,40 @@ mod tests {
     }
 
     #[test]
+    fn link_favorites_are_clickable_but_do_not_replace_the_chat() {
+        let mut rt = at_home();
+        rt.update(|s, tx| {
+            let mut d = directory();
+            let ch = d.communities[0]
+                .channels
+                .iter_mut()
+                .find(|ch| ch.id == "104")
+                .unwrap();
+            ch.kind = home::LINK;
+            let Session::SignedIn { attempt, .. } = &s.session else {
+                unreachable!()
+            };
+            s.on(Event::Answer(*attempt, Answer::Live(d)), tx);
+            s.received_favorite_channels(
+                Ok(fluxer_red_net::FavoriteChannels {
+                    channels: ["104", "102"]
+                        .map(|id| fluxer_red_net::FavoriteChannel {
+                            id: id.into(),
+                            guild: "10".into(),
+                            ..Default::default()
+                        })
+                        .into(),
+                    ..Default::default()
+                }),
+                tx,
+            );
+        });
+        press(&mut rt, "rail-favorites");
+        assert!(rt.find("favorite-104").is_some());
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+    }
+
+    #[test]
     fn synced_stars_ignore_other_accounts_and_follow_access_changes() {
         use fluxer_red_net::{FavoriteChannel, FavoriteChannels};
         let mut rt = at_home();

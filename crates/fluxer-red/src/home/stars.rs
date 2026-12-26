@@ -170,11 +170,10 @@ impl State {
             return;
         }
         let Some(d) = self.directory() else { return };
-        let mut available = stars
-            .list
-            .channels
-            .iter()
-            .filter(|f| self.visible_favorite(d, f).is_some());
+        let mut available = stars.list.channels.iter().filter(|f| {
+            self.visible_favorite(d, f)
+                .is_some_and(|ch| ch.kind != LINK)
+        });
         let preferred = available
             .clone()
             .find(|f| Some(&f.id) == stars.selected.as_ref());
