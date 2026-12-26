@@ -532,15 +532,20 @@ fn channels(
             }
             side = side.child(friends.build(k).key("friends-row"));
         }
+        // Blood emits each category followed by all its channels and threads,
+        // including threads whose immediate parent isn't in the list.
+        let mut collapsed = false;
         for channel in list {
             let name = channel_name(channel, community.is_some());
             let active = open.is_some_and(|ch| ch.id == channel.id);
-            if !active && s.home.collapsed.contains(&channel.parent) && !s.unread([channel]).0 {
+            if channel.kind == CATEGORY {
+                collapsed = s.home.collapsed.contains(&channel.id);
+            } else if collapsed && !active && s.unread([channel]) == (false, 0) {
                 continue;
             }
             side = side.child(if channel.kind == CATEGORY {
                 let id = channel.id.clone();
-                let closed = s.home.collapsed.contains(&id);
+                let closed = collapsed;
                 row()
                     .key(format!("category-{id}"))
                     .w_full()
