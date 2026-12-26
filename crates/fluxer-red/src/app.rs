@@ -1058,6 +1058,7 @@ mod tests {
     fn signing_out_forgets_the_open_places() {
         let mut rt = at_home();
         press(&mut rt, "community-10");
+        press(&mut rt, "settings-open");
         press(&mut rt, "sign-out");
         assert_eq!(rt.state.session, Session::SignedOut { problem: None });
         signed_in(&mut rt.state, "Bia", true, Link::Live(directory()));
@@ -1075,6 +1076,8 @@ mod tests {
                 return;
             }
             rt.key(KeyEvent::from(Key::Tab));
+            rt.frame(1.0 / 60.0);
+            rt.key(KeyEvent::from(Key::Down));
             rt.frame(1.0 / 60.0);
             rt.key(KeyEvent::from(Key::Down));
             rt.frame(1.0 / 60.0);
@@ -1283,6 +1286,7 @@ mod tests {
         assert_eq!(channel(&rt), None);
         rt.update(|s, tx| s.go_to_channel("200", tx));
         assert_eq!(channel(&rt).as_deref(), Some("200"));
+        press(&mut rt, "settings-open");
         press(&mut rt, "sign-out");
         assert_eq!(channel(&rt), None);
     }
@@ -1356,6 +1360,7 @@ mod tests {
         let mut rt = reading(1);
         rt.update(|s, tx| s.go_to_channel("200", tx));
         assert!(rt.state.recent.contains("102"));
+        press(&mut rt, "settings-open");
         press(&mut rt, "sign-out");
         assert_eq!(rt.state.recent.len(), 0);
     }

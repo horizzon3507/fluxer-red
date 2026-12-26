@@ -31,9 +31,24 @@ pub enum Trouble {
 }
 
 impl State {
-    fn choose_files(tx: &mut Tx) {
+    pub(super) fn choose_files(tx: &mut Tx, images: bool) {
         let options = FileDialogOptions {
-            title: "Anexar arquivos".into(),
+            title: if images {
+                "Anexar imagens"
+            } else {
+                "Anexar arquivos"
+            }
+            .into(),
+            filters: if images {
+                vec![(
+                    "Imagens".into(),
+                    ["jpg", "jpeg", "png", "webp", "gif", "avif"]
+                        .map(String::from)
+                        .into(),
+                )]
+            } else {
+                vec![]
+            },
             ..Default::default()
         };
         // Another channel can be open when the answer comes.
@@ -158,7 +173,7 @@ pub fn button(k: &Kit) -> El {
     IconButton::from_el(icon(&crate::glyphs::PLUS, 22.0).color(k.c.text_muted))
         .variant(IconButtonVariant::Ghost)
         .label("Anexar arquivos")
-        .on_press(|_: &mut State, tx: &mut Tx| State::choose_files(tx))
+        .on_press(|_: &mut State, tx: &mut Tx| State::choose_files(tx, false))
         .build(k)
         .key("attach")
 }

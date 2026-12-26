@@ -49,7 +49,7 @@ impl Autocomplete {
 }
 
 /// Curated Portuguese + English emoji names for `:emoji` autocomplete.
-const EMOJIS: &[(&str, &str)] = &[
+pub(crate) const EMOJIS: &[(&str, &str)] = &[
     ("alegria", "😂"),
     ("joy", "😂"),
     ("risos", "🤣"),
