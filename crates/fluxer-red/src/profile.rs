@@ -289,7 +289,7 @@ fn card_content(
         .w_full()
         .shrink_by(0.)
         .child(header(s, card, name, accent, k))
-        .child(details(s, card, loaded, name, is_self, k))
+        .child(details(s, card, loaded, name, is_self, preview, k))
         .child(
             col()
                 .key("profile-actions")
@@ -407,7 +407,13 @@ fn identity(card: &ProfileCard, loaded: Option<&Profile>, name: &str, k: &Kit) -
     identity
 }
 
-fn membership(s: &State, card: &ProfileCard, profile: &Profile, k: &Kit) -> Option<El> {
+fn membership(
+    s: &State,
+    card: &ProfileCard,
+    profile: &Profile,
+    preview: bool,
+    k: &Kit,
+) -> Option<El> {
     let joined = profile
         .joined_at()
         .and_then(|iso| iso.parse::<Timestamp>().ok());
@@ -418,9 +424,7 @@ fn membership(s: &State, card: &ProfileCard, profile: &Profile, k: &Kit) -> Opti
         .parse::<u64>()
         .ok()
         .and_then(|id| Timestamp::from_millisecond(1_420_070_400_000 + (id >> 22) as i64).ok());
-    if card.seed.community.is_none()
-        && let Some(created) = created
-    {
+    if preview && let Some(created) = created {
         return Some(
             col()
                 .key("profile-meta")
@@ -485,6 +489,7 @@ fn details(
     loaded: Option<&Profile>,
     name: &str,
     is_self: bool,
+    preview: bool,
     k: &Kit,
 ) -> El {
     let bio = loaded.map(Profile::bio).unwrap_or("");
@@ -506,7 +511,7 @@ fn details(
                 .wrap(),
         );
     }
-    if let Some(meta) = loaded.and_then(|profile| membership(s, card, profile, k)) {
+    if let Some(meta) = loaded.and_then(|profile| membership(s, card, profile, preview, k)) {
         body = body.child(meta);
     }
     if let Some(member) = loaded.and_then(|p| p.guild_member.as_ref()) {
