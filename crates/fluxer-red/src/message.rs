@@ -641,14 +641,18 @@ fn emoji_line(
                     .child(image)
                     .children(run.is(Run::STRIKE).then(|| line(size / 2.)))
                     .children(run.is(Run::UNDERLINE).then(|| line(size - 1.)))
-                    // Keep the original grapheme in Rune's selectable text flow.
+                    // Rune excludes zero-opacity nodes from selection, so hide only the ink.
                     .children(run.target.is_empty().then(|| {
-                        text(run.text.clone())
-                            .absolute(0., 0.)
-                            .size(size, size)
-                            .opacity(0.)
-                            .selectable(true)
-                            .a11y_hidden()
+                        rich(
+                            run.text.clone(),
+                            vec![Span::new(0, run.text.len()).size(size * 0.8)],
+                        )
+                        .absolute(0., 0.)
+                        .size(size, size)
+                        .font(k.ty.body.lh(size))
+                        .color(k.c.text_base.alpha(0.))
+                        .selectable(true)
+                        .a11y_hidden()
                     })),
             );
             start = idx + 1;
