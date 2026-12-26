@@ -399,8 +399,8 @@ pub fn mark_channels(mut channels: Vec<Channel>, guild: str, joined: str, reads:
     let rules = reads.rules.lookup(guild)
     if rules is Some(r) { hidden = guild != "" && r.volume.level == NOTHING }
     for channel in mut channels {
-        // Text, announcements, and direct messages with others.
-        if channel.kind != 0 && channel.kind != 5 && channel.kind != 1 && channel.kind != 3 { continue }
+        // Text, announcements, threads, and direct messages with others.
+        if channel.kind != 0 && channel.kind != 5 && channel.kind != 1 && channel.kind != 3 && !is_thread(channel.kind) { continue }
         let mark = reads.marks.lookup(channel.id) ?? Mark { seen: "", mentions: 0 }
         channel.seen = mark.seen.clone()
         let badges = if guild == "" { ALL } else { badges_of(rules, channel.parent, channel.id) }

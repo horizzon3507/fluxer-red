@@ -181,3 +181,16 @@ test "relationships follow add, update and remove events" {
     assert step3 == .Directory
     assert arranged(g.directory, g.reads).relationships.len() == 0
 }
+
+test "a thread publishes unread messages and mentions" {
+    let g = start(READ)?
+    let _ = event(mut g, "THREAD_CREATE", "{\"id\":\"110\",\"guild_id\":\"10\",\"type\":11,\"parent_id\":\"100\",\"name\":\"Nova\"}")?
+    let _ = event(mut g, "MESSAGE_ACK", "{\"channel_id\":\"110\",\"message_id\":\"800\",\"mention_count\":0}")?
+    assert say(mut g, "801", "110", ",\"mentions\":[{\"id\":\"1\"}]")? == .Directory
+    let all = arranged(g.directory, g.reads)
+    let found = false
+    for channel in all.communities[0].channels {
+        if channel.id == "110" { found = channel.unread && channel.mentions == 1 }
+    }
+    assert found
+}
