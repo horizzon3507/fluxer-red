@@ -1,9 +1,9 @@
 // Phosphor Icons (MIT, see assets/LICENSE-Phosphor.txt).
 use rune::Icon;
 pub static TRAY: Icon = Icon {
-    name: "inbox-TRAY",
-    view: 256.,
-    body: r#"<g fill="currentColor"><path d="M208,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32Zm0,176H48V168H76.69L96,187.32A15.89,15.89,0,0,0,107.31,192h41.38A15.86,15.86,0,0,0,160,187.31L179.31,168H208v40Z"/></g>"#,
+    name: "inbox-tray-outline",
+    view: 24.,
+    body: r#"<path fill="currentColor" fill-rule="evenodd" d="M4 2H20Q22 2 22 4V20Q22 22 20 22H4Q2 22 2 20V4Q2 2 4 2ZM4 4V15H8.75A3.25 3.25 0 0 0 15.25 15H20V4Z"/>"#,
 };
 pub static BELL: Icon = Icon {
     name: "inbox-BELL",

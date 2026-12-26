@@ -199,7 +199,7 @@ pub fn view(
     }
     if s.chat.is_some() && !friends_open {
         trailing.push(crate::search::button(s, width > 620., k));
-        trailing.push(crate::favorites::button(k));
+        trailing.push(crate::favorites::button(s, k));
     }
     if !trailing.is_empty() {
         toolbar = toolbar.trailing(

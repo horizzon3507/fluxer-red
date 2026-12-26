@@ -1053,13 +1053,21 @@ mod tests {
         assert!(!rt.state.favorites.open);
         press(&mut rt, "rail-favorites");
         assert_eq!(open(&rt).as_deref(), Some("102"));
-        press(&mut rt, "favorites-button");
-        assert!(rt.state.favorites.open);
-        rt.update(|s, _| {
-            s.favorites.close();
-        });
         press(&mut rt, "unstar-channel");
         assert!(rt.find("favorites-welcome").is_some());
+    }
+
+    #[test]
+    fn saved_messages_stay_accessible_from_a_favorite_channel() {
+        let mut rt = at_home();
+        press(&mut rt, "community-10");
+        press(&mut rt, "channel-102");
+        press(&mut rt, "star-channel");
+        press(&mut rt, "rail-favorites");
+        press(&mut rt, "favorites-button");
+        assert!(rt.state.favorites.open);
+        assert!(rt.state.home.stars.active);
+        assert_eq!(open(&rt).as_deref(), Some("102"));
     }
 
     #[test]
