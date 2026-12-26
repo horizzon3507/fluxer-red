@@ -7,7 +7,7 @@ use rune_kit::{
     Button, ButtonVariant, Dialog, IconButton, IconButtonVariant, Kit, Popover, TextArea,
 };
 
-use super::{FIELD, Refusal, menu_key, problem, refusal, status, why};
+use super::{FIELD, Refusal, problem, refusal, status, why};
 use crate::{app::State, avatars, chat::Loaded, message, service::Write, session::Session};
 
 static REMOVE: rune::Icon = rune::Icon {
@@ -591,7 +591,8 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
         State::close_picker,
     );
     Popover::new(PICKER)
-        .anchor_key(format!("{}-trigger", menu_key(&message.id)))
+        .anchor_key(format!("more-{}", message.id))
+        .placement(rune_kit::Placement::BottomEnd)
         .label("Reagir")
         .width(width)
         .padding(0.0)
@@ -893,6 +894,8 @@ pub fn emoji_panel(
         );
     }
     let body = col()
+        .shrink()
+        .min_h(0.)
         .w(width)
         .radius(12.)
         .clip_rounded(12.)
@@ -912,22 +915,30 @@ pub fn emoji_panel(
             ),
         )
         .child(
-            row().w_full().child(rail).child(
-                col()
-                    .w(grid_w + 16.)
-                    .child(
-                        col()
-                            .key("emoji-scroll")
-                            .w_full()
-                            .h((max_height - 120.).clamp(96., 570.))
-                            .scroll(ScrollSpec::default())
-                            .fill(grid)
-                            .px(8.)
-                            .py(12.)
-                            .child(sections),
-                    )
-                    .child(inspector),
-            ),
+            row()
+                .w_full()
+                .shrink()
+                .min_h(0.)
+                .child(rail.scroll(ScrollSpec::default()))
+                .child(
+                    col()
+                        .w(grid_w + 16.)
+                        .min_h(0.)
+                        .child(
+                            col()
+                                .key("emoji-scroll")
+                                .shrink()
+                                .min_h(0.)
+                                .w_full()
+                                .h((max_height - 120.).clamp(96., 570.))
+                                .scroll(ScrollSpec::default())
+                                .fill(grid)
+                                .px(8.)
+                                .py(12.)
+                                .child(sections),
+                        )
+                        .child(inspector),
+                ),
         );
 
     (width, body)
