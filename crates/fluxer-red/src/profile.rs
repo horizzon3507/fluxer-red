@@ -744,6 +744,11 @@ mod tests {
     #[test]
     fn opening_a_profile_from_a_message_author_and_account_footer() {
         let mut rt = scene("chat");
+        rt.update(|_, tx| {
+            tx.instant();
+            tx.scroll_center("author");
+        });
+        rt.frame(1.0 / 60.0);
         press(&mut rt, "author");
         assert!(rt.state.profile.is_some());
         assert!(rt.find("profile-body").is_some());

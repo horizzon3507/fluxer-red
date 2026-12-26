@@ -734,10 +734,11 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
     out = out.children(attach::view(compose, s.desk.over, k));
     out = out.children(crate::autocomplete::view(s, k));
     let ready = compose.is_ready();
+    let name = name.replacen("# ", "#", 1);
     let field = TextArea::new(&compose.text)
         .plain()
-        .label(format!("Mensagem para {name}"))
-        .placeholder(format!("Mensagem para {name}"))
+        .label(format!("Enviar mensagem para {name}"))
+        .placeholder(format!("Enviar mensagem para {name}"))
         .width(None)
         .auto_grow(1, 8)
         .on_edit_opt(|s: &mut State| s.compose().map(|c| &mut c.text))
@@ -767,12 +768,12 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
                 .key("composer")
                 .w_full()
                 .min_h(58.)
-                .px(12.)
+                .px(18.)
                 .py(8.)
                 .radius(10.)
                 .fill(k.c.layer_01)
                 .border(1., k.c.border_muted)
-                .gap(8.0)
+                .gap(12.0)
                 .items_center()
                 .children(clip)
                 .child(col().grow(1.0).min_w(0.0).child(field))
@@ -953,7 +954,7 @@ pub fn actions(s: &State, message: &Message, k: &Kit) -> El {
 
 /// The open actions and the question before a message is deleted, over everything else.
 pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
-    if s.desk.emoji_menu && s.can_write() {
+    if s.desk.emoji_menu && (s.can_write() || s.compose_ref().is_some_and(|c| c.edit.is_some())) {
         let mut menu = Menu::new("compose-emojis")
             .open(true)
             .on_close(|s: &mut State| s.desk.emoji_menu = false);
@@ -979,6 +980,7 @@ pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
         let id = || message.id.clone();
         let reacted = id();
         let mut menu = Menu::new(menu_key(&message.id))
+            .placement(rune_kit::Placement::Left)
             .open(true)
             .on_close(|s: &mut State| s.desk.menu = None);
         if s.can_write() {

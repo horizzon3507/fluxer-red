@@ -186,8 +186,8 @@ fn build(
 
     // The room between messages, and between the parts of one.
     let (above, inside) = match (s.prefs.now.density, goes_on) {
-        (Density::Cozy, false) => (16.0, 1.0),
-        (Density::Cozy, true) => (2.0, 1.0),
+        (Density::Cozy, false) => (24.0, 1.0),
+        (Density::Cozy, true) => (6.0, 1.0),
         (Density::Compact, false) => (6.0, 1.0),
         (Density::Compact, true) => (0.0, 1.0),
     };
@@ -241,7 +241,14 @@ fn build(
         );
     }
     let blocks = message.blocks.iter().enumerate();
-    words = words.children(blocks.map(|(i, b)| block(s, message, b, k).key(format!("block-{i}"))));
+    words = words.children(blocks.map(|(i, b)| {
+        let body = block(s, message, b, k).key(format!("block-{i}"));
+        if i > 0 && b.kind == BlockKind::Text {
+            col().pt(5.).child(body)
+        } else {
+            body
+        }
+    }));
     for file in &message.files {
         words = words.child(pictures::view(s, message, file, k));
     }
@@ -504,7 +511,7 @@ fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit) -> El {
     let only_emojis = runs.iter().all(|run| {
         run.kind == RunKind::Emoji || (run.kind == RunKind::Plain && run.text.trim().is_empty())
     });
-    let size = if only_emojis { 28.0 } else { 20.0 };
+    let size = if only_emojis { 44.0 } else { 22.0 };
     let lines = split_run_lines(runs);
     if lines.len() == 1 {
         return emoji_line(s, message, &lines[0], size, revealed, 0, k);
@@ -600,13 +607,56 @@ fn emoji_line(
         .children(parts)
 }
 
+fn styled_text(words: &str, mut style: Span, k: &Kit, spans: &mut Vec<Span>) {
+    let offset = style.start;
+
+    for (i, cluster) in rune_unicode::grapheme_indices(words) {
+        if cluster.contains('\u{fe0f}')
+            || (!cluster.contains('\u{fe0e}')
+                && cluster
+                    .chars()
+                    .any(|c| rune_unicode::lookup(c).is_emoji_presentation()))
+        {
+            let start = offset + i as u32;
+            let end = start + cluster.len() as u32;
+            if style.start < start {
+                spans.push(Span {
+                    end: start,
+                    ..style.clone()
+                });
+            }
+            spans.push(
+                Span {
+                    start,
+                    end,
+                    ..style.clone()
+                }
+                .size(k.text_size(22.)),
+            );
+            style.start = end;
+        }
+    }
+    if style.start < style.end {
+        spans.push(style);
+    }
+}
+
 fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) -> El {
     if runs
         .iter()
         .all(|run| run.kind == RunKind::Plain && run.style == 0)
     {
         let words: String = runs.iter().map(|run| run.text.as_str()).collect();
-        let el = text(words).color(k.c.text_base).wrap().selectable(true);
+        let el = if words.is_ascii() {
+            text(words)
+        } else {
+            let mut spans = vec![];
+            styled_text(&words, Span::new(0, words.len()), k, &mut spans);
+            rich(words, spans)
+        }
+        .color(k.c.text_base)
+        .wrap()
+        .selectable(true);
         return if full { el.w_full() } else { el };
     }
     let revealed = is_revealed(s, message);
@@ -682,7 +732,7 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
             }
             RunKind::Link => {
                 style = style.color(k.c.text_accent);
-                style.underline = Some(k.c.text_accent);
+
                 let press = Press::Open(&run.target).write();
                 let link = Link::new(range, press).href(run.target.as_str());
                 // A name can say one address and go to another.
@@ -693,11 +743,23 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
                 });
             }
             RunKind::User | RunKind::Role | RunKind::Everyone | RunKind::Channel => {
-                style = style.color(k.c.text_accent).weight(500.0);
+                let accent = if k.dark {
+                    k.c.text_accent
+                } else {
+                    rune::Color::srgb(0x0088bb)
+                };
+                style = style
+                    .color(accent)
+                    .weight(600.0)
+                    .bg(k.c.text_accent.alpha(0.18), 3.);
                 if place.is_some_and(|(_, channel)| home::can_open(channel)) {
                     links.push(Link::new(range, Press::GoTo(&run.target).write()));
                 }
             }
+        }
+        if matches!(run.kind, RunKind::Plain | RunKind::Emoji) && !run.is(Run::CODE) {
+            styled_text(&run.text, style, k, &mut spans);
+            continue;
         }
         spans.push(style);
     }
