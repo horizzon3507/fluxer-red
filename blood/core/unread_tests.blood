@@ -197,3 +197,13 @@ test "only direct changes to a friend's presence refresh the directory" {
     assert gone == .Event
     assert g.reads.relationships.len() == 1
 }
+
+test "leaving the last shared group drops a non-friend's cached presence" {
+    let g = start(READ)?
+    let _ = event(mut g, "CHANNEL_CREATE", "{\"id\":\"201\",\"type\":3,\"recipients\":[{\"id\":\"3\"}]}")?
+    let _ = event(mut g, "PRESENCE_UPDATE", "{\"user\":{\"id\":\"3\"},\"status\":\"online\"}")?
+    assert (g.reads.group_status.lookup("3") ?? "") == "online"
+    let _ = event(mut g, "CHANNEL_RECIPIENT_REMOVE", "{\"channel_id\":\"201\",\"user\":{\"id\":\"3\"}}")?
+    let _ = event(mut g, "RELATIONSHIP_ADD", "{\"id\":\"3\",\"type\":1}")?
+    assert g.reads.relationships[0].status == ""
+}
