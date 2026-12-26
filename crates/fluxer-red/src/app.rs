@@ -525,6 +525,23 @@ pub fn spec() -> AppSpec<State> {
                 s.chat = Some(sample_chat(chat::samples()));
                 people::sample(s, true);
             }),
+            ("profile-full", |s| {
+                let mut d = directory();
+                d.communities[0].name = "Estúdio Aurora".into();
+                d.communities[0].icon.clear();
+                let luna = &mut d.relationships[0];
+                luna.id = profile::LUNA.into();
+                luna.user.id = luna.id.clone();
+                luna.user.name = "Luna".into();
+                luna.user.avatar.clear();
+                d.direct[1].people[0] = luna.user.clone();
+                signed_in(s, "Rafa", true, Link::Live(d));
+                s.home.open(Some("10".into()), "102".into());
+                s.desk.open("102");
+                s.chat = Some(sample_chat(chat::samples()));
+                people::sample(s, false);
+                profile::sample_full(s);
+            }),
             ("profile", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
