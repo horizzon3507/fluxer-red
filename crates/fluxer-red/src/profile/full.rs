@@ -61,6 +61,7 @@ pub(super) fn panel(
         let mut tabs = if tight { col() } else { row() };
         tabs = tabs
             .role("tablist")
+            .focus_group()
             .label("Perfil")
             .child(tab(
                 "profile-overview",
