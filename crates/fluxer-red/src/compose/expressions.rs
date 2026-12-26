@@ -334,10 +334,21 @@ pub fn overlay(s: &State, k: &Kit, w: f32, h: f32, layer: &mut Vec<El>) {
         gif_grid(s, k, width, height - 108.)
     };
     let panel = col().w(width).h(height).child(header).child(content);
+    let mut theme = k.clone();
+    theme.metrics.popover = Some(rune_kit::PopoverMetrics {
+        border_color: Some(k.c.text_base.alpha(0.07)),
+        ..rune_kit::PopoverMetrics::kit(k)
+    });
     Popover::new("expressions")
+        .shadows(vec![rune::Shadow {
+            y: 6.,
+            blur: 24.,
+            color: Color::BLACK.alpha(if k.dark { 0.35 } else { 0.16 }),
+            ..Default::default()
+        }])
         .anchor_key("composer")
         .placement(Placement::TopEnd)
-        .gutter(0.)
+        .gutter(-3.)
         .padding(0.)
         .width(width + 2.)
         .max_width(width + 2.)
@@ -350,7 +361,7 @@ pub fn overlay(s: &State, k: &Kit, w: f32, h: f32, layer: &mut Vec<El>) {
         .focus_return_key(FIELD)
         .on_close(|s: &mut State| s.desk.expressions.close())
         .child(panel)
-        .build_overlay(k, layer);
+        .build_overlay(&theme, layer);
 }
 
 fn visible_gifs(p: &Picker) -> Vec<&Gif> {
@@ -369,7 +380,11 @@ fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
         .h(height)
         .padding(12.)
         .gap(8.)
-        .fill(if k.dark { k.c.bg_deep } else { k.c.layer_03 })
+        .fill(if k.dark {
+            k.c.bg_deep
+        } else {
+            Color::srgb(0xfbfbfc)
+        })
         .scroll(ScrollSpec::default());
     let items = visible_gifs(p);
     if items.is_empty() {
@@ -398,7 +413,7 @@ fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
                 .h(size * 0.48)
                 .key(format!("gif-{}", i * 2 + j))
                 .fill(k.c.layer_01)
-                .border(1., k.c.border_muted);
+                .border(1., k.c.text_base.alpha(0.15));
             let asset = Asset::Gif(gif.preview.clone());
             let img = s.avatars.get(&asset);
             if !gif.preview.is_empty() {
@@ -417,8 +432,11 @@ fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
                         .child(icon(&glyphs::STAR, 20.).color(color));
                 }
                 GifAction::Browse(page) => {
-                    caption = caption
-                        .fill(Color::srgb(if k.dark { 0x000000 } else { 0xffffff }).alpha(0.68));
+                    caption =
+                        caption.fill(
+                            Color::srgb(if k.dark { 0x000000 } else { 0xffffff })
+                                .alpha(if k.dark { 0.68 } else { 0.56 }),
+                        );
                     if *page == GifPage::Trending {
                         caption = caption.child(icon(&glyphs::TREND_UP, 20.).color(color));
                     }
@@ -465,7 +483,9 @@ fn sticker_image(s: &State, v: &Sticker, size: f32, k: &Kit) -> El {
 
 fn sticker_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
     let p = &s.desk.expressions;
+    let surface = Color::srgb(if k.dark { 0x0c0b0e } else { 0xfbfbfc });
     let mut rail = col()
+        .fill(surface)
         .w(46.)
         .h(height)
         .items_center()
@@ -558,7 +578,7 @@ fn sticker_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
                 .color(k.c.text_muted),
         );
     }
-    let mut inspector = row().h(48.).px(16.).gap(8.).items_center();
+    let mut inspector = row().fill(surface).h(48.).px(16.).gap(8.).items_center();
     if let Some(v) = &p.selected {
         inspector = inspector.child(sticker_image(s, v, 32., k)).child(
             text(v.name.clone())
