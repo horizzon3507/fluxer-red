@@ -354,7 +354,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::search::overlay(s, &k, &mut layer);
         crate::favorites::overlay(s, &k, &mut layer);
         settings::overlay(s, &k, cx, &mut layer);
-        profile::overlays(s, &k, &mut layer);
+        profile::overlays(s, &k, cx, &mut layer);
         social::overlays(s, &k, &mut layer);
         return rune_kit::root(page, layer);
     }
