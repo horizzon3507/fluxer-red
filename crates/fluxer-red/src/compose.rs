@@ -735,8 +735,9 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
     } else {
         "Enviar"
     };
-    out = out.children(attach::view(compose, s.desk.over, k));
-    out = out.children(crate::autocomplete::view(s, k));
+    let suggestions = crate::autocomplete::view(s, k);
+    out = out.children(attach::view(compose, s.desk.over, suggestions.is_none(), k));
+    out = out.children(suggestions);
     let ready = compose.is_ready();
     let field = TextArea::new(&compose.text)
         .plain()

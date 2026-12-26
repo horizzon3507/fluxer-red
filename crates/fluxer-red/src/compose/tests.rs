@@ -973,3 +973,16 @@ fn composer_emoji_inserts_into_the_draft() {
     assert_eq!(field(&rt), "😂");
     assert!(rt.find("send").is_some());
 }
+
+#[test]
+fn suggestions_share_space_with_attached_cards_at_minimum_height() {
+    let mut rt = start("chat-attaching");
+    write(&mut rt, " :a");
+    assert!(rt.find("autocomplete").is_some());
+    assert!(rt.find("chips").is_none());
+    for control in [FIELD, "send"] {
+        assert!((0.0..480.).contains(&rt.find(control).unwrap().1));
+    }
+    key(&mut rt, Key::Escape, false);
+    assert!(rt.find("chips").is_some());
+}

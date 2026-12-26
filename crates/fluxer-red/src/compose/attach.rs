@@ -213,10 +213,10 @@ pub fn button(k: &Kit) -> El {
 }
 
 /// The files that go with the next message, and why others don't.
-pub fn view(compose: &Compose, over: bool, k: &Kit) -> Option<El> {
+pub fn view(compose: &Compose, over: bool, show_cards: bool, k: &Kit) -> Option<El> {
     let mut out = col().key("attached").w_full().gap(6.0);
     let mut any = false;
-    if compose.edit.is_none() && !compose.files.is_empty() {
+    if show_cards && compose.edit.is_none() && !compose.files.is_empty() {
         any = true;
         let mut chips = row()
             .key("chips")
