@@ -109,15 +109,7 @@ pub fn view(
     let window = cx.window_width();
     let mut sidebar = s.home.pane;
     let mut members = s.people.pane;
-    // Keep both lists usable on smaller desktops without overwriting saved widths.
-    if window < sidebar.default_width() + members.default_width() + PAGE_MIN {
-        if sidebar.width() == sidebar.default_width() {
-            sidebar.set_width(300.);
-        }
-        if members.width() == members.default_width() {
-            members.set_width(240.);
-        }
-    }
+    fit_panes(window, &mut sidebar, &mut members);
     let width = window - sidebar.shown_width();
     let title = channel.map_or_else(
         || place_name(community).to_owned(),
@@ -247,6 +239,20 @@ pub fn view(
             "Mudar a largura da lista de pessoas",
         )
         .build(k)
+        .chain_on_layout_tx(|s: &mut State, [_, _, width, _], _| {
+            fit_panes(width, &mut s.home.pane, &mut s.people.pane);
+        })
+}
+
+// Use the same dimensions in the first frame and in SplitView's subsequent input handlers.
+fn fit_panes(width: f32, sidebar: &mut PaneState, members: &mut PaneState) {
+    let compact = width < sidebar.default_width() + members.default_width() + PAGE_MIN;
+    for (pane, small) in [(sidebar, 300.), (members, 240.)] {
+        let default = pane.default_width();
+        if !pane.is_resizing() && (pane.width() == default || pane.width() == small) {
+            pane.set_width(if compact { small } else { default });
+        }
+    }
 }
 
 fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> El {

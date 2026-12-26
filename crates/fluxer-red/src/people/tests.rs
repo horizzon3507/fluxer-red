@@ -180,6 +180,9 @@ fn the_button_shows_the_list_at_every_width() {
     ] {
         let mut rt = start("chat", width);
         press(&mut rt, "people-toggle");
+        if width == 800. {
+            assert_eq!(rt.state.people.pane.width(), 240.);
+        }
         assert!(rt.find("people").is_some(), "{width}");
         assert_eq!(rt.find("messages").is_some(), width >= 800.0, "{width}");
     }
