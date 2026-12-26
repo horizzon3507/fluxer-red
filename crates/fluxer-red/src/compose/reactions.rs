@@ -156,7 +156,7 @@ impl State {
         self.desk.reactions.hovered = None;
         self.desk.reactions.collapsed.clear();
         self.desk.reactions.picker = Some(id.to_owned());
-        tx.focus(choice_key(0), true);
+        tx.focus(SEARCH_FIELD, false);
     }
 
     pub(super) fn close_picker(&mut self) {
@@ -525,7 +525,13 @@ fn chip(s: &State, message: &Message, reaction: &Reaction, k: &Kit) -> El {
     };
     let key = format!("reaction-{}-{}{}", message.id, reaction.name, reaction.id);
     let id = message.id.clone();
-    let (fill, border, color) = if reaction.mine {
+    let (fill, border, color) = if reaction.mine && !k.dark {
+        (
+            rune::Color::srgb(0xe5e4f8),
+            rune::Color::srgb(0x9b98ec),
+            rune::Color::srgb(0x413cdd),
+        )
+    } else if reaction.mine {
         (k.c.bg_accent.alpha(0.22), k.c.bg_accent, k.c.text_base)
     } else {
         (k.c.page, k.c.border_muted, k.c.text_muted)

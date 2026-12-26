@@ -64,7 +64,8 @@ priv fn ids(list: Vec<Channel>) -> str {
 
 test "channels come in the order the app shows them" {
     let g = new_gateway()
-    assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"guilds\":[{\"id\":\"1\",\"channels\":[{\"id\":\"20\",\"type\":4,\"position\":1},{\"id\":\"21\",\"type\":2,\"parent_id\":\"20\",\"position\":0},{\"id\":\"22\",\"type\":0,\"parent_id\":\"20\",\"position\":1},{\"id\":\"9\",\"type\":0,\"position\":5},{\"id\":\"10\",\"type\":5,\"position\":5},{\"id\":\"23\",\"type\":0,\"parent_id\":\"99\",\"position\":6},{\"id\":\"24\",\"type\":13}]}]}}", 0)? == .Ready
+    assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"guilds\":[{\"id\":\"1\",\"channels\":[{\"id\":\"20\",\"type\":4,\"position\":1},{\"id\":\"21\",\"type\":2,\"parent_id\":\"20\",\"position\":0},{\"id\":\"22\",\"type\":0,\"parent_id\":\"20\",\"position\":1},{\"id\":\"9\",\"type\":0,\"position\":5,\"topic\":\" Avisos \"},{\"id\":\"10\",\"type\":5,\"position\":5},{\"id\":\"23\",\"type\":0,\"parent_id\":\"99\",\"position\":6},{\"id\":\"24\",\"type\":13}]}]}}", 0)? == .Ready
+    assert arranged(g.directory, g.reads).communities[0].channels[0].topic == "Avisos"
     assert ids(arranged(g.directory, g.reads).communities[0].channels) == "9 10 23 20 22 21 "
     assert receive(mut g, b"{\"op\":0,\"s\":2,\"t\":\"CHANNEL_UPDATE_BULK\",\"d\":{\"guild_id\":\"1\",\"channels\":[{\"id\":\"9\",\"type\":0,\"position\":7}]}}", 0)? == .Directory
     assert receive(mut g, b"{\"op\":0,\"s\":3,\"t\":\"CHANNEL_DELETE\",\"d\":{\"id\":\"20\",\"guild_id\":\"1\"}}", 0)? == .Directory

@@ -22,6 +22,7 @@ pub(crate) struct State {
     reactors: HashMap<(String, String, String), Vec<String>>,
     /// Pinned message IDs per channel, newest pinned first.
     pins: HashMap<String, Vec<String>>,
+    dismissed: std::collections::HashSet<String>,
     saved: Vec<(String, String)>,
     made: u64,
     /// How many times pages were asked for.
@@ -29,6 +30,77 @@ pub(crate) struct State {
 }
 
 impl State {
+    pub fn bulk(&self, body: &Value) -> (u16, Value) {
+        let Some(requests) = body["requests"].as_array().filter(|a| a.len() <= 5) else {
+            return crate::not_found();
+        };
+        let mut channels = Vec::new();
+        for request in requests {
+            let id = request["channel_id"].as_str().unwrap_or_default();
+            let limit = request["limit"].as_u64().unwrap_or_default() as usize;
+            let list = self.channels.get(id).map_or(&[][..], Vec::as_slice);
+            let start = list
+                .iter()
+                .position(|m| m["id"] == request["after"])
+                .map_or_else(|| list.len().saturating_sub(limit), |i| i + 1);
+            channels.push(json!({"channel_id":id,"messages":list[start..].iter().take(limit).rev().collect::<Vec<_>>()}));
+        }
+        (200, json!({"channels":channels}))
+    }
+
+    pub fn mentions(
+        &mut self,
+        method: &Method,
+        rest: &[&str],
+        body: &Value,
+        query: &str,
+    ) -> (u16, Value) {
+        match (method, rest) {
+            (Method::Delete, [id]) => {
+                self.dismissed.insert(id.to_string());
+            }
+            (Method::Post, ["read"]) => {
+                let Some(ids) = body["message_ids"].as_array() else {
+                    return crate::not_found();
+                };
+                if ids.len() > 100 {
+                    return (400, json!({}));
+                }
+                self.dismissed
+                    .extend(ids.iter().filter_map(Value::as_str).map(String::from));
+            }
+            (Method::Get, []) => {
+                let before = query
+                    .split('&')
+                    .find_map(|q| q.strip_prefix("before="))
+                    .and_then(|id| id.parse().ok())
+                    .unwrap_or(u64::MAX);
+                let number = |m: &Value| m["id"].as_str().unwrap().parse::<u64>().unwrap();
+                let mut hits: Vec<_> = self
+                    .channels
+                    .values()
+                    .flatten()
+                    .filter(|m| {
+                        number(m) < before
+                            && !self.dismissed.contains(m["id"].as_str().unwrap())
+                            && (m["mentions"]
+                                .as_array()
+                                .is_some_and(|p| p.iter().any(|u| u["id"] == "1"))
+                                || (query.contains("everyone=true")
+                                    && m["content"]
+                                        .as_str()
+                                        .is_some_and(|s| s.contains("@everyone"))))
+                    })
+                    .collect();
+                hits.sort_by_key(|m| std::cmp::Reverse(number(m)));
+                hits.truncate(50);
+                return (200, json!(hits));
+            }
+            _ => return crate::not_found(),
+        }
+        (204, Value::Null)
+    }
+
     pub fn favorites(
         &mut self,
         method: &Method,
@@ -78,7 +150,7 @@ impl State {
             return crate::not_found();
         };
         let query = body["content"].as_str().unwrap_or_default().to_lowercase();
-        let matches: Vec<_> = self
+        let mut matches: Vec<_> = self
             .channels
             .get(channel)
             .into_iter()
@@ -92,6 +164,9 @@ impl State {
                     .contains(&query)
             })
             .collect();
+        if body["sort_order"] == "asc" {
+            matches.reverse();
+        }
         let page = body["page"].as_u64().unwrap_or(1).clamp(1, 400) as usize;
         let limit = body["hits_per_page"].as_u64().unwrap_or(25).clamp(1, 25) as usize;
         let messages: Vec<_> = matches

@@ -87,6 +87,10 @@ impl People {
         self.pane.set_open(mode == Mode::Beside);
     }
 
+    pub fn members_for(&self, channel: &str) -> Option<&Members> {
+        self.list.as_ref().filter(|list| list.channel == channel)
+    }
+
     pub fn rows(&self) -> &[MemberRow] {
         self.list.as_ref().map_or(&[], |list| &list.rows)
     }
@@ -431,6 +435,23 @@ fn heading(name: &str, count: Option<u64>, k: &Kit) -> El {
         )
 }
 
+pub fn presence_badge(status: &str, fill: rune::Color, bg: rune::Color) -> El {
+    row()
+        .size(16., 16.)
+        .radius(8.)
+        .fill(fill)
+        .border(2., bg)
+        .center()
+        .children(match status {
+            "idle" => Some(row().size(9., 9.).radius(5.).fill(bg).absolute(-1., -1.)),
+            "dnd" => Some(row().size(8., 2.).radius(1.).fill(bg)),
+            "offline" => Some(row().size(6., 6.).radius(3.).fill(bg)),
+            _ => None,
+        })
+        .pin(None, None, Some(-2.), Some(-2.))
+        .a11y_hidden()
+}
+
 fn person(
     s: &State,
     id: &str,
@@ -441,9 +462,9 @@ fn person(
     k: &Kit,
 ) -> El {
     let (word, fill) = match status {
-        Some("online") => ("online", k.c.success.icon),
+        Some("online") => ("online", crate::theme::online(k)),
         Some("idle") => ("ausente", rune::Color::srgb(0xffb000)),
-        Some("dnd") => ("não perturbe", k.c.danger.icon),
+        Some("dnd") => ("não perturbe", crate::theme::badge_red()),
         _ => ("offline", k.c.text_muted),
     };
     let away = status == Some("offline");
@@ -469,27 +490,11 @@ fn person(
     };
     let face = avatars::face(s, asset, name, 32., k);
     let face = if status.is_some() && !away {
-        face.child(
-            row()
-                .size(16., 16.)
-                .radius(8.)
-                .fill(fill)
-                .border(2., k.c.bg_base)
-                .center()
-                .children(match status {
-                    Some("idle") => Some(
-                        row()
-                            .size(9., 9.)
-                            .radius(5.)
-                            .fill(k.c.bg_base)
-                            .absolute(-1., -1.),
-                    ),
-                    Some("dnd") => Some(row().size(8., 2.).radius(1.).fill(k.c.bg_base)),
-                    _ => None,
-                })
-                .pin(None, None, Some(-2.), Some(-2.))
-                .a11y_hidden(),
-        )
+        face.child(presence_badge(
+            status.unwrap_or_default(),
+            fill,
+            k.c.bg_base,
+        ))
     } else {
         face
     };
@@ -505,6 +510,10 @@ fn person(
         .label(status.map_or_else(|| name.to_owned(), |_| format!("{name}, {word}")))
         .focusable(true)
         .focus_ring(2.0, -2.0, k.c.border_focus)
+        .on_secondary_press({
+            let person = seed.clone();
+            move |s: &mut State, _, _| s.profile_menu(person.clone())
+        })
         .on_press(move |s: &mut State, _: &mut Tx| s.open_profile(seed.clone()))
         .child(face);
     line.child(

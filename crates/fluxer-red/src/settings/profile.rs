@@ -2,16 +2,16 @@
 
 use fluxer_red_net::{Change, CustomStatus, NetError, Own, Rules, Volume};
 use jiff::Timestamp;
-use rune::{Color, El, TextEdit, Tx, col, row};
+use rune::{Color, El, TextEdit, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, Field, Kit, Select, SelectAppearance, SelectOption, SelectState,
     TextArea, TextInput,
 };
 
-use crate::{app::State, compose, session::Session};
+use crate::{app::State, avatars, compose, session::Session};
 
 use super::{
-    choice, field, hint,
+    divider, field, heading, hint,
     loudness::{self, Picker},
 };
 
@@ -61,6 +61,7 @@ pub struct Form {
     /// The community of the nickname on the screen.
     pub place: Option<String>,
     pub places: SelectState,
+    profile_types: SelectState,
     pub loudness: Picker,
     /// The status just chosen, until the server says it.
     status: Option<String>,
@@ -258,7 +259,7 @@ impl State {
 
 pub fn status_name(status: &str) -> &'static str {
     match status {
-        "idle" => "Ausente",
+        "idle" => "Inativo",
         "dnd" => "Não perturbe",
         "invisible" => "Invisível",
         _ => "Online",
@@ -270,19 +271,216 @@ pub fn status_dot(status: &str, k: &Kit) -> El {
     let filled = |color: Color| dot.fill(color);
     match status {
         "idle" => filled(k.c.warning.icon),
-        "dnd" => filled(k.c.danger.icon),
+        "dnd" => filled(crate::theme::badge_red()),
         "invisible" | "offline" => row()
             .w(8.0)
             .h(8.0)
             .radius(4.0)
             .shrink_by(0.0)
             .border(1.5, k.c.text_muted),
-        _ => filled(k.c.success.icon),
+        _ => filled(crate::theme::online(k)),
     }
     .a11y_hidden()
 }
 
-pub fn page(s: &State, k: &Kit) -> El {
+fn status_options(current: &str, k: &Kit) -> El {
+    let mut options = col().w_full().gap(6.);
+    for (i, pair) in STATUSES.chunks(2).enumerate() {
+        let mut line = row().w_full().gap(6.);
+        for (j, &status) in pair.iter().enumerate() {
+            let active = current == status;
+            let name = status_name(status);
+            let item = row()
+                .key(format!("status-{}", 2 * i + j))
+                .grow(1.)
+                .min_w(0.)
+                .px(10.)
+                .py(7.)
+                .items_center()
+                .gap(8.)
+                .radius(8.)
+                .focus_ring(2., -2., k.c.border_focus)
+                .border(
+                    1.,
+                    if active {
+                        k.c.bg_accent
+                    } else {
+                        k.c.border_base
+                    },
+                )
+                .fill(if active { k.c.layer_03 } else { k.c.layer_01 })
+                .hover(k.c.layer_02)
+                .child(status_dot(status, k))
+                .child(
+                    text(name)
+                        .font(k.ty.ui)
+                        .color(k.c.text_base)
+                        .grow(1.)
+                        .min_w(0.)
+                        .wrap(),
+                );
+            line = line.child(
+                rune_kit::headless::Button::new(item)
+                    .label(name)
+                    .pressed(active)
+                    .on_press(move |s: &mut State, _: &mut Tx| s.set_status(status))
+                    .build(),
+            );
+        }
+        options = options.child(line);
+    }
+    options
+}
+
+fn identity(s: &State, size: f32, k: &Kit) -> (El, String) {
+    let (asset, name) = match &s.session {
+        Session::SignedIn { account, .. } => (
+            avatars::account_asset(&account.user),
+            account.user.display_name(),
+        ),
+        _ => (None, "Perfil"),
+    };
+    (avatars::face(s, asset, name, size, k), name.to_owned())
+}
+
+pub fn shortcut(s: &State, active: bool, k: &Kit) -> El {
+    let (face, name) = identity(s, 40., k);
+    let mut button = row()
+        .key(format!("settings-tabs-{}", super::Tab::Profile as usize))
+        .w_full()
+        .padding(7.)
+        .gap(10.)
+        .items_center()
+        .radius(8.)
+        .focus_ring(2., -2., k.c.border_focus)
+        .child(
+            face.child(status_dot(s.status().unwrap_or("online"), k).pin(
+                None,
+                None,
+                Some(0.),
+                Some(0.),
+            )),
+        )
+        .child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .child(
+                    text(name)
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
+                        .truncate(),
+                )
+                .child(
+                    row()
+                        .items_center()
+                        .gap(4.)
+                        .child(rune::icon(&crate::profile::PENCIL, 12.).color(k.c.text_muted))
+                        .child(
+                            text("Editar seu perfil")
+                                .font(k.ty.small_medium)
+                                .color(k.c.text_base),
+                        ),
+                ),
+        );
+    if active {
+        button = button.fill(k.c.layer_03);
+    }
+    col().w_full().pb(12.).child(
+        rune_kit::headless::Button::new(button.hover(k.c.layer_03))
+            .label("Editar seu perfil")
+            .pressed(active)
+            .on_press(|s: &mut State, _: &mut Tx| s.open_tab(super::Tab::Profile))
+            .build(),
+    )
+}
+
+pub fn message_preview(s: &State, k: &Kit) -> El {
+    let now = Timestamp::now();
+    let compact = s.prefs.now.density == crate::prefs::Density::Compact;
+    let group = |when: Timestamp, lines: &[&str]| {
+        let (face, name) = identity(s, 40., k);
+        let time = when.to_zoned_datetime(s.zone.clone());
+        let mut messages = col()
+            .min_w(0.)
+            .grow(1.)
+            .gap(if compact { 1. } else { 6. })
+            .child(
+                row()
+                    .items_center()
+                    .gap(6.)
+                    .child(
+                        text(name)
+                            .font(k.ty.body_medium)
+                            .color(k.c.text_base)
+                            .min_w(0.)
+                            .truncate(),
+                    )
+                    .child(
+                        text(format!("Hoje às {:02}:{:02}", time.hour(), time.minute()))
+                            .font(k.ty.small)
+                            .color(k.c.text_faint)
+                            .shrink_by(0.),
+                    ),
+            );
+        for words in lines {
+            messages = messages.child(
+                text((*words).to_owned())
+                    .font(k.ty.body)
+                    .color(k.c.text_base)
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        row()
+            .w_full()
+            .shrink_by(0.)
+            .gap(12.)
+            .items_start()
+            .child(face)
+            .child(messages)
+    };
+    let bg = k.c.surface_weak;
+    col()
+        .w_full()
+        .h(176.)
+        .px(20.)
+        .pt(8.)
+        .gap(20.)
+        .radius(6.)
+        .clip_rounded(6.)
+        .border(1., k.c.border_base)
+        .fill(bg)
+        .child(group(
+            now,
+            &[
+                "É assim que as mensagens aparecem",
+                "Com diferentes modos de exibição disponíveis",
+                "Personalize o espaçamento e o tamanho",
+            ],
+        ))
+        .child(group(
+            now + jiff::SignedDuration::from_secs(600),
+            &["Esperando você…"],
+        ))
+        .child(
+            row()
+                .pin(Some(0.), None, Some(0.), Some(0.))
+                .h(36.)
+                .gradient(bg.alpha(0.), bg),
+        )
+}
+
+fn preview(s: &State, own: &Own, k: &Kit) -> El {
+    let form = &s.settings.form;
+    let name = match form.name.words() {
+        "" => own.username.as_str(),
+        name => name,
+    };
+    crate::profile::settings_preview(s, name, form.bio.words(), form.pronouns.words(), k)
+}
+
+pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
     let Some(own) = &s.own else {
         return waiting(k);
     };
@@ -296,39 +494,20 @@ pub fn page(s: &State, k: &Kit) -> El {
                 .label(label)
                 .control(
                     TextInput::new(&draft.edit)
+                        .height(44.)
                         .label(label)
                         .width(None)
                         .max_len(limit)
                         .on_edit(edit)
                         .on_submit(|s: &mut State, _: &mut Tx| s.save_profile())
                         .build(k)
-                        .key(key),
+                        .key(key)
+                        .border(1., k.c.border_base),
                 )
                 .build(k)
         };
-    col()
-        .w_full()
-        .gap(18.0)
-        .child(field(
-            "Status",
-            choice(
-                "status",
-                "Status",
-                &STATUSES,
-                now.copied().unwrap_or("online"),
-                status_name,
-                |s, status, _| s.set_status(status),
-                k,
-            ),
-            k,
-        ))
-        .child(line(
-            "custom",
-            "Mensagem de status",
-            &form.custom,
-            CUSTOM_LIMIT,
-            |s| &mut s.settings.form.custom.edit,
-        ))
+    let fields = col()
+        .gap(20.0)
         .child(line(
             "display-name",
             "Nome de exibição",
@@ -345,25 +524,91 @@ pub fn page(s: &State, k: &Kit) -> El {
         ))
         .child(
             Field::new()
-                .label("Sobre você")
+                .label("Biografia")
                 .control(
                     TextArea::new(&form.bio.edit)
-                        .label("Sobre você")
+                        .label("Biografia")
                         .width(None)
                         .auto_grow(2, 5)
                         .max_len(BIO_LIMIT)
                         .on_edit(|s: &mut State| &mut s.settings.form.bio.edit)
                         .build(k)
-                        .key("bio"),
+                        .key("bio")
+                        .border(1., k.c.border_base),
                 )
                 .build(k),
         )
-        .child(save(
-            form,
-            !form.changes(own).is_empty(),
-            |s, _| s.save_profile(),
+        .child(field(
+            "Status",
+            status_options(now.copied().unwrap_or("online"), k),
             k,
         ))
+        .child(line(
+            "custom",
+            "Status personalizado",
+            &form.custom,
+            CUSTOM_LIMIT,
+            |s| &mut s.settings.form.custom.edit,
+        ));
+    let card = col()
+        .gap(16.)
+        .child(
+            row().w_full().center().child(
+                text("Prévia do perfil")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_muted),
+            ),
+        )
+        .child(preview(s, own, k));
+    let editor = if width >= 1024. {
+        row()
+            .w_full()
+            .gap((width * 0.03).clamp(32., 56.))
+            .items_start()
+            .child(fields.grow(2.).min_w(0.))
+            .child(card.w((width * 0.21).min(300.)).shrink_by(0.))
+    } else {
+        col()
+            .w_full()
+            .gap(24.)
+            .child(fields.w_full())
+            .child(card.w_full().max_w(340.))
+    };
+    let mut page = col().w_full().gap(16.);
+    if let Some(directory) = s.directory().filter(|d| !d.communities.is_empty()) {
+        let options = std::iter::once(SelectOption::new("global", "Perfil global")).chain(
+            directory
+                .communities
+                .iter()
+                .map(|c| SelectOption::new(c.id.clone(), c.name.as_str())),
+        );
+        let selector = Select::options("profile-type", options)
+            .label("Tipo de perfil")
+            .current(Some("global"))
+            .appearance(SelectAppearance::Field)
+            .fill()
+            .open_state(&form.profile_types, |s: &mut State| {
+                &mut s.settings.form.profile_types
+            })
+            .on_choose(|s: &mut State, id, _| {
+                if id != "global" {
+                    s.choose_place(id);
+                    s.open_tab(super::Tab::Community);
+                }
+            })
+            .build(k, layer)
+            .h(44.)
+            .border(1., k.c.border_base);
+        page = page
+            .child(field("Tipo de perfil", selector, k))
+            .child(col().py(18.).w_full().child(divider(k)));
+    }
+    page.child(heading("Personalização do perfil", k))
+        .child(hint(
+            "Edite a aparência do seu perfil e veja uma prévia ao vivo",
+            k,
+        ))
+        .child(editor)
 }
 
 /// The settings of one community. The list of communities opens over the window, in `layer`.
@@ -393,11 +638,15 @@ pub fn community(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_choose(|s: &mut State, id, _| {
             s.choose_place(if id == DIRECT { "" } else { id });
         })
-        .build(k, layer);
+        .build(k, layer)
+        .h(44.)
+        .border(1., k.c.border_base);
     let mut page = col()
         .w_full()
-        .gap(18.0)
+        .gap(20.0)
         .child(field("Comunidade", select, k))
+        .child(divider(k))
+        .child(heading("Configurações de notificação", k))
         .children(loudness::view(s, own, place, k, layer));
     if place.is_empty() {
         if let Some(trouble) = &form.trouble {
@@ -405,6 +654,7 @@ pub fn community(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         }
         return page;
     }
+    page = page.child(divider(k));
     if own.fixed.contains(place) {
         return page.child(hint("Esta comunidade não deixa você mudar o apelido.", k));
     }
@@ -414,22 +664,38 @@ pub fn community(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
     };
     page.child(
         Field::new()
-            .label("Apelido")
-            .suffix("Sem apelido, vale o seu nome de exibição.")
+            .label("Apelido na comunidade")
+            .suffix("Este apelido só ficará visível nesta comunidade")
             .control(
                 TextInput::new(&form.nick.edit)
-                    .label("Apelido")
+                    .label("Apelido na comunidade")
                     .placeholder(name)
                     .width(None)
                     .max_len(NAME_LIMIT)
                     .on_edit(|s: &mut State| &mut s.settings.form.nick.edit)
                     .on_submit(|s: &mut State, _: &mut Tx| s.save_nick())
                     .build(k)
-                    .key("nick"),
+                    .key("nick")
+                    .h(44.)
+                    .border(1., k.c.border_base),
             )
             .build(k),
     )
     .child(save(form, form.nick.changed(), |s, _| s.save_nick(), k))
+}
+
+pub fn save_bar(s: &State, k: &Kit) -> Option<El> {
+    let own = s.own.as_ref()?;
+    let form = &s.settings.form;
+    let changed = !form.changes(own).is_empty();
+    (changed || form.trouble.is_some() || !form.sent.is_empty()).then(|| {
+        col()
+            .w_full()
+            .shrink_by(0.)
+            .padding(12.)
+            .fill(k.c.bg_base)
+            .child(save(form, changed, |s, _| s.save_profile(), k))
+    })
 }
 
 fn waiting(k: &Kit) -> El {
@@ -453,12 +719,16 @@ fn save(form: &Form, changed: bool, press: fn(&mut State, &mut Tx), k: &Kit) -> 
         line = line.child(row().grow(1.0));
     }
     line.child(
-        Button::new(if busy { "Salvando…" } else { "Salvar" })
-            .variant(ButtonVariant::Submit)
-            .disabled(busy || !changed)
-            .on_press(press)
-            .build(k)
-            .key("save"),
+        Button::new(if busy {
+            "Salvando…"
+        } else {
+            "Salvar alterações"
+        })
+        .variant(ButtonVariant::Submit)
+        .disabled(busy || !changed)
+        .on_press(press)
+        .build(k)
+        .key("save"),
     )
 }
 
