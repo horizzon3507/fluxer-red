@@ -289,12 +289,19 @@ pub fn overlay(s: &State, k: &Kit, w: f32, h: f32, layer: &mut Vec<El>) {
             width + 2.,
             height - 40.,
             |s, tx, emoji| {
+                let code = if emoji.id.is_empty() {
+                    emoji.name
+                } else {
+                    let animated = s
+                        .directory()
+                        .into_iter()
+                        .flat_map(|d| &d.communities)
+                        .flat_map(|g| &g.emojis)
+                        .any(|e| e.id == emoji.id && e.animated);
+                    let prefix = if animated { "a" } else { "" };
+                    format!("<{prefix}:{}:{}>", emoji.name, emoji.id)
+                };
                 if let Some(c) = s.compose() {
-                    let code = if emoji.id.is_empty() {
-                        emoji.name
-                    } else {
-                        format!("<:{}:{}>", emoji.name, emoji.id)
-                    };
                     c.text.insert_user(&code);
                 }
                 s.desk.expressions.close();
