@@ -341,10 +341,10 @@ impl State {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.press_on_return();
     let prefs = s.prefs.now;
-    let k = crate::theme::kit(prefs.theme.is_dark(cx.system_dark()), prefs.font.scale());
     if let Session::SignedIn { account, link, .. } = &s.session
         && let Link::Live(directory) | Link::Lost(directory) = link
     {
+        let k = crate::theme::kit(prefs.theme.is_dark(cx.system_dark()), prefs.font.scale());
         let online = matches!(link, Link::Live(_));
         let page = home::view(s, account, directory, online, &k, cx);
         let mut layer = Vec::new();
@@ -358,6 +358,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         social::overlays(s, &k, &mut layer);
         return rune_kit::root(page, layer);
     }
+    // Fluxer defaults to dark before login, even on a light desktop.
+    let k = crate::theme::kit(prefs.theme.is_dark(true), prefs.font.scale());
     login::view(s, &k, cx.window_width(), cx.window_height())
 }
 
