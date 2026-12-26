@@ -528,6 +528,17 @@ pub fn spec() -> AppSpec<State> {
                 signed_in(s, "Marina", true, Link::Live(directory()));
                 s.social.friends_open = true;
             }),
+            ("friends-add", |s| {
+                signed_in(s, "Marina", true, Link::Live(directory()));
+                s.social.friends_open = true;
+                s.social.tab = social::FriendsTab::Add;
+            }),
+            ("share-invite", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                s.open_share_invite("Fluxer em Português".into(), "102".into());
+                s.on_invite_created("1", Ok("https://fluxer.gg/fluxer-br".into()));
+            }),
             ("invite", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
