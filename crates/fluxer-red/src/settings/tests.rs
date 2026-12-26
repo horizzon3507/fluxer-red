@@ -28,6 +28,42 @@ fn press(rt: &mut Runtime<State>, key: &str) {
 }
 
 #[test]
+fn desktop_search_finds_the_section_for_an_option_and_resets_on_close() {
+    let mut rt = scene("settings-profile", (1080., 720.));
+    assert!(rt.find("settings-preview").is_some());
+    let [_, _, width, _] = rt.presented("settings-sidebar").unwrap().0;
+    assert!((width - 259.2).abs() < 1.);
+    press(&mut rt, "settings-search");
+    write(&mut rt, "Apelido");
+    assert!(rt.find("settings-tabs-0").is_none());
+    press(&mut rt, "settings-tabs-3");
+    assert_eq!(rt.state.settings.open, Some(Tab::Community));
+    press(&mut rt, "settings-close");
+    assert!(rt.state.settings.search.text.is_empty());
+    assert!(rt.state.settings.open.is_none());
+}
+
+#[test]
+fn compact_navigation_reaches_all_sections_without_horizontal_scrolling() {
+    let mut rt = scene("settings-profile", (360., 480.));
+    assert!(rt.find("settings-sidebar").is_none());
+    for (i, tab) in Tab::ALL.into_iter().enumerate() {
+        press(&mut rt, &format!("settings-tabs-{i}"));
+        assert_eq!(rt.state.settings.open, Some(tab));
+    }
+}
+
+#[test]
+fn sign_out_is_reachable_in_both_layouts() {
+    for size in [(360., 480.), (1080., 720.)] {
+        let mut rt = scene("settings-profile", size);
+        press(&mut rt, "sign-out");
+        assert!(matches!(rt.state.session, Session::SignedOut { .. }));
+        assert!(rt.state.settings.open.is_none());
+    }
+}
+
+#[test]
 fn every_choice_applies_from_the_window() {
     let mut rt = scene("chat", (1080.0, 720.0));
     press(&mut rt, BUTTON);

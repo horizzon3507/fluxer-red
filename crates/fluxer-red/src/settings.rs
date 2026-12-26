@@ -3,8 +3,13 @@
 pub mod loudness;
 pub mod profile;
 
-use rune::{El, KeyEvent, Tx, col, icon, row, text};
-use rune_kit::{Dialog, IconButton, IconButtonVariant, Kit, SegmentedControl, Switch};
+use rune::{
+    Color, Cx, El, Icon, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, icon, row, text,
+};
+use rune_kit::{
+    IconButton, IconButtonVariant, Kit, SegmentedControl, TextInput,
+    headless::{Dialog, Switch},
+};
 
 use crate::{
     app::State,
@@ -25,6 +30,15 @@ pub enum Tab {
 impl Tab {
     const ALL: [Self; 4] = [Self::Look, Self::Notices, Self::Profile, Self::Community];
 
+    fn glyph(self) -> &'static Icon {
+        match self {
+            Self::Look => &PALETTE,
+            Self::Notices => &crate::glyphs::BELL,
+            Self::Profile => &USER,
+            Self::Community => &crate::glyphs::USERS,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Look => "Aparência",
@@ -39,6 +53,7 @@ impl Tab {
 #[derive(Debug, Default)]
 pub struct Settings {
     pub open: Option<Tab>,
+    search: TextEdit,
     form: profile::Form,
 }
 
@@ -56,6 +71,7 @@ impl State {
 
     pub fn close_settings(&mut self) {
         self.settings.open = None;
+        self.settings.search = TextEdit::default();
         // What came behind the window is seen only now.
         self.mark_read();
     }
@@ -83,7 +99,7 @@ pub fn button(k: &Kit) -> El {
         .key(BUTTON)
 }
 
-pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
+pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
     let Some(tab) = s.settings.open else {
         return;
     };
@@ -91,43 +107,49 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let page = match tab {
         Tab::Look => look(s, k),
         Tab::Notices => notices(s, k),
-        Tab::Profile => profile::page(s, k),
+        Tab::Profile => profile::page(s, k, cx.window_width()),
         Tab::Community => profile::community(s, k, &mut popups),
+    };
+    let width = cx.window_width();
+    let height = cx.window_height();
+    let mobile = width < 768.;
+    let pad_x = if mobile {
+        0.
+    } else {
+        (width * 0.02).clamp(12., 24.)
+    };
+    let pad_y = if mobile {
+        0.
+    } else {
+        (height * 0.015).clamp(8., 16.)
+    };
+    let sidebar_w = if mobile {
+        0.
+    } else {
+        (width * 0.24).clamp(252., 320.)
+    };
+    let panel_w = (width - 2. * pad_x).min(1400.);
+    let content_w = panel_w - sidebar_w;
+    let gutter = match width {
+        ..768. => 16.,
+        ..1024. => (width * 0.04).min(32.),
+        ..1440. => 48.,
+        _ => 64.,
+    };
+    let max_width = if width < 1024. {
+        (content_w * 0.9).clamp(640., 800.)
+    } else if width < 1440. {
+        (content_w * 0.85).clamp(740., 960.)
+    } else {
+        (content_w * 0.8).clamp(820., 1040.)
     };
     let mut body = col()
         .w_full()
-        .px(16.0)
-        .pb(16.0)
-        .gap(20.0)
-        .child(choice(
-            "settings-tabs",
-            "Seções",
-            &Tab::ALL,
-            tab,
-            Tab::name,
-            |s, tab, _| s.open_tab(tab),
-            k,
-        ))
-        .child(page.key(format!("settings-{tab:?}")))
-        .child(
-            row()
-                .key("sign-out")
-                .role("button")
-                .label("Sair")
-                .focusable(true)
-                .focus_ring(2., 2., k.c.border_focus)
-                .items_center()
-                .gap(8.)
-                .padding(8.)
-                .radius(k.radius.sm)
-                .hover_fill(k.c.surface_hover)
-                .child(text("Sair").color(k.c.danger.fg).font(k.ty.ui_medium))
-                .child(icon(&crate::glyphs::SIGN_OUT, 20.).color(k.c.danger.icon))
-                .on_press(|s: &mut State, tx: &mut Tx| {
-                    s.close_settings();
-                    s.on(crate::session::Event::SignOut, tx);
-                }),
-        );
+        .px(gutter + (content_w - max_width).max(0.) / 2.)
+        .pt(20.)
+        .pb(32.)
+        .gap(20.)
+        .child(page.key(format!("settings-{tab:?}")));
     if s.prefs.unsaved {
         body = body.child(
             hint(
@@ -138,42 +160,313 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .color(k.c.danger.fg),
         );
     }
-    Dialog::new("settings", "Configurações")
-        .width(460.0)
-        .fit()
-        .body_scrollable(true)
+    let header = row()
+        .w_full()
+        .h(60.)
+        .px(16.)
+        .items_center()
+        .shrink_by(0.)
+        .child(heading(tab.name(), k).grow(1.))
+        .child(
+            IconButton::from_el(icon(&CLOSE, 20.).color(k.c.text_muted))
+                .label("Fechar")
+                .variant(IconButtonVariant::Ghost)
+                .on_press(|s: &mut State, _: &mut Tx| s.close_settings())
+                .build(k)
+                .key("settings-close"),
+        );
+    let mut content = col()
+        .h_full()
+        .grow(1.)
+        .min_w(0.)
+        .child(header)
+        .child(divider(k));
+    let mut panel = row()
+        .w(panel_w)
+        .h(height - 2. * pad_y)
+        .fill(k.c.page)
+        .radius(if mobile { 0. } else { 12. })
+        .clip_rounded(if mobile { 0. } else { 12. })
+        .border(1., k.c.border_base);
+    if mobile {
+        let tabs = Tab::ALL.map(|t| (t.name(), t.glyph()));
+        let mut nav = SegmentedControl::icons_only(&tabs, Some(tab as usize))
+            .flat()
+            .label("Seções")
+            .icon_size(20.)
+            .segment_size(64., 36.)
+            .width(None);
+        for (i, (name, _)) in tabs.iter().enumerate() {
+            nav = nav
+                .segment_key(i, format!("settings-tabs-{i}"))
+                .help(i, *name)
+                .segment_active_tint(i, k.c.bg_accent, Color::srgb(0xffffff));
+        }
+        content = content.child(
+            col().w_full().px(16.).pt(8.).shrink_by(0.).child(
+                nav.on_pick(|s: &mut State, i, _| s.open_tab(Tab::ALL[i]))
+                    .build(k),
+            ),
+        );
+    } else {
+        panel = panel
+            .child(sidebar(s, tab, k).w(sidebar_w))
+            .child(col().w(1.).h_full().fill(k.c.border_base));
+    }
+    content = content.child(
+        col()
+            .key(format!("settings-scroll-{tab:?}"))
+            .w_full()
+            .grow(1.)
+            .min_h(0.)
+            .scroll(ScrollSpec::default())
+            .child(body),
+    );
+    if mobile {
+        content = content
+            .child(divider(k))
+            .child(col().px(12.).py(6.).shrink_by(0.).child(sign_out(k)));
+    }
+    panel = panel.child(content);
+    Dialog::new("settings")
         .open(true)
-        .close_label("Fechar")
+        .label("Configurações")
+        .scrim(col().fill(k.c.scrim))
+        .layer_box(col().center())
         .content_key("settings-panel")
         .focus_return(BUTTON)
         .on_close(State::close_settings)
-        .child(body)
-        .build(k, layer);
+        .content(panel)
+        .build(layer);
     layer.append(&mut popups);
+}
+
+// Phosphor Icons (MIT, see assets/LICENSE-Phosphor.txt).
+static USER: Icon = Icon {
+    name: "settings-user",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M172,120a44,44,0,1,1-44-44A44.05,44.05,0,0,1,172,120Zm60,8A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88.09,88.09,0,0,0-91.47-87.93C77.43,41.89,39.87,81.12,40,128.25a87.65,87.65,0,0,0,22.24,58.16A79.71,79.71,0,0,1,84,165.1a4,4,0,0,1,4.83.32,59.83,59.83,0,0,0,78.28,0,4,4,0,0,1,4.83-.32,79.71,79.71,0,0,1,21.79,21.31A87.62,87.62,0,0,0,216,128Z"></path></g>"#,
+};
+static PALETTE: Icon = Icon {
+    name: "settings-palette",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M200.77,53.89A103.27,103.27,0,0,0,128,24h-1.07A104,104,0,0,0,24,128c0,43,26.58,79.06,69.36,94.17A32,32,0,0,0,136,192a16,16,0,0,1,16-16h46.21a31.81,31.81,0,0,0,31.2-24.88,104.43,104.43,0,0,0,2.59-24A103.28,103.28,0,0,0,200.77,53.89ZM84,168a12,12,0,1,1,12-12A12,12,0,0,1,84,168Zm0-56a12,12,0,1,1,12-12A12,12,0,0,1,84,112Zm44-24a12,12,0,1,1,12-12A12,12,0,0,1,128,88Zm44,24a12,12,0,1,1,12-12A12,12,0,0,1,172,112Z"></path></g>"#,
+};
+static CLOSE: Icon = Icon {
+    name: "settings-close",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></g>"#,
+};
+static CHECK: Icon = Icon {
+    name: "settings-check",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M232.49,80.49l-128,128a12,12,0,0,1-17,0l-56-56a12,12,0,1,1,17-17L96,183,215.51,63.51a12,12,0,0,1,17,17Z"></path></g>"#,
+};
+
+fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
+    let search = TextInput::new(&s.settings.search)
+        .label("Buscar configurações")
+        .placeholder("Buscar configurações")
+        .width(None)
+        .on_edit(|s: &mut State| &mut s.settings.search)
+        .build(k)
+        .key("settings-search");
+    let mut nav = col()
+        .key("settings-sidebar")
+        .h_full()
+        .shrink_by(0.)
+        .px(12.)
+        .pt(16.)
+        .fill(k.c.layer_01)
+        .scroll(ScrollSpec::default())
+        .child(col().w_full().pb(22.).child(search));
+    let query = s.settings.search.text.trim().to_lowercase();
+    let mut found = false;
+    for (category, tabs) in [
+        (
+            "Configurações do usuário",
+            [
+                (Tab::Profile, "status nome pronomes sobre"),
+                (Tab::Community, "apelido canal silenciar notificações"),
+            ],
+        ),
+        (
+            "Configurações do aplicativo",
+            [
+                (Tab::Look, "tema fonte mensagens espaço"),
+                (Tab::Notices, "avisos mensagens notificações"),
+            ],
+        ),
+    ] {
+        let mut group = col().w_full().gap(3.).pb(8.).child(
+            text(category)
+                .font(k.ty.small_medium)
+                .color(k.c.text_faint)
+                .px(10.)
+                .py(4.)
+                .wrap(),
+        );
+        let mut visible = false;
+        for (tab, keywords) in tabs {
+            if !tab.name().to_lowercase().contains(&query) && !keywords.contains(&query) {
+                continue;
+            }
+            visible = true;
+            let active = tab == current;
+            let color = if active {
+                k.c.text_base
+            } else {
+                k.c.text_muted
+            };
+            let item = row()
+                .key(format!("settings-tabs-{}", tab as usize))
+                .focus_ring(2., -2., k.c.border_focus)
+                .w_full()
+                .px(11.)
+                .py(6.)
+                .radius(8.)
+                .items_center()
+                .gap(8.)
+                .child(icon(tab.glyph(), 20.).color(color))
+                .child(
+                    text(tab.name())
+                        .font(TextStyle {
+                            size: k.ty.ui.size * 13. / 14.,
+                            weight: 500.,
+                            ..k.ty.ui_compact
+                        })
+                        .color(color),
+                );
+            let item = rune_kit::headless::Button::new(item)
+                .label(tab.name())
+                .pressed(active)
+                .on_press(move |s: &mut State, _: &mut Tx| s.open_tab(tab))
+                .build();
+            group = group.child(if active {
+                item.fill(k.c.layer_03)
+            } else {
+                item.hover(k.c.layer_02)
+            });
+        }
+        if visible {
+            nav = nav.child(group);
+            found = true;
+        }
+    }
+    if !found {
+        nav = nav.child(hint("Nenhum resultado", k));
+    }
+    nav.child(divider(k)).child(sign_out(k))
+}
+
+fn sign_out(k: &Kit) -> El {
+    row()
+        .key("sign-out")
+        .role("button")
+        .label("Sair")
+        .focusable(true)
+        .focus_ring(2., -2., k.c.border_focus)
+        .items_center()
+        .gap(8.)
+        .px(11.)
+        .py(8.)
+        .radius(8.)
+        .hover_fill(k.c.surface_hover)
+        .child(icon(&crate::glyphs::SIGN_OUT, 20.).color(k.c.danger.icon))
+        .child(text("Sair").color(k.c.danger.fg).font(k.ty.ui_medium))
+        .on_press(|s: &mut State, tx: &mut Tx| {
+            s.close_settings();
+            s.on(crate::session::Event::SignOut, tx);
+        })
+}
+
+fn divider(k: &Kit) -> El {
+    row().w_full().h(1.).shrink_by(0.).fill(k.c.border_base)
+}
+
+fn heading(label: &'static str, k: &Kit) -> El {
+    let scale = k.ty.ui.size / 14.;
+    text(label)
+        .font(TextStyle {
+            size: 18. * scale,
+            line_height: 24. * scale,
+            ..k.ty.ui_medium
+        })
+        .color(k.c.text_base)
+}
+
+fn themes(now: Theme, k: &Kit) -> El {
+    let mut options = row().gap(12.);
+    let light = Color::srgb(0xffffff);
+    let dark = Color::srgb(0x1e1d23);
+    for (index, theme) in Theme::ALL.into_iter().enumerate() {
+        let (name, fill) = match theme {
+            Theme::System => ("Do sistema", dark),
+            Theme::Light => ("Claro", light),
+            Theme::Dark => ("Escuro", dark),
+        };
+        let mut circle = row()
+            .w(56.)
+            .h(56.)
+            .radius(28.)
+            .fill(fill)
+            .border(
+                2.,
+                if theme == Theme::Dark {
+                    light
+                } else {
+                    k.c.border_base
+                },
+            )
+            .focus_ring(2., 2., k.c.border_focus)
+            .key(format!("theme-{index}"));
+        if theme == Theme::System {
+            circle = circle.child(
+                row()
+                    .absolute(2., 2.)
+                    .w(52.)
+                    .h(52.)
+                    .clip_rounded(26.)
+                    .child(row().w(26.).h_full().fill(light)),
+            );
+        }
+        if now == theme {
+            circle = circle.child(
+                row()
+                    .absolute(40., -4.)
+                    .w(20.)
+                    .h(20.)
+                    .radius(10.)
+                    .center()
+                    .fill(k.c.bg_accent)
+                    .child(icon(&CHECK, 14.).color(light)),
+            );
+        }
+        options = options.child(
+            rune_kit::headless::Button::new(circle)
+                .label(name)
+                .pressed(now == theme)
+                .on_press(move |s: &mut State, tx: &mut Tx| s.change_prefs(|p| p.theme = theme, tx))
+                .build()
+                .help(name),
+        );
+    }
+    options
 }
 
 fn look(s: &State, k: &Kit) -> El {
     let prefs = s.prefs.now;
     col()
         .w_full()
-        .gap(18.0)
-        .child(field(
-            "Tema",
-            choice(
-                "theme",
-                "Tema",
-                &Theme::ALL,
-                prefs.theme,
-                |theme| match theme {
-                    Theme::System => "Do sistema",
-                    Theme::Light => "Claro",
-                    Theme::Dark => "Escuro",
-                },
-                |s, theme, tx| s.change_prefs(|p| p.theme = theme, tx),
-                k,
-            ),
-            k,
-        ))
+        .gap(24.0)
+        .child(
+            col()
+                .gap(16.)
+                .child(heading("Tema", k))
+                .child(themes(prefs.theme, k)),
+        )
+        .child(divider(k))
+        .child(heading("Mensagens", k))
         .child(field(
             "Tamanho da fonte",
             choice(
@@ -212,7 +505,7 @@ fn look(s: &State, k: &Kit) -> El {
 
 fn notices(s: &State, k: &Kit) -> El {
     let prefs = s.prefs.now;
-    let mut page = col().w_full().gap(16.0).child(switch(
+    let mut page = col().w_full().gap(20.0).child(switch(
         "notify",
         "Avisar de mensagens novas",
         "Vale só neste computador.",
@@ -230,7 +523,11 @@ fn notices(s: &State, k: &Kit) -> El {
             k,
         ));
     }
-    page
+    col()
+        .w_full()
+        .gap(16.)
+        .child(heading("Geral", k))
+        .child(page)
 }
 
 fn switch(
@@ -241,7 +538,30 @@ fn switch(
     toggle: fn(&mut State, &mut Tx),
     k: &Kit,
 ) -> El {
-    row()
+    let color = if on {
+        k.c.bg_accent
+    } else {
+        Color::srgb(0x6b7280)
+    };
+    let knob = row()
+        .absolute(if on { 22. } else { 2. }, 2.)
+        .w(20.)
+        .h(20.)
+        .radius(10.)
+        .center()
+        .fill(Color::srgb(0xffffff))
+        .child(icon(if on { &CHECK } else { &CLOSE }, 12.).color(color));
+    let track = row()
+        .w(44.)
+        .h(24.)
+        .radius(12.)
+        .shrink_by(0.)
+        .fill(color)
+        .child(knob);
+    let control = row()
+        .key(key)
+        .py(4.)
+        .focus_ring(2., -2., k.c.border_focus)
         .w_full()
         .items_center()
         .gap(16.0)
@@ -249,25 +569,26 @@ fn switch(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(2.0)
+                .gap(4.0)
                 .child(
                     text(name.to_owned())
-                        .font(k.ty.ui_medium)
+                        .font(TextStyle {
+                            weight: 500.,
+                            ..k.ty.ui
+                        })
                         .color(k.c.text_base)
                         .w_full()
                         .wrap(),
                 )
-                .child(hint(about, k))
+                .child(hint(about, k).color(k.c.text_muted))
                 .a11y_hidden(),
         )
-        .child(
-            Switch::new(on)
-                .key(key)
-                .label(name)
-                .hide_label()
-                .on_toggle_tx(toggle)
-                .build(k),
-        )
+        .child(track.a11y_hidden());
+    Switch::new(on, control)
+        .label(name)
+        .description(about)
+        .on_toggle_tx(toggle)
+        .build()
 }
 
 fn field(name: &str, control: El, k: &Kit) -> El {
@@ -280,7 +601,7 @@ fn field(name: &str, control: El, k: &Kit) -> El {
                 .color(k.c.text_base)
                 .a11y_hidden(),
         )
-        .child(control)
+        .child(row().w_full().child(control))
 }
 
 fn hint(words: &str, k: &Kit) -> El {
@@ -305,10 +626,13 @@ fn choice<T: Copy + PartialEq + 'static>(
     let mut control = SegmentedControl::new(&names, all.iter().position(|one| *one == now))
         .key(key)
         .label(label)
+        .flat()
         .fit()
         .scrolls(true);
     for i in 0..all.len() {
-        control = control.segment_key(i, format!("{key}-{i}"));
+        control = control
+            .segment_key(i, format!("{key}-{i}"))
+            .segment_active_tint(i, k.c.bg_accent, Color::srgb(0xffffff));
     }
     control
         .on_pick(move |s: &mut State, i, tx: &mut Tx| pick(s, all[i], tx))

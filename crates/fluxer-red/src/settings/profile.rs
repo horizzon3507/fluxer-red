@@ -2,16 +2,16 @@
 
 use fluxer_red_net::{Change, CustomStatus, NetError, Own, Rules, Volume};
 use jiff::Timestamp;
-use rune::{Color, El, TextEdit, Tx, col, row};
+use rune::{Color, El, TextEdit, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, Field, Kit, Select, SelectAppearance, SelectOption, SelectState,
     TextArea, TextInput,
 };
 
-use crate::{app::State, compose, session::Session};
+use crate::{app::State, avatars, compose, session::Session};
 
 use super::{
-    choice, field, hint,
+    divider, field, heading, hint,
     loudness::{self, Picker},
 };
 
@@ -282,7 +282,103 @@ pub fn status_dot(status: &str, k: &Kit) -> El {
     .a11y_hidden()
 }
 
-pub fn page(s: &State, k: &Kit) -> El {
+fn status_options(current: &str, k: &Kit) -> El {
+    let mut options = col().w_full().gap(6.);
+    for (i, pair) in STATUSES.chunks(2).enumerate() {
+        let mut line = row().w_full().gap(6.);
+        for (j, &status) in pair.iter().enumerate() {
+            let active = current == status;
+            let name = status_name(status);
+            let item = row()
+                .key(format!("status-{}", 2 * i + j))
+                .grow(1.)
+                .min_w(0.)
+                .px(10.)
+                .py(7.)
+                .items_center()
+                .gap(8.)
+                .radius(8.)
+                .focus_ring(2., -2., k.c.border_focus)
+                .border(
+                    1.,
+                    if active {
+                        k.c.bg_accent
+                    } else {
+                        k.c.border_base
+                    },
+                )
+                .fill(if active { k.c.layer_03 } else { k.c.layer_01 })
+                .hover(k.c.layer_02)
+                .child(status_dot(status, k))
+                .child(
+                    text(name)
+                        .font(k.ty.ui)
+                        .color(k.c.text_base)
+                        .grow(1.)
+                        .min_w(0.)
+                        .wrap(),
+                );
+            line = line.child(
+                rune_kit::headless::Button::new(item)
+                    .label(name)
+                    .pressed(active)
+                    .on_press(move |s: &mut State, _: &mut Tx| s.set_status(status))
+                    .build(),
+            );
+        }
+        options = options.child(line);
+    }
+    options
+}
+
+fn preview(s: &State, own: &Own, k: &Kit) -> El {
+    let form = &s.settings.form;
+    let name = match form.name.words() {
+        "" => own.username.as_str(),
+        name => name,
+    };
+    let avatar = match &s.session {
+        Session::SignedIn { account, .. } => avatars::account_asset(&account.user),
+        _ => None,
+    };
+    let mut details = col()
+        .w_full()
+        .padding(16.)
+        .gap(6.)
+        .child(
+            row()
+                .items_center()
+                .gap(8.)
+                .child(avatars::face(s, avatar, name, 56., k))
+                .child(hint(form.custom.words(), k).grow(1.).min_w(0.)),
+        )
+        .child(
+            text(name.to_owned())
+                .font(k.ty.body_medium)
+                .color(k.c.text_base)
+                .w_full()
+                .wrap(),
+        )
+        .child(hint(&own.username, k).color(k.c.text_muted));
+    if !form.pronouns.words().is_empty() {
+        details = details.child(hint(form.pronouns.words(), k));
+    }
+    if !form.bio.words().is_empty() {
+        details = details
+            .child(divider(k))
+            .child(hint(form.bio.words(), k).color(k.c.text_base));
+    }
+    col()
+        .key("settings-preview")
+        .fill(k.c.layer_01)
+        .radius(12.)
+        .clip_rounded(12.)
+        .border(1., k.c.border_base)
+        .child(row().w_full().h(60.).fill(k.c.layer_04))
+        .child(details)
+}
+
+pub fn page(s: &State, k: &Kit, width: f32) -> El {
     let Some(own) = &s.own else {
         return waiting(k);
     };
@@ -306,20 +402,11 @@ pub fn page(s: &State, k: &Kit) -> El {
                 )
                 .build(k)
         };
-    col()
-        .w_full()
-        .gap(18.0)
+    let fields = col()
+        .gap(20.0)
         .child(field(
             "Status",
-            choice(
-                "status",
-                "Status",
-                &STATUSES,
-                now.copied().unwrap_or("online"),
-                status_name,
-                |s, status, _| s.set_status(status),
-                k,
-            ),
+            status_options(now.copied().unwrap_or("online"), k),
             k,
         ))
         .child(line(
@@ -363,7 +450,22 @@ pub fn page(s: &State, k: &Kit) -> El {
             !form.changes(own).is_empty(),
             |s, _| s.save_profile(),
             k,
-        ))
+        ));
+    let card = preview(s, own, k);
+    if width >= 1024. {
+        row()
+            .w_full()
+            .gap((width * 0.03).clamp(32., 56.))
+            .items_start()
+            .child(fields.grow(2.).min_w(0.))
+            .child(card.w((width * 0.2).min(300.)).shrink_by(0.))
+    } else {
+        col()
+            .w_full()
+            .gap(24.)
+            .child(fields.w_full())
+            .child(card.w_full().max_w(340.))
+    }
 }
 
 /// The settings of one community. The list of communities opens over the window, in `layer`.
@@ -396,8 +498,10 @@ pub fn community(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .build(k, layer);
     let mut page = col()
         .w_full()
-        .gap(18.0)
+        .gap(20.0)
         .child(field("Comunidade", select, k))
+        .child(divider(k))
+        .child(heading("Notificações", k))
         .children(loudness::view(s, own, place, k, layer));
     if place.is_empty() {
         if let Some(trouble) = &form.trouble {
@@ -405,6 +509,7 @@ pub fn community(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         }
         return page;
     }
+    page = page.child(divider(k));
     if own.fixed.contains(place) {
         return page.child(hint("Esta comunidade não deixa você mudar o apelido.", k));
     }
