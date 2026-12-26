@@ -169,6 +169,8 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
         .unwrap_or(k.c.layer_03);
     let is_self = matches!(&s.session, Session::SignedIn {account,..} if account.user.id == card.seed.user_id);
     let content = col()
+        .fill(background(k))
+        .corners([0., 0., 3.5, 3.5])
         .w_full()
         .shrink_by(0.)
         .child(header(s, card, name, accent, k))
@@ -191,7 +193,7 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
         .padding(2.5)
         .min_h(0.)
         .radius(6.)
-        .fill(background(k))
+        .fill(accent)
         .border(2.5, accent)
         .scroll(ScrollSpec::default())
         .modal(true, State::close_profile)
@@ -509,12 +511,7 @@ static MORE: Icon = Icon {
 };
 
 fn header(s: &State, card: &ProfileCard, name: &str, accent: Color, k: &Kit) -> El {
-    let mut banner = el()
-        .key("profile-banner")
-        .w_full()
-        .h(105.)
-        .corners([3.5, 3.5, 0., 0.])
-        .fill(accent);
+    let mut banner = el().key("profile-banner").w_full().h(105.).fill(accent);
     if let Some(asset) = card.banner_asset()
         && let Some(image) = s.avatars.get(&asset)
     {
