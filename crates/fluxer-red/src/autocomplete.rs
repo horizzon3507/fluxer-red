@@ -128,7 +128,7 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
     match trigger.kind {
         TriggerKind::Member => {
             let mut seen = HashSet::new();
-            let mut add = |id: &str, name: &str, avatar: Option<Asset>| {
+            let mut add = |id: &str, name: &str, avatar: Option<Asset>, fallback_tag: &str| {
                 if id.is_empty() || name.is_empty() || !seen.insert(id.to_owned()) {
                     return;
                 }
@@ -137,7 +137,10 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
                     .rows()
                     .iter()
                     .find(|m| !m.status.is_empty() && m.id == id);
-                let tag = member.map_or("", |m| m.tag.as_str());
+                let tag = member
+                    .map(|m| m.tag.as_str())
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or(fallback_tag);
                 if q.is_empty()
                     || name.to_lowercase().contains(&q)
                     || tag.to_lowercase().contains(&q)
@@ -159,6 +162,7 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
                         &m.author.id,
                         display_name(&m.author),
                         avatars::person_asset(&m.author),
+                        &m.author_tag,
                     );
                 }
             }
@@ -168,13 +172,18 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
                 .map_or("", |g| g.id.as_str());
             for row in s.people.visible_rows() {
                 if !row.status.is_empty() {
-                    add(&row.id, &row.name, avatars::member_asset(guild, row));
+                    add(
+                        &row.id,
+                        &row.name,
+                        avatars::member_asset(guild, row),
+                        &row.tag,
+                    );
                 }
             }
             if let Some(directory) = s.directory() {
                 for dm in &directory.direct {
                     for p in &dm.people {
-                        add(&p.id, display_name(p), avatars::person_asset(p));
+                        add(&p.id, display_name(p), avatars::person_asset(p), "");
                     }
                 }
             }

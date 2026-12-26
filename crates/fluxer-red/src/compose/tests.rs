@@ -1067,3 +1067,16 @@ fn search_cannot_submit_a_collapsed_result() {
     key(&mut rt, Key::Enter, false);
     assert!(!rt.state.desk.reactions.is_busy("3", "😀"));
 }
+
+#[test]
+fn author_tag_matches_without_members_sidebar() {
+    let mut rt = start("chat");
+    rt.update(|s, _| {
+        let mut msg = crate::chat::sample("3", "Olá");
+        msg.author_tag = "beatriz#3141".into();
+        s.chat = Some(crate::app::sample_chat(vec![msg]));
+    });
+    write(&mut rt, "@beatriz#31");
+    let (_, candidates) = crate::autocomplete::candidates(&rt.state).unwrap();
+    assert_eq!(candidates[0].label, "Bia");
+}
