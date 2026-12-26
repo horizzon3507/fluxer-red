@@ -228,6 +228,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
     layer.push(
         row()
             .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+            .pl(32.)
             .justify_end()
             .child(
                 rune::col()
