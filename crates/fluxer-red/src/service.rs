@@ -504,6 +504,20 @@ impl Service {
         }));
     }
 
+    pub fn favorite_channels(
+        &mut self,
+        attempt: Attempt,
+        token: Secret,
+        edit: Option<fluxer_red_net::FavoriteEdit>,
+    ) {
+        let (work, report) = (self.work.clone(), self.report.clone());
+        self.keep(spawn("favorite-channels", move || {
+            let result = Instance::discover(&work.address)
+                .and_then(|instance| instance.favorite_channels(&token, edit.as_ref()));
+            report(attempt, Answer::FavoriteChannels(result));
+        }));
+    }
+
     /// Changes the account itself. What is new comes through the live connection.
     pub fn change(&mut self, attempt: Attempt, token: Secret, change: Change) {
         let (work, report) = (self.work.clone(), self.report.clone());
@@ -827,9 +841,24 @@ impl Work {
                         News::Members(list) => show(Answer::Members(list)),
                         News::Own(own) => show(Answer::Own(own)),
                         News::Down => show(Answer::Down),
-                        News::Up => self.ask_room(Ask::Refresh),
+                        News::Up => {
+                            show(Answer::RefreshFavorites);
+                            self.ask_room(Ask::Refresh)
+                        }
                         News::Notice(notice) => notify(notice),
-                        News::Event(frame) => self.ask_room(Ask::Frame(frame)),
+                        News::Event(frame) => {
+                            if frame.contains("USER_SETTINGS_UPDATE")
+                                && serde_json::from_str::<serde_json::Value>(&frame).is_ok_and(
+                                    |v| {
+                                        v["t"] == "USER_SETTINGS_UPDATE"
+                                            && v["d"].get("synced_preferences").is_some()
+                                    },
+                                )
+                            {
+                                show(Answer::RefreshFavorites);
+                            }
+                            self.ask_room(Ask::Frame(frame))
+                        }
                     };
                     match instance.follow(token, Pace::default(), watch, &mut tell) {
                         Ok(End::Stopped) => return None,

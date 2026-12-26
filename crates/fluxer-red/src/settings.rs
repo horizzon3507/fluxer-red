@@ -157,6 +157,14 @@ fn look(s: &State, k: &Kit) -> El {
     col()
         .w_full()
         .gap(18.0)
+        .child(switch(
+            "show-favorites",
+            "Mostrar Canais favoritos",
+            "Mostrar Canais favoritos na lista de comunidades e nos menus",
+            !prefs.hide_favorites,
+            |s, tx| s.set_favorites_hidden(!s.prefs.now.hide_favorites, tx),
+            k,
+        ))
         .child(field(
             "Tema",
             choice(

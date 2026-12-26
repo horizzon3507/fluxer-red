@@ -95,6 +95,18 @@ impl State {
     }
 
     pub fn on(&mut self, event: Event, tx: &mut Tx) {
+        if let Event::Answer(attempt, Answer::RefreshFavorites) = event {
+            if self.is_current(attempt) {
+                self.refresh_favorite_channels();
+            }
+            return;
+        }
+        if let Event::Answer(attempt, Answer::FavoriteChannels(result)) = event {
+            if self.is_current(attempt) {
+                self.received_favorite_channels(result, tx);
+            }
+            return;
+        }
         if let Event::Answer(attempt, Answer::Members(list)) = event {
             if self.is_current(attempt) {
                 self.people.on(list);
@@ -191,6 +203,7 @@ impl State {
 
     /// Opens the messages of the channel on the screen, or closes them if there is none.
     pub fn follow_home(&mut self, tx: &mut Tx) {
+        self.reconcile_stars();
         self.follow_people(tx);
         self.show_avatars();
         if let (Some(service), Some(_)) = (&self.service, self.directory()) {
@@ -348,6 +361,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         let online = matches!(link, Link::Live(_));
         let page = home::view(s, account, directory, online, &k, cx);
         let mut layer = Vec::new();
+        home::stars::overlays(s, directory, &k, &mut layer);
         compose::overlays(s, &k, &mut layer);
         pictures::overlay(s, &k, cx, &mut layer);
         crate::pins::overlay(s, &k, &mut layer);
@@ -455,6 +469,16 @@ pub fn spec() -> AppSpec<State> {
                 ]);
                 thread.channel = "106".into();
                 s.chat = Some(thread);
+            }),
+            ("favorite-channels", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                people::sample(s, false);
+                home::stars::sample(s);
+            }),
+            ("empty-favorites", |s| {
+                signed_in(s, "Marina", true, Link::Live(directory()));
+                s.home.stars.active = true;
             }),
             ("chat-favorites", |s| {
                 in_channel(s);
@@ -922,7 +946,10 @@ mod tests {
             set(&mut state);
             let rt = runtime(state);
             let Some(([x, y, w, h], _)) = rt.presented("card") else {
-                let page = rt.presented("page").or_else(|| rt.presented("people"));
+                let page = rt
+                    .presented("favorites-welcome")
+                    .or_else(|| rt.presented("page"))
+                    .or_else(|| rt.presented("people"));
                 assert!(page.is_some(), "{name}: nothing is drawn");
                 continue;
             };
@@ -950,6 +977,101 @@ mod tests {
         let mut rt = Runtime::new(state, view, (1080.0, 720.0), Env::new(true, 2.0));
         rt.frame(0.0);
         rt
+    }
+
+    fn toggle_channel_star(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        for _ in 0..10 {
+            rt.frame(1. / 60.);
+        }
+        press(rt, "toggle-channel-star");
+    }
+
+    #[test]
+    fn star_tracks_channels_across_places_without_replacing_the_community_selection() {
+        let mut rt = at_home();
+        toggle_channel_star(&mut rt, "channel-200");
+        press(&mut rt, "community-10");
+        press(&mut rt, "channel-104");
+        toggle_channel_star(&mut rt, "channel-102");
+        press(&mut rt, "rail-favorites");
+        assert!(!rt.state.favorites.open);
+        assert_eq!(open(&rt).as_deref(), Some("200"));
+        press(&mut rt, "favorite-102");
+        assert_eq!(rt.state.chat.as_ref().unwrap().channel, "102");
+        assert!(rt.state.home.stars.active);
+        press(&mut rt, "community-10");
+        assert_eq!(open(&rt).as_deref(), Some("104"));
+        press(&mut rt, "rail-favorites");
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+        toggle_channel_star(&mut rt, "favorite-102");
+        assert_eq!(open(&rt).as_deref(), Some("200"));
+        toggle_channel_star(&mut rt, "favorite-200");
+        assert!(rt.find("favorites-welcome").is_some());
+        assert!(rt.state.chat.is_none());
+    }
+
+    #[test]
+    fn synced_stars_ignore_other_accounts_and_follow_access_changes() {
+        use fluxer_red_net::{FavoriteChannel, FavoriteChannels};
+        let mut rt = at_home();
+        let Session::SignedIn { attempt, .. } = &rt.state.session else {
+            unreachable!()
+        };
+        let current = *attempt;
+        let list = FavoriteChannels {
+            channels: vec![
+                FavoriteChannel {
+                    id: "102".into(),
+                    guild: "10".into(),
+                    nickname: Some("Atalho".into()),
+                    ..Default::default()
+                },
+                FavoriteChannel {
+                    id: "200".into(),
+                    guild: "@me".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        rt.update(|s, tx| {
+            s.on(
+                Event::Answer(current, Answer::FavoriteChannels(Ok(list))),
+                tx,
+            )
+        });
+        press(&mut rt, "rail-favorites");
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+        rt.update(|s, tx| {
+            s.on(
+                Event::Answer(
+                    Attempt(999),
+                    Answer::FavoriteChannels(Ok(Default::default())),
+                ),
+                tx,
+            )
+        });
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+        let mut changed = directory();
+        changed.communities.remove(0);
+        rt.update(|s, tx| s.on(Event::Answer(current, Answer::Live(changed.clone())), tx));
+        assert_eq!(open(&rt).as_deref(), Some("200"));
+    }
+
+    #[test]
+    fn favorite_picker_can_add_and_remove_without_leaving_the_list() {
+        let mut rt = at_home();
+        press(&mut rt, "rail-favorites");
+        assert!(rt.find("favorites-welcome").is_some());
+        press(&mut rt, "stars-header-trigger");
+        press(&mut rt, "add-channel");
+        press(&mut rt, "pick-102");
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+        press(&mut rt, "pick-102");
+        assert_eq!(open(&rt), None);
     }
 
     #[test]

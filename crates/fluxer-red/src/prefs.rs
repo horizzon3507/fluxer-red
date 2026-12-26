@@ -86,6 +86,7 @@ pub struct Prefs {
     pub density: Density,
     /// Whether new messages make notifications on this computer.
     pub notify: bool,
+    pub hide_favorites: bool,
     /// Whether notifications have the text of the message.
     pub preview: bool,
 }
@@ -97,6 +98,7 @@ impl Default for Prefs {
             font: FontSize::default(),
             density: Density::default(),
             notify: true,
+            hide_favorites: false,
             preview: true,
         }
     }

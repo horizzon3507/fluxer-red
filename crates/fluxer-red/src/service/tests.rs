@@ -235,6 +235,7 @@ fn the_live_connection_ends_with_the_login() {
     let mut bench = Bench::new();
     let token = Secret::new(bench.mock.sign_in());
     bench.service.follow(Attempt(1), token.clone());
+    assert_eq!(bench.next(), Answer::RefreshFavorites);
     assert!(matches!(bench.next(), Answer::Live(d) if d.communities.len() == 3));
     bench.service.sign_out(token);
     bench.wait_for(|mock| mock.seen().goodbyes == 1 && mock.sessions() == 0);
@@ -256,6 +257,7 @@ fn a_login_revoked_while_connected_is_forgotten() {
     };
     bench.service.follow(Attempt(3), account.token);
     assert!(matches!(bench.next(), Answer::Live(_)));
+    assert_eq!(bench.next(), Answer::RefreshFavorites);
     bench.mock.revoke_all();
     bench.mock.cut(Some(4004));
     assert_eq!(bench.next(), Answer::Failed(Problem::Revoked));
@@ -268,6 +270,7 @@ fn a_refusal_the_api_does_not_confirm_keeps_the_login() {
     let token = Secret::new(bench.mock.sign_in());
     bench.service.follow(Attempt(1), token);
     assert!(matches!(bench.next(), Answer::Live(_)));
+    assert_eq!(bench.next(), Answer::RefreshFavorites);
     bench.mock.cut(Some(4004));
     assert_eq!(bench.next(), Answer::Down);
     assert!(matches!(bench.next(), Answer::Live(_)));
