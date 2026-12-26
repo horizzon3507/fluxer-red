@@ -527,6 +527,7 @@ fn person(
 
 pub fn sample(s: &mut State, narrow: bool) {
     let line = |id: &str, name: &str, status: &str, count, avatar: &str, color| MemberRow {
+        tag: String::new(),
         id: id.into(),
         name: name.into(),
         status: status.into(),

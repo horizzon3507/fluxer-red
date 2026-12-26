@@ -300,3 +300,75 @@ fn pins_can_be_listed_added_and_removed() {
     instance.unpin(&token, "103", &id).unwrap();
     assert!(instance.pins(&token, "103").unwrap().is_empty());
 }
+
+#[test]
+fn inbox_previews_start_after_the_read_marker_and_split_large_batches() {
+    use fluxer_red_net::InboxRequest;
+    let (mock, server, token) = open();
+    let mut channels = Vec::new();
+    let mut expected = Vec::new();
+    for i in 301..309 {
+        let channel = i.to_string();
+        let seen = mock.say(&channel, "Antes");
+        expected.push(mock.say(&channel, "Depois"));
+        channels.push((channel, seen));
+    }
+    let hits = server
+        .inbox(&token, "1", InboxRequest::Unread(channels))
+        .unwrap();
+    assert_eq!(
+        hits.into_iter().map(|h| h.message.id).collect::<Vec<_>>(),
+        expected
+    );
+}
+
+#[test]
+fn mentions_are_independent_of_unread_and_support_filters_paging_and_dismissal() {
+    use fluxer_red_net::{InboxRequest, MentionFilters};
+    let (mock, server, token) = open();
+    let first = mock.say("102", "Oi <@1>");
+    let second = mock.say("103", "@everyone");
+    let third = mock.say("103", "<@1> tudo bem?");
+    let fetch = |before, exclude_everyone| {
+        server
+            .inbox(
+                &token,
+                "1",
+                InboxRequest::Mentions {
+                    filters: MentionFilters {
+                        exclude_everyone,
+                        ..Default::default()
+                    },
+                    guild: None,
+                    before,
+                },
+            )
+            .unwrap()
+            .into_iter()
+            .map(|h| h.message.id)
+            .collect::<Vec<_>>()
+    };
+    assert!(fetch(None, false).starts_with(&[third.clone(), second.clone(), first.clone()]));
+    assert_eq!(fetch(Some(third.clone()), true)[0], first);
+    server
+        .inbox(&token, "1", InboxRequest::Remove(second.clone()))
+        .unwrap();
+    assert!(!fetch(None, false).contains(&second));
+    server
+        .inbox(
+            &token,
+            "1",
+            InboxRequest::Read(
+                [first.clone(), third.clone()]
+                    .into_iter()
+                    .chain((1..101).map(|i| i.to_string()))
+                    .collect(),
+            ),
+        )
+        .unwrap();
+    assert!(
+        fetch(None, false)
+            .iter()
+            .all(|id| id != &first && id != &third)
+    );
+}

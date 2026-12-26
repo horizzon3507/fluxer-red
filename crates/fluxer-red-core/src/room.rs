@@ -24,6 +24,8 @@ pub struct Message {
     pub nonce: String,
     pub kind: u64,
     pub author: Person,
+    #[serde(default)]
+    pub author_tag: String,
     /// When it was sent, as ISO 8601.
     pub time: String,
     pub edited: bool,

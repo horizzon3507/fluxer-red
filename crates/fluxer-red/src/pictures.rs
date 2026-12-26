@@ -220,6 +220,7 @@ impl State {
             }
             FileNews::DiscoveryJoin(request, id, ok) => self.discovery_joined(request, id, ok, tx),
             FileNews::Search(request, result) => self.search.receive(request, result),
+            FileNews::Inbox(request, result) => self.receive_inbox(request, result),
             FileNews::Favorites(request, result) => self.favorites.receive(request, result),
             FileNews::Pins { channel, messages } => self.on_pins(channel, messages),
             FileNews::PinChanged {

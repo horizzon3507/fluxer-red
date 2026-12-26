@@ -1,3 +1,5 @@
+mod icons;
+mod inbox;
 use crate::{
     app::State,
     chat,
@@ -5,12 +7,14 @@ use crate::{
     session::Session,
 };
 use fluxer_red_net::{SavedPage, SearchHit};
+use inbox::{Feed, Tab};
 use rune::{El, TextEdit, Tx, row, text};
 use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, TextArea};
 
 #[derive(Default)]
 pub struct Favorites {
     pub open: bool,
+    feed: Feed,
     filter: TextEdit,
     only_files: bool,
     older: bool,
@@ -25,6 +29,7 @@ impl Favorites {
         let open = self.open;
         *self = Self {
             request: self.request + 1,
+            feed: self.feed.reset(),
             ..Default::default()
         };
         open
@@ -50,6 +55,8 @@ impl State {
         self.favorites.page = None;
         self.favorites.error = None;
         self.favorites.open = true;
+        self.favorites.feed = self.favorites.feed.reset();
+        self.favorites.feed.tab = Tab::Saved;
         self.favorites.older = before.is_some();
         self.favorites.loading = true;
         if let (Some(service), Session::SignedIn { account, .. }) = (&self.service, &self.session) {
@@ -78,9 +85,18 @@ impl State {
     }
 }
 
-pub fn button(k: &Kit) -> El {
-    crate::glyphs::button(&crate::glyphs::STAR_OUTLINE, "Favoritos", k)
-        .on_press(|s: &mut State| s.load_favorites(None, None))
+pub fn button(s: &State, k: &Kit) -> El {
+    let color = if s.favorites.open {
+        k.c.text_base
+    } else {
+        k.c.icon_base
+    };
+    IconButton::from_el(rune::icon(&icons::TRAY, 24.).color(color))
+        .variant(IconButtonVariant::Ghost)
+        .label("Caixa de entrada")
+        .help("Caixa de entrada")
+        .pressed(s.favorites.open)
+        .on_press(|s: &mut State| s.select_tab(s.favorites.feed.tab))
         .build(k)
         .key("favorites-button")
 }
@@ -90,6 +106,29 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !f.open {
         return;
     }
+    let mut inbox_kit = k.clone();
+    let pair = |dark, light| rune::Color::srgb(if k.dark { dark } else { light });
+    inbox_kit.c.bg_base = pair(0x2a2730, 0xfbfbfc);
+    inbox_kit.c.border_base = pair(0x423f48, 0xd8d9dd);
+    inbox_kit.c.layer_03 = pair(0x424048, 0xe5e5e8);
+    inbox_kit.c.text_muted = pair(0xc6c5cd, 0x696e7b);
+    let k = &inbox_kit;
+    let content = if f.feed.tab == Tab::Saved {
+        saved(s, k)
+    } else {
+        inbox::content(s, k)
+    };
+    let body = row()
+        .w_full()
+        .h_full()
+        .child(inbox::rail(s, k))
+        .child(rune::col().w(1.).h_full().fill(k.c.border_base))
+        .child(content.grow(1.).min_w(0.).h_full());
+    Panel::Favorites.show(k, layer, "Caixa de entrada", None, body);
+}
+
+fn saved(s: &State, k: &Kit) -> El {
+    let f = &s.favorites;
     let mut body = Panel::Favorites.list();
     let status = |note: &str| text(note.to_owned()).font(k.ty.ui).color(k.c.text_muted);
     if f.loading {
@@ -116,8 +155,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 "Nenhuma mensagem salva ainda",
                 "Salve uma mensagem para encontrá-la aqui depois.",
             ));
-            Panel::Favorites.show(k, layer, "Favoritos", None, body);
-            return;
+            return body;
         }
         if page.entries.is_empty() && !f.only_files && f.filter.text.trim().is_empty() {
             body = body.child(status("Nenhuma mensagem disponível nesta página."));
@@ -237,7 +275,50 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .px(4.)
         .child(filter.grow(1.).min_w(0.))
         .child(clip);
-    Panel::Favorites.show(k, layer, "Favoritos", Some(toolbar), body);
+    rune::col()
+        .child(
+            row()
+                .w_full()
+                .min_h(56.)
+                .items_center()
+                .px(12.)
+                .child(toolbar.grow(1.).min_w(0.)),
+        )
+        .child(body)
+}
+
+pub fn sample_inbox(s: &mut State, mentions: bool, empty: bool) {
+    s.select_tab(if mentions { Tab::Mentions } else { Tab::Unread });
+    let mut hits = vec![];
+    if mentions && !empty {
+        let mut message = chat::sample("904", "Até mais tarde, ");
+        message.people.push(fluxer_red_net::Person {
+            id: "1".into(),
+            name: "Marina".into(),
+            avatar: String::new(),
+        });
+        message.blocks[0].runs.push(fluxer_red_net::Run {
+            text: String::new(),
+            style: 0,
+            kind: fluxer_red_net::RunKind::User,
+            target: "1".into(),
+        });
+        hits.push(SearchHit {
+            channel_id: "102".into(),
+            message,
+        });
+    } else if !empty {
+        for (channel, id, words) in [
+            ("100", "904", "Novidades da semana"),
+            ("106", "903", "Já conferiram a nova versão do projeto?"),
+        ] {
+            hits.push(SearchHit {
+                channel_id: channel.into(),
+                message: chat::sample(id, words),
+            });
+        }
+    }
+    s.receive_inbox(s.favorites.request, Some(hits));
 }
 
 pub fn empty_scene(s: &mut State) {

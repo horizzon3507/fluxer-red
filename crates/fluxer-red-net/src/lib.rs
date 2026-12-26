@@ -2,10 +2,12 @@
 
 mod account;
 pub mod discovery;
+mod favorite_channels;
 mod files;
 mod gateway;
 mod handoff;
 mod http;
+mod inbox;
 mod instance;
 mod own;
 mod profile;
@@ -18,6 +20,7 @@ mod transfer;
 mod write;
 
 pub use account::User;
+pub use favorite_channels::{FavoriteCategory, FavoriteChannel, FavoriteChannels, FavoriteEdit};
 pub use files::Attachment;
 pub use fluxer_red_core::{
     Block, BlockKind, Channel, Community, CoreError, CustomStatus, Directory, Embed, EmbedField,
@@ -27,6 +30,7 @@ pub use fluxer_red_core::{
 pub use gateway::{End, News, Pace, Watch};
 pub use handoff::{Handoff, HandoffStatus};
 pub use http::NetError;
+pub use inbox::{InboxRequest, MENTION_LIMIT, MentionFilters};
 pub use instance::{Asset, Instance};
 pub use own::Change;
 pub use profile::{GuildMemberProfile, MutualGuild, Profile, ProfileDetails, ProfileUser};

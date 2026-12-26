@@ -92,7 +92,18 @@ impl State {
 
     pub fn quit(&mut self, cleanup: QuitCleanup) {
         if let Some(service) = &mut self.service {
-            service.shut_down(move || cleanup.finish());
+            let pending = self.home.stars.take_unsent();
+            if let Session::SignedIn { account, .. } = &self.session
+                && !pending.is_empty()
+            {
+                let flush = service.finish_favorites(account.token.clone(), pending);
+                service.shut_down(move || {
+                    flush();
+                    cleanup.finish();
+                });
+            } else {
+                service.shut_down(move || cleanup.finish());
+            }
         }
     }
 
@@ -104,6 +115,18 @@ impl State {
                     self.home.exploring = false;
                     self.follow_home(tx);
                 }
+            }
+            return;
+        }
+        if let Event::Answer(attempt, Answer::RefreshFavorites) = event {
+            if self.is_current(attempt) {
+                self.refresh_favorite_channels();
+            }
+            return;
+        }
+        if let Event::Answer(attempt, Answer::FavoriteChannels(result)) = event {
+            if self.is_current(attempt) {
+                self.received_favorite_channels(result, tx);
             }
             return;
         }
@@ -207,6 +230,7 @@ impl State {
         if !self.home.exploring {
             self.discovery.leave();
         }
+        self.reconcile_stars();
         self.follow_people(tx);
         self.show_avatars();
         if let (Some(service), Some(_)) = (&self.service, self.directory()) {
@@ -360,11 +384,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Session::SignedIn { account, link, .. } = &s.session
         && let Link::Live(directory) | Link::Lost(directory) = link
     {
-        let k = crate::theme::kit(prefs.theme.is_dark(cx.system_dark()), prefs.font.scale());
+        let k = crate::theme::kit(prefs.theme.is_dark(cx.system_dark()), prefs.font.scale())
+            .with_touch_controls(cx.touch_controls());
         let online = matches!(link, Link::Live(_));
         let page = home::view(s, account, directory, online, &k, cx);
         let mut layer = Vec::new();
-        compose::overlays(s, &k, &mut layer);
+        home::stars::overlays(s, directory, &k, &mut layer);
+        compose::overlays(s, &k, cx, &mut layer);
         pictures::overlay(s, &k, cx, &mut layer);
         crate::pins::overlay(s, &k, &mut layer);
         crate::search::overlay(s, &k, &mut layer);
@@ -395,7 +421,7 @@ fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
         return true;
     }
     if key.key == rune::Key::Escape
-        && (s.favorites.close() || s.search.close() || s.close_lightbox() || s.close_pins())
+        && (s.favorites.dismiss() || s.search.close() || s.close_lightbox() || s.close_pins())
     {
         return true;
     }
@@ -483,6 +509,41 @@ pub fn spec() -> AppSpec<State> {
                 thread.channel = "106".into();
                 s.chat = Some(thread);
             }),
+            ("favorite-channels", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                people::sample(s, false);
+                home::stars::sample(s);
+            }),
+            ("empty-favorites", |s| {
+                signed_in(s, "Marina", true, Link::Live(directory()));
+                s.home.stars.active = true;
+            }),
+            ("chat-unreads", |s| {
+                let mut places = directory();
+                for (index, id) in [(0, "904"), (3, "903")] {
+                    let c = &mut places.communities[0].channels[index];
+                    c.unread = true;
+                    c.last = id.into();
+                }
+                places.communities[0].channels[3].mentions = 1;
+                signed_in(s, "Marina", true, Link::Live(places));
+                s.home.open(Some("10".into()), "102".into());
+                s.chat = Some(sample_chat(chat::samples()));
+                crate::favorites::sample_inbox(s, false, false);
+            }),
+            ("chat-mentions", |s| {
+                in_channel(s);
+                crate::favorites::sample_inbox(s, true, false);
+            }),
+            ("chat-empty-unreads", |s| {
+                in_channel(s);
+                crate::favorites::sample_inbox(s, false, true);
+            }),
+            ("chat-empty-mentions", |s| {
+                in_channel(s);
+                crate::favorites::sample_inbox(s, true, true);
+            }),
             ("chat-favorites-empty", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
@@ -520,6 +581,11 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 crate::embeds::sample_scene(s);
             }),
+            ("chat-attachment-menu", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::sample_attachment_menu(s);
+            }),
             ("chat-attaching", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
@@ -549,6 +615,23 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
                 people::sample(s, true);
+            }),
+            ("profile-full", |s| {
+                let mut d = directory();
+                d.communities[0].name = "Estúdio Aurora".into();
+                d.communities[0].icon.clear();
+                let luna = &mut d.relationships[0];
+                luna.id = profile::LUNA.into();
+                luna.user.id = luna.id.clone();
+                luna.user.name = "Luna".into();
+                luna.user.avatar.clear();
+                d.direct[1].people[0] = luna.user.clone();
+                signed_in(s, "Rafa", true, Link::Live(d));
+                s.home.open(Some("10".into()), "102".into());
+                s.desk.open("102");
+                s.chat = Some(sample_chat(chat::samples()));
+                people::sample(s, false);
+                profile::sample_full(s);
             }),
             ("profile", |s| {
                 in_channel(s);
@@ -808,6 +891,7 @@ fn directory() -> Directory {
         unread: false,
         mentions: 0,
         can_write: true,
+        can_mention_everyone: false,
         can_delete: false,
         can_pin: false,
     };
@@ -1009,7 +1093,10 @@ mod tests {
             set(&mut state);
             let rt = runtime(state);
             let Some(([x, y, w, h], _)) = rt.presented("card") else {
-                let page = rt.presented("page").or_else(|| rt.presented("people"));
+                let page = rt
+                    .presented("favorites-welcome")
+                    .or_else(|| rt.presented("page"))
+                    .or_else(|| rt.presented("people"));
                 assert!(page.is_some(), "{name}: nothing is drawn");
                 continue;
             };
@@ -1039,6 +1126,176 @@ mod tests {
         rt
     }
 
+    fn toggle_channel_star(rt: &mut Runtime<State>, key: &str) {
+        let (x, y) = rt.find(key).unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        for _ in 0..10 {
+            rt.frame(1. / 60.);
+        }
+        press(rt, "toggle-channel-star");
+    }
+
+    #[test]
+    fn star_tracks_channels_across_places_without_replacing_the_community_selection() {
+        let mut rt = at_home();
+        toggle_channel_star(&mut rt, "channel-200");
+        press(&mut rt, "community-10");
+        press(&mut rt, "channel-104");
+        toggle_channel_star(&mut rt, "channel-102");
+        press(&mut rt, "rail-favorites");
+        assert!(!rt.state.favorites.open);
+        assert_eq!(open(&rt).as_deref(), Some("200"));
+        press(&mut rt, "favorite-102");
+        assert_eq!(rt.state.chat.as_ref().unwrap().channel, "102");
+        assert!(rt.state.home.stars.active);
+        press(&mut rt, "community-10");
+        assert_eq!(open(&rt).as_deref(), Some("104"));
+        press(&mut rt, "rail-favorites");
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+        toggle_channel_star(&mut rt, "favorite-102");
+        assert_eq!(open(&rt).as_deref(), Some("200"));
+        toggle_channel_star(&mut rt, "favorite-200");
+        assert!(rt.find("favorites-welcome").is_some());
+        assert!(rt.state.chat.is_none());
+    }
+
+    #[test]
+    fn header_star_toggles_the_channel_without_opening_saved_messages() {
+        let mut rt = at_home();
+        press(&mut rt, "community-10");
+        press(&mut rt, "channel-102");
+        press(&mut rt, "star-channel");
+        assert!(rt.find("unstar-channel").is_some());
+        assert!(!rt.state.favorites.open);
+        press(&mut rt, "rail-favorites");
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+        press(&mut rt, "unstar-channel");
+        assert!(rt.find("favorites-welcome").is_some());
+    }
+
+    #[test]
+    fn inbox_opens_from_empty_favorites_without_a_chat() {
+        let mut rt = at_home();
+        press(&mut rt, "rail-favorites");
+        assert!(rt.state.chat.is_none());
+        press(&mut rt, "favorites-button");
+        assert!(rt.state.favorites.open);
+    }
+
+    #[test]
+    fn saved_messages_stay_accessible_from_a_favorite_channel() {
+        let mut rt = at_home();
+        press(&mut rt, "community-10");
+        press(&mut rt, "channel-102");
+        press(&mut rt, "star-channel");
+        press(&mut rt, "rail-favorites");
+        press(&mut rt, "favorites-button");
+        assert!(rt.state.favorites.open);
+        assert!(rt.state.home.stars.active);
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+    }
+
+    #[test]
+    fn link_favorites_are_clickable_but_do_not_replace_the_chat() {
+        let mut rt = at_home();
+        rt.update(|s, tx| {
+            let mut d = directory();
+            let ch = d.communities[0]
+                .channels
+                .iter_mut()
+                .find(|ch| ch.id == "104")
+                .unwrap();
+            ch.kind = home::LINK;
+            let Session::SignedIn { attempt, .. } = &s.session else {
+                unreachable!()
+            };
+            s.on(Event::Answer(*attempt, Answer::Live(d)), tx);
+            s.received_favorite_channels(
+                Ok(fluxer_red_net::FavoriteChannels {
+                    channels: ["104", "102"]
+                        .map(|id| fluxer_red_net::FavoriteChannel {
+                            id: id.into(),
+                            guild: "10".into(),
+                            ..Default::default()
+                        })
+                        .into(),
+                    ..Default::default()
+                }),
+                tx,
+            );
+        });
+        press(&mut rt, "rail-favorites");
+        assert!(rt.find("favorite-104").is_some());
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+    }
+
+    #[test]
+    fn synced_stars_ignore_other_accounts_and_follow_access_changes() {
+        use fluxer_red_net::{FavoriteChannel, FavoriteChannels};
+        let mut rt = at_home();
+        let Session::SignedIn { attempt, .. } = &rt.state.session else {
+            unreachable!()
+        };
+        let current = *attempt;
+        let list = FavoriteChannels {
+            channels: vec![
+                FavoriteChannel {
+                    id: "102".into(),
+                    guild: "10".into(),
+                    nickname: Some("Atalho".into()),
+                    ..Default::default()
+                },
+                FavoriteChannel {
+                    id: "200".into(),
+                    guild: "@me".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        rt.update(|s, tx| {
+            s.on(
+                Event::Answer(current, Answer::FavoriteChannels(Ok(list))),
+                tx,
+            )
+        });
+        press(&mut rt, "rail-favorites");
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+        rt.update(|s, tx| {
+            s.on(
+                Event::Answer(
+                    Attempt(999),
+                    Answer::FavoriteChannels(Ok(Default::default())),
+                ),
+                tx,
+            )
+        });
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+        let mut changed = directory();
+        changed.communities.remove(0);
+        rt.update(|s, tx| s.on(Event::Answer(current, Answer::Live(changed.clone())), tx));
+        assert_eq!(open(&rt).as_deref(), Some("200"));
+    }
+
+    #[test]
+    fn favorite_picker_can_add_and_remove_without_leaving_the_list() {
+        let mut rt = at_home();
+        press(&mut rt, "rail-favorites");
+        assert!(rt.find("favorites-welcome").is_some());
+        press(&mut rt, "stars-header-trigger");
+        press(&mut rt, "add-channel");
+        press(&mut rt, "pick-102");
+        assert_eq!(open(&rt).as_deref(), Some("102"));
+        rt.update(|s, _| {
+            s.chat = Some(sample_chat(chat::samples()));
+            s.set_focused(true);
+        });
+        assert!(!rt.state.sees("102"));
+        press(&mut rt, "pick-102");
+        assert_eq!(open(&rt), None);
+    }
+
     #[test]
     fn discovery_opens_from_the_rail_and_returns_to_the_previous_channel() {
         let mut rt = at_home();
@@ -1048,6 +1305,12 @@ mod tests {
         assert!(rt.state.home.exploring);
         assert!(rt.state.chat.is_none());
         assert!(rt.presented("discover-search").is_some());
+        press(&mut rt, "rail-favorites");
+        assert!(!rt.state.home.exploring);
+        assert!(rt.state.home.stars.active);
+        press(&mut rt, "discover");
+        assert!(rt.state.home.exploring);
+        assert!(!rt.state.home.stars.active);
         press(&mut rt, "community-10");
         assert!(!rt.state.home.exploring);
         assert_eq!(open(&rt).as_deref(), Some("102"));

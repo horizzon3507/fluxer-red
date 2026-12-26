@@ -52,7 +52,7 @@ impl Panel {
         match self {
             Self::Search => s.search.close(),
             Self::Pins => s.close_pins(),
-            Self::Favorites => s.favorites.close(),
+            Self::Favorites => s.favorites.dismiss(),
         };
     }
 
@@ -122,7 +122,7 @@ impl Panel {
         if sidebar {
             content = content.child(row().w_full().h(1.).fill(k.c.border_base));
         }
-        let mut panel = match self {
+        let panel = match self {
             Self::Search => row().key("search").fill(k.c.page),
             Self::Pins => row()
                 .key("pins")
@@ -151,20 +151,7 @@ impl Panel {
         .border(1., k.c.border_base)
         .label(title.to_owned());
         if matches!(self, Self::Favorites) {
-            panel = panel
-                .child(
-                    col().w(45.).py(8.).items_center().child(
-                        row()
-                            .w(30.)
-                            .h(30.)
-                            .items_center()
-                            .justify_center()
-                            .radius(6.)
-                            .fill(k.c.layer_03)
-                            .child(icon(&BOOKMARK, 16.).color(k.c.text_base)),
-                    ),
-                )
-                .child(col().w(1.).h_full().fill(k.c.border_base));
+            return panel.child(body);
         }
         panel.child(content.child(body))
     }
@@ -185,7 +172,13 @@ impl Panel {
     }
 
     pub fn card(&self, s: &State, k: &Kit, m: &Message, actions: El) -> El {
+        self.message_row(s, k, m, actions)
+            .border(1., k.c.border_base)
+    }
+
+    pub fn message_row(&self, s: &State, k: &Kit, m: &Message, actions: El) -> El {
         let name = message::display_name(&m.author);
+        let inbox = matches!(self, Self::Favorites);
         let time = m
             .time
             .parse::<jiff::Timestamp>()
@@ -203,11 +196,10 @@ impl Panel {
         let mut card = row()
             .w_full()
             .px(16.)
-            .py(9.)
+            .py(if inbox { 12. } else { 9. })
             .gap(12.)
             .hover_group()
-            .radius(if search { 6. } else { 8. })
-            .border(1., k.c.border_base);
+            .radius(if search { 6. } else { 8. });
         if search {
             card = card.fill(if k.dark {
                 k.c.layer_01

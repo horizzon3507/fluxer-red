@@ -35,6 +35,7 @@ struct State {
     typed: usize,
     refusal: Option<(u16, Value)>,
     refuses_discovery: bool,
+    concurrent_preferences: Option<String>,
     gateway: gateway::State,
     messages: messages::State,
 }
@@ -320,6 +321,9 @@ fn api(
             };
             match (method, rest) {
                 (Method::Get, ["users", "@me"]) => (200, state.gateway.user.clone()),
+                (Method::Get, ["users", "@me", "settings"]) => {
+                    (200, state.gateway.user_settings.clone())
+                }
                 (Method::Patch, ["users" | "guilds", ..]) => account::patch(rest, body, state),
                 (Method::Post, ["users", "@me", "relationships"]) => {
                     let username = body["username"].as_str().unwrap_or_default().to_lowercase();
@@ -433,6 +437,10 @@ fn api(
                 ),
                 (Method::Get, ["users", id, "profile"]) => mock_profile(id, query),
                 (Method::Get, ["users", id]) => mock_user(id),
+                (Method::Post, ["channels", "messages", "bulk"]) => state.messages.bulk(body),
+                (_, ["users", "@me", "mentions", rest @ ..]) => {
+                    state.messages.mentions(method, rest, body, query)
+                }
                 (Method::Post, ["search", "messages"]) => state.messages.search(body),
                 (_, ["users", "@me", "saved-messages", rest @ ..]) => {
                     state.messages.favorites(method, rest, body, query)

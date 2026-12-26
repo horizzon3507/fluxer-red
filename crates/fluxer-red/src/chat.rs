@@ -511,6 +511,7 @@ pub fn sample(id: &str, words: &str) -> Message {
         nonce: String::new(),
         kind: 0,
         author: person("2", "Bia"),
+        author_tag: String::new(),
         time: "2026-12-20T12:00:00.000Z".into(),
         edited: false,
         pinned: false,

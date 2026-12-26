@@ -323,6 +323,28 @@ pub fn is_normal(message: &Message) -> bool {
     matches!(message.kind, DEFAULT | REPLY)
 }
 
+pub(crate) fn inbox_day(
+    message: &Message,
+    zone: &TimeZone,
+    previous: &mut Option<Date>,
+    k: &Kit,
+) -> Option<El> {
+    let date = local(message, zone)?.date();
+    if previous.replace(date) == Some(date) {
+        return None;
+    }
+    let weekday = [
+        "segunda-feira",
+        "terça-feira",
+        "quarta-feira",
+        "quinta-feira",
+        "sexta-feira",
+        "sábado",
+        "domingo",
+    ][date.weekday().to_monday_zero_offset() as usize];
+    Some(day(&format!("{weekday}, {}", full_date(date)), k).pb(10.))
+}
+
 fn day(name: &str, k: &Kit) -> El {
     let line = || el().grow(1.0).h(1.0).fill(k.c.border_muted);
     row()
@@ -501,12 +523,71 @@ impl<'a> Press<'a> {
     }
 }
 
+// Split only at whole graphemes, leaving the original message and its markdown untouched.
+fn unicode_runs(input: &[Run], revealed: bool) -> std::borrow::Cow<'_, [Run]> {
+    let mut out = Vec::new();
+    let mut next = 0;
+    for (i, run) in input.iter().enumerate() {
+        if run.kind != RunKind::Plain
+            || run.text.is_ascii()
+            || run.is(Run::CODE)
+            || (run.is(Run::SPOILER) && !revealed)
+        {
+            continue;
+        }
+        let part = |text: &str, kind| Run {
+            text: text.to_owned(),
+            kind,
+            style: run.style,
+            target: String::new(),
+        };
+        let mut start = 0;
+        for (at, glyph) in rune_unicode::grapheme_indices(&run.text) {
+            let mut chars = glyph.chars();
+            if let (Some(c), None) = (chars.next(), chars.next())
+                && !rune_unicode::is_emoji_presentation(c)
+            {
+                continue;
+            }
+            if crate::twemoji::lookup(glyph).is_none() {
+                continue;
+            }
+            if start == 0 {
+                out.extend_from_slice(&input[next..i]);
+                next = i + 1;
+            }
+            if start < at {
+                out.push(part(&run.text[start..at], RunKind::Plain));
+            }
+            out.push(part(glyph, RunKind::Emoji));
+            start = at + glyph.len();
+        }
+        if start > 0 && start < run.text.len() {
+            out.push(part(&run.text[start..], RunKind::Plain));
+        }
+    }
+    if out.is_empty() {
+        return std::borrow::Cow::Borrowed(input);
+    }
+    out.extend_from_slice(&input[next..]);
+    std::borrow::Cow::Owned(out)
+}
+
+fn emoji_image(s: &State, run: &Run, size: f32) -> Option<El> {
+    if run.target.is_empty() {
+        crate::twemoji::image(&run.text, size)
+    } else {
+        avatars::emoji(s, &run.target, size)
+    }
+}
+
 fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit) -> El {
     let revealed = is_revealed(s, message);
+    let runs = &unicode_runs(runs, revealed);
     let has_emoji = runs.iter().any(|run| {
         run.kind == RunKind::Emoji
             && (!run.is(Run::SPOILER) || revealed)
-            && avatars::emoji(s, &run.target, 20.0).is_some()
+            && (run.target.is_empty() || avatars::emoji(s, &run.target, 20.0).is_some())
     });
     if !has_emoji {
         return text_runs(s, message, runs, true, k);
@@ -562,10 +643,10 @@ fn emoji_line(
     let mut parts = Vec::new();
     let mut start = 0;
     for (idx, run) in runs.iter().enumerate() {
-        let is_image = run.kind == RunKind::Emoji
+        if run.kind == RunKind::Emoji
             && (!run.is(Run::SPOILER) || revealed)
-            && avatars::emoji(s, &run.target, size).is_some();
-        if is_image {
+            && let Some(image) = emoji_image(s, run, size)
+        {
             if start < idx {
                 let seg = &runs[start..idx];
                 if !seg
@@ -575,21 +656,36 @@ fn emoji_line(
                     parts.push(text_runs(s, message, seg, false, k));
                 }
             }
-            if let Some(image) = avatars::emoji(s, &run.target, size) {
-                parts.push(
-                    row()
-                        .key(format!(
-                            "emoji-{}-{}-{}",
-                            message.id,
-                            run.target,
-                            offset + idx
-                        ))
-                        .role("img")
-                        .label(run.text.clone())
-                        .items_center()
-                        .child(image),
-                );
-            }
+
+            let line = |y| el().absolute(0., y).size(size, 1.).fill(k.c.text_base);
+            parts.push(
+                row()
+                    .key(format!(
+                        "emoji-{}-{}-{}",
+                        message.id,
+                        run.target,
+                        offset + idx
+                    ))
+                    .role("img")
+                    .label(run.text.clone())
+                    .items_center()
+                    .child(image)
+                    .children(run.is(Run::STRIKE).then(|| line(size / 2.)))
+                    .children(run.is(Run::UNDERLINE).then(|| line(size - 1.)))
+                    // Rune excludes zero-opacity nodes from selection, so hide only the ink.
+                    .children(run.target.is_empty().then(|| {
+                        rich(
+                            run.text.clone(),
+                            vec![Span::new(0, run.text.len()).size(size * 0.8)],
+                        )
+                        .absolute(0., 0.)
+                        .size(size, size)
+                        .font(k.ty.body.lh(size))
+                        .color(k.c.text_base.alpha(0.))
+                        .selectable(true)
+                        .a11y_hidden()
+                    })),
+            );
             start = idx + 1;
         }
     }
@@ -976,6 +1072,16 @@ fn clock(time: &ZonedDateTime) -> String {
 }
 
 fn day_name(day: Date, today: Date) -> String {
+    if day == today {
+        return "Hoje".into();
+    }
+    if day.tomorrow().is_ok_and(|next| next == today) {
+        return "Ontem".into();
+    }
+    full_date(day)
+}
+
+fn full_date(day: Date) -> String {
     const MONTHS: [&str; 12] = [
         "janeiro",
         "fevereiro",
@@ -990,12 +1096,6 @@ fn day_name(day: Date, today: Date) -> String {
         "novembro",
         "dezembro",
     ];
-    if day == today {
-        return "Hoje".into();
-    }
-    if day.tomorrow().is_ok_and(|next| next == today) {
-        return "Ontem".into();
-    }
     let month = MONTHS[(day.month() - 1) as usize];
     format!("{} de {month} de {}", day.day(), day.year())
 }
@@ -1021,6 +1121,38 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(builds() > 1);
         rt
+    }
+
+    #[test]
+    fn inline_twemoji_preserves_formatting_and_hidden_content() {
+        let plain = |s: &str, style| Run {
+            text: s.into(),
+            style,
+            kind: RunKind::Plain,
+            target: String::new(),
+        };
+        let input = [
+            plain("Olá 👩🏽‍💻🇧🇷!\n❤️", Run::STRONG),
+            plain("🎉", Run::SPOILER),
+            plain("👍", Run::CODE),
+        ];
+        let symbols = [plain("Produto™ © 2026 ©️", 0)];
+        let split = unicode_runs(&symbols, false);
+        assert_eq!(split[0], plain("Produto™ © 2026 ", 0));
+        assert_eq!(split[1].kind, RunKind::Emoji);
+        let parts = unicode_runs(&input, false);
+        assert_eq!(
+            parts
+                .iter()
+                .filter(|r| r.kind == RunKind::Emoji)
+                .map(|r| r.text.as_str())
+                .collect::<Vec<_>>(),
+            ["👩🏽‍💻", "🇧🇷", "❤️"]
+        );
+        assert_eq!(parts[0], plain("Olá ", Run::STRONG));
+        assert_eq!(parts[3], plain("!\n", Run::STRONG));
+        assert_eq!(&parts[5..], &input[1..]);
+        assert_eq!(unicode_runs(&input, true)[5].kind, RunKind::Emoji);
     }
 
     #[test]

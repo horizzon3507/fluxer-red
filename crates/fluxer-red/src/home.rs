@@ -1,5 +1,7 @@
 //! The communities, their channels and the direct messages.
 
+pub mod stars;
+
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -44,6 +46,7 @@ pub struct Home {
     community: Option<String>,
     /// The channel last open in each community, with direct messages under `None`.
     channels: HashMap<Option<String>, String>,
+    pub stars: stars::Stars,
     pane: PaneState,
     collapsed: std::collections::BTreeSet<String>,
 }
@@ -52,6 +55,7 @@ impl Home {
     pub fn new() -> Self {
         Self {
             exploring: false,
+            stars: Default::default(),
             community: None,
             channels: HashMap::new(),
             collapsed: Default::default(),
@@ -63,18 +67,21 @@ impl Home {
     pub fn forget(&mut self) {
         self.exploring = false;
         self.community = None;
+        self.stars = Default::default();
         self.channels.clear();
         self.collapsed.clear();
     }
 
     pub fn go_to(&mut self, community: Option<String>) {
         self.exploring = false;
+        self.stars.active = false;
         self.community = community;
     }
 
     /// Opens a channel of the community on the screen, which isn't the chosen one if that is gone.
     pub fn open(&mut self, community: Option<String>, channel: String) {
         self.exploring = false;
+        self.stars.active = false;
         self.channels.insert(community.clone(), channel);
         self.community = community;
         // In a narrow window the list floats over the page.
@@ -82,6 +89,7 @@ impl Home {
     }
 
     pub fn explore(&mut self) {
+        self.stars.active = false;
         self.exploring = true;
         self.pane.end_peek();
     }
@@ -94,6 +102,13 @@ impl Home {
         if self.exploring {
             return None;
         }
+        if self.stars.active {
+            let id = self.stars.selected.as_ref()?;
+            return directory
+                .communities
+                .iter()
+                .find(|c| c.channels.iter().any(|ch| ch.id == *id));
+        }
         let id = self.community.as_ref()?;
         directory.communities.iter().find(|c| c.id == *id)
     }
@@ -101,6 +116,10 @@ impl Home {
     pub fn channel<'a>(&self, directory: &'a Directory) -> Option<&'a Channel> {
         if self.exploring {
             return None;
+        }
+        if self.stars.active {
+            return chat::find_channel(directory, self.stars.selected.as_deref()?)
+                .map(|(_, ch)| ch);
         }
         let community = self.community(directory);
         let list = community.map_or(&directory.direct, |c| &c.channels);
@@ -120,7 +139,9 @@ pub fn view(
     let community = s.home.community(directory);
     let channel = s.home.channel(directory);
     let exploring = s.home.exploring;
-    let friends_open = !exploring && community.is_none() && s.social.friends_open;
+    let starred = s.home.stars.active;
+    let welcome = starred && channel.is_none();
+    let friends_open = !exploring && !starred && community.is_none() && s.social.friends_open;
     let window = cx.window_width();
     let mut sidebar = s.home.pane;
     let mut members = s.people.pane;
@@ -152,6 +173,13 @@ pub fn view(
                         .h_full()
                         .child(if exploring {
                             crate::discovery::sidebar(k)
+                        } else if starred {
+                            stars::sidebar(
+                                s,
+                                directory,
+                                k,
+                                rune_kit::shell::toolbar_height(&chrome),
+                            )
                         } else {
                             channels(
                                 s,
@@ -206,17 +234,18 @@ pub fn view(
         let place = community.map_or("", |c| &c.id);
         trailing.push(loudness::button(place, channel, k));
     }
-    if channel.is_some() && !friends_open {
+    if let Some(ch) = channel.filter(|_| !friends_open) {
         trailing.push(crate::pins::button(s, k));
-    }
-    if s.chat.is_some() && !friends_open {
-        trailing.push(crate::favorites::button(k));
+        trailing.extend(stars::header_button(s, ch, k));
     }
     if listed && !friends_open {
         trailing.push(people::button(s, narrow, k));
     }
     if s.chat.is_some() && !friends_open {
         trailing.push(crate::search::button(s, width > 620., k));
+    }
+    if !welcome && !friends_open {
+        trailing.push(crate::favorites::button(s, k));
     }
     if !trailing.is_empty() {
         toolbar = toolbar.trailing(
@@ -234,6 +263,8 @@ pub fn view(
             16.
         };
         crate::discovery::page(s, if overlay { window } else { width }, window, k, inset)
+    } else if welcome {
+        stars::welcome(s, k)
     } else if s.people_cover() && !friends_open && !s.search.open {
         people::view(s, k)
     } else if friends_open {
@@ -259,8 +290,13 @@ pub fn view(
             chat
         }
     };
+    let page = if welcome || friends_open {
+        page.child(crate::favorites::button(s, k).pin(None, Some(8.), Some(8.), None))
+    } else {
+        page
+    };
     let mut split = SplitView::new(page);
-    if !friends_open && !exploring {
+    if !friends_open && !welcome && !exploring {
         split = split.toolbar(toolbar);
     }
     if listed && !friends_open && !exploring && !s.people_cover() && !s.search.open {
@@ -316,6 +352,8 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
     s.prefs.now.hash(&mut h);
     s.home.exploring.hash(&mut h);
     s.discovery.disabled.hash(&mut h);
+    let starred = s.home.stars.active;
+    starred.hash(&mut h);
     open.map(|c| c.id.as_str()).hash(&mut h);
     s.unread(&directory.direct).hash(&mut h);
     for c in &directory.communities {
@@ -332,7 +370,7 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
         let direct = tile(
             "direct",
             "Mensagens diretas",
-            !s.home.exploring && open.is_none(),
+            !starred && !s.home.exploring && open.is_none(),
             true,
             s.unread(&directory.direct),
             None,
@@ -341,7 +379,7 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
         );
         let tiles = directory.communities.iter().map(|c| {
             let name = place_name(Some(c));
-            let selected = open.is_some_and(|open| open.id == c.id);
+            let selected = !starred && open.is_some_and(|open| open.id == c.id);
             tile(
                 &format!("community-{}", c.id),
                 name,
@@ -386,24 +424,7 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
             .gap(10.0)
             .py(6.0)
             .child(direct)
-            .child(
-                col()
-                    .key("rail-favorites")
-                    .w(TILE)
-                    .h(TILE)
-                    .shrink_by(0.)
-                    .center()
-                    .radius(TILE / 2.)
-                    .fill(k.c.layer_02)
-                    .hover_fill(k.c.layer_03)
-                    .role("listitem")
-                    .label("Mensagens favoritas")
-                    .help("Mensagens favoritas")
-                    .focusable(true)
-                    .focus_ring(2., 2., k.c.border_focus)
-                    .on_press(|s: &mut State, _: &mut Tx| s.load_favorites(None, None))
-                    .child(rune::icon(&glyphs::STAR, 26.).color(k.c.text_base)),
-            )
+            .children((!s.prefs.now.hide_favorites).then(|| stars::button(starred, k)))
             .child(row().w(32.).h(1.).fill(k.c.border_base))
             .children(tiles)
             .children(
@@ -852,14 +873,7 @@ fn channels(
                 } else {
                     item
                 };
-                let muted = channel.id.clone();
-                let item = if link {
-                    item
-                } else {
-                    item.on_secondary_press(move |s: &mut State, _, _| {
-                        s.open_loudness(&at, Some(muted.clone()));
-                    })
-                };
+                let item = stars::with_menu(item, channel, at, s.prefs.now.hide_favorites);
                 // The arrow keys open what they land on, which must not start the browser.
                 if link { item.no_focus_follows() } else { item }
             });

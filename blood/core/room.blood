@@ -23,6 +23,7 @@ pub struct Message {
     pub nonce: str
     pub kind: u64
     pub author: Person
+    pub author_tag: str
     /// When it was sent, as ISO 8601.
     pub time: str
     pub edited: bool
@@ -442,6 +443,7 @@ priv fn read_message(wire: WireMessage) -> Message {
         nonce: read_nonce(wire.nonce)
         kind: wire.r#type
         author: person(wire.author)
+        author_tag: user_tag(wire.author)
         time: wire.timestamp.clone()
         edited: wire.edited_timestamp is Some(_)
         pinned: wire.pinned ?? false

@@ -36,6 +36,7 @@ fn list(channel: &str, rows: usize, size: u64) -> Members {
         size,
         rows: (0..rows)
             .map(|i| MemberRow {
+                tag: String::new(),
                 id: i.to_string(),
                 name: format!("Pessoa {i}"),
                 status: "online".into(),

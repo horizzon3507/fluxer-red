@@ -33,6 +33,8 @@ test "everyone role and channel overwrites control writing and moderation" {
     // DM: always can_write, never can_delete
     assert dir.direct[0].can_write
     assert !dir.direct[0].can_delete
+    assert !dir.direct[0].can_mention_everyone
+    assert !chans[0].can_mention_everyone
 }
 
 test "role overwrites combine allow over deny and member overwrite wins last" {
@@ -55,6 +57,7 @@ test "administrator and owner bypass overwrites while timeout blocks writing and
     assert receive(mut g, ready_frame(guilds), 1777593600000)? == .Ready
     let dir = arranged(g.directory, g.reads)
     assert dir.communities[0].channels[0].can_write
+    assert dir.communities[0].channels[0].can_mention_everyone
     assert dir.communities[0].channels[0].can_delete
     assert dir.communities[1].channels[0].can_write
     assert dir.communities[1].channels[0].can_delete
