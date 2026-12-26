@@ -1143,3 +1143,35 @@ fn author_tag_matches_without_members_sidebar() {
     let (_, candidates) = crate::autocomplete::candidates(&rt.state).unwrap();
     assert_eq!(candidates[0].label, "Bia");
 }
+
+#[test]
+fn a_refused_sticker_does_not_hold_later_messages() {
+    let mut rt = start("chat-stickers");
+    press(&mut rt, "sticker-1f525");
+    write(&mut rt, "próxima");
+    key(&mut rt, Key::Enter, false);
+    assert_eq!(sent(&rt), ["", "próxima"]);
+    finish(
+        &mut rt,
+        Err(NetError::Api {
+            status: 403,
+            code: "MISSING_PERMISSIONS".into(),
+            retry_after: None,
+        }),
+    );
+    assert!(rt.find("sticker-refused").is_some());
+    assert_eq!(sent(&rt), ["próxima"]);
+    finish(&mut rt, Ok(()));
+    assert!(sent(&rt).is_empty());
+    press(&mut rt, "dismiss-sticker-error");
+    assert!(rt.find("sticker-refused").is_none());
+}
+
+#[test]
+fn direct_messages_do_not_offer_community_stickers() {
+    let mut rt = start("chat-stickers");
+    assert!(rt.find("sticker-1f525").is_some());
+    rt.update(|s, _| s.home.go_to(None));
+    settle(&mut rt);
+    assert!(rt.find("sticker-1f525").is_none());
+}

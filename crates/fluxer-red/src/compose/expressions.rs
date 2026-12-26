@@ -26,7 +26,6 @@ pub struct Picker {
     page: Option<GifPage>,
     results: Option<Result<Vec<Gif>, ()>>,
     selected: Option<Sticker>,
-    guild: Option<String>,
     pending: std::collections::HashSet<Asset>,
 }
 
@@ -56,16 +55,21 @@ fn sticker_asset(sticker: &Sticker) -> Asset {
 
 fn groups(s: &State) -> impl Iterator<Item = &fluxer_red_net::Community> {
     s.directory()
+        .and_then(|d| s.home.community(d))
         .into_iter()
-        .flat_map(|d| &d.communities)
-        .filter(|g| g.available && !g.stickers.is_empty())
+        .filter(|g| {
+            g.available
+                && !g.stickers.is_empty()
+                && s.chat
+                    .as_ref()
+                    .is_some_and(|chat| g.channels.iter().any(|c| c.id == chat.channel))
+        })
 }
 
 fn stickers(s: &State) -> impl Iterator<Item = &Sticker> {
     let p = &s.desk.expressions;
     let q = p.query.text.trim().to_lowercase();
     groups(s)
-        .filter(|g| p.guild.as_ref().is_none_or(|id| id == &g.id))
         .flat_map(|g| &g.stickers)
         .filter(move |v| v.name.to_lowercase().contains(&q))
 }
@@ -162,7 +166,11 @@ impl State {
     }
 
     fn send_expression(&mut self, text: String, sticker: Option<Sticker>, tx: &mut Tx) {
-        if !self.can_write() {
+        if !self.can_write()
+            || sticker
+                .as_ref()
+                .is_some_and(|v| !stickers(self).any(|current| current.id == v.id))
+        {
             return;
         }
         let Some(channel) = self.chat.as_ref().map(|c| c.channel.clone()) else {
@@ -589,7 +597,6 @@ fn sticker_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
     let query = p.query.text.to_lowercase();
     let mut any = false;
     for g in groups(s) {
-        let id = g.id.clone();
         let face = |size: f32| {
             let asset = crate::avatars::community_asset(g);
             if asset.as_ref().is_some_and(|a| s.avatars.get(a).is_some()) {
@@ -610,20 +617,14 @@ fn sticker_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
                         .color(k.c.text_muted),
                 )
         };
-        rail = rail.child(button(&g.name, k).w(32.).h(32.).child(face(24.)).on_press(
-            move |s: &mut State| {
-                let p = &mut s.desk.expressions;
-                p.guild = if p.guild.as_ref() == Some(&id) {
-                    None
-                } else {
-                    Some(id.clone())
-                };
-                s.expression_search();
-            },
-        ));
-        if p.guild.as_ref().is_some_and(|id| id != &g.id) {
-            continue;
-        }
+        rail = rail.child(
+            col()
+                .w(32.)
+                .h(32.)
+                .center()
+                .label(g.name.clone())
+                .child(face(24.)),
+        );
         let matches: Vec<_> = g
             .stickers
             .iter()

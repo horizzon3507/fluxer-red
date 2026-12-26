@@ -68,7 +68,8 @@ pub struct Compose {
     /// The message the next one answers.
     answer: Option<Answer>,
     edit: Option<Edit>,
-    /// Sent one at a time, so they arrive in order. One that fails holds the ones after it.
+    rejected_sticker: Option<String>,
+    /// Sent one at a time, so they arrive in order.
     queue: VecDeque<Outgoing>,
     first: Phase,
     /// The first one, while it is busy.
@@ -559,13 +560,19 @@ impl State {
         let compose = self.desk.channels.get_mut(channel);
         match write {
             // One that was cancelled has nothing left to say.
-            Write::Send(_, transfer) => {
+            Write::Send(draft, transfer) => {
                 if let Some(compose) = compose
                     && compose.sending.as_ref() == Some(transfer)
                 {
                     compose.sending = None;
                     compose.first = phase;
-                    if result.is_ok() {
+                    if let Some(sticker) = &draft.sticker
+                        && matches!(result, Err(NetError::Api { .. }))
+                    {
+                        compose.rejected_sticker = Some(sticker.name.clone());
+                        compose.first = Phase::Idle;
+                    }
+                    if compose.first == Phase::Idle {
                         compose.queue.pop_front();
                         self.send_next(channel);
                     }
@@ -725,6 +732,31 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         .px(6.0)
         .pb(6.0)
         .gap(6.0);
+    if let Some(name) = &compose.rejected_sticker {
+        out = out.child(
+            row()
+                .w_full()
+                .items_center()
+                .key("sticker-refused")
+                .child(
+                    col()
+                        .grow(1.)
+                        .min_w(0.)
+                        .child(problem(&format!("O Fluxer recusou a figurinha {name}."), k)),
+                )
+                .child(
+                    Button::new("Fechar")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| {
+                            if let Some(c) = s.compose() {
+                                c.rejected_sticker = None;
+                            }
+                        })
+                        .build(k)
+                        .key("dismiss-sticker-error"),
+                ),
+        );
+    }
     if let Some(edit) = &compose.edit {
         out = out.child(purpose("Editando a mensagem", k));
         match edit.phase {
