@@ -1065,7 +1065,13 @@ fn sticker_search_preserves_the_draft_and_sends_only_the_selection() {
 #[test]
 fn switching_pickers_and_escape_do_not_send() {
     let mut rt = start("chat");
-    press(&mut rt, "insert-gif");
+    write(&mut rt, "rascunho");
+    press(&mut rt, "insert-emoji");
+    assert!(rt.find("reaction-search").is_some());
+    press(&mut rt, "insert-sticker");
+    assert!(rt.find("reaction-search").is_none());
+    assert_eq!(field(&rt), "rascunho");
+    press(&mut rt, "tab-GIFs");
     press(&mut rt, "tab-Figurinhas");
     assert!(rt.find("expression-search").is_some());
     key(&mut rt, Key::Escape, false);

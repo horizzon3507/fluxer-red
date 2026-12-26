@@ -10,7 +10,7 @@ use rune_kit::{Kit, Placement, Popover, TextArea};
 use super::{Draft, FIELD, Outgoing, Session, State, Timestamp};
 use crate::glyphs;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab {
     Gifs,
     Favorites,
@@ -388,7 +388,8 @@ pub fn overlay(s: &State, k: &Kit, w: f32, h: f32, layer: &mut Vec<El>) {
         border_color: Some(k.c.text_base.alpha(0.07)),
         ..rune_kit::PopoverMetrics::kit(k)
     });
-    Popover::new("expressions")
+    // Remount anchored content on tab changes (Rune #11981, sparse accessibility slots).
+    Popover::new(format!("expressions-{tab:?}"))
         .shadows(vec![rune::Shadow {
             y: 6.,
             blur: 24.,
