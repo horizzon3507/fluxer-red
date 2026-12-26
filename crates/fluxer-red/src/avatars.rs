@@ -72,6 +72,12 @@ impl Avatars {
         self.order.clear();
     }
 
+    fn prioritize(&mut self, wanted: &[Asset]) {
+        let visible: HashSet<_> = wanted.iter().collect();
+        self.order.retain(|asset| !visible.contains(asset));
+        self.order.extend(wanted.iter().rev().cloned());
+    }
+
     fn trim(&mut self) {
         while self.all.len() > MAX_COUNT || self.bytes() > MAX_BYTES {
             let Some(oldest) = self.order.pop_front() else {
@@ -110,10 +116,15 @@ impl State {
         if !matches!(self.session, Session::SignedIn { .. }) {
             return;
         }
+        if enqueue_missing {
+            self.avatars.prioritize(&wanted);
+        }
         for asset in wanted {
-            if enqueue_missing && !self.avatars.all.contains_key(&asset) {
-                self.avatars.order.push_back(asset.clone());
-                self.avatars.all.insert(asset.clone(), Slot::Waiting);
+            if enqueue_missing {
+                self.avatars
+                    .all
+                    .entry(asset.clone())
+                    .or_insert(Slot::Waiting);
             }
             if matches!(self.avatars.all.get(&asset), Some(Slot::Waiting))
                 && self.avatars.busy < LINES
@@ -477,6 +488,22 @@ mod tests {
         }
         // Colors that already meet contrast keep their exact RGB.
         assert_eq!(role_color(0xE06C75, &dark), Color::srgb(0xE06C75));
+    }
+
+    #[test]
+    fn current_avatar_survives_previous_search_eviction() {
+        let mut cache = Avatars::default();
+        let asset = |i: usize| Asset::Avatar {
+            user: i.to_string(),
+            hash: "h".into(),
+        };
+        for i in 0..MAX_COUNT {
+            cache.put(asset(i), sample_image([1; 3], [2; 3]));
+        }
+        cache.prioritize(&[asset(0)]);
+        cache.put(asset(MAX_COUNT), sample_image([1; 3], [2; 3]));
+        assert!(cache.get(&asset(0)).is_some());
+        assert!(cache.get(&asset(1)).is_none());
     }
 
     #[test]
