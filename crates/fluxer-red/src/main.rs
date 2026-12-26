@@ -12,6 +12,7 @@ mod glyphs;
 mod home;
 mod login;
 mod message;
+mod panels;
 mod people;
 mod pictures;
 mod pins;
