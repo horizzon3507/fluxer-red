@@ -216,7 +216,6 @@ fn build(
         let name_seed = author_seed.clone();
         words = words.child(
             row()
-                .key(format!("profile-author-{}", message.id))
                 .w_full()
                 .gap(8.0)
                 .items_center()
@@ -280,7 +279,7 @@ fn build(
     } else {
         let face_seed = author_seed;
         avatars::face(s, author_asset, author, FACE, k)
-            .key("author-avatar")
+            .key(format!("profile-author-{}", message.id))
             .on_press(move |s: &mut State, _: &mut Tx| s.open_profile(face_seed.clone()))
     };
     let mut line = row()
