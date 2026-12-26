@@ -215,6 +215,92 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
     );
 }
 
+pub fn settings_preview(s: &State, name: &str, bio: &str, pronouns: &str, k: &Kit) -> El {
+    let Session::SignedIn { account, .. } = &s.session else {
+        return el();
+    };
+    let user = &account.user;
+    let profile = Profile {
+        user: ProfileUser {
+            id: user.id.clone(),
+            username: user.username.clone(),
+            discriminator: user.discriminator.clone(),
+            global_name: Some(name.to_owned()),
+            avatar: user.avatar.clone(),
+            pronouns: Some(pronouns.to_owned()),
+            bio: Some(bio.to_owned()),
+            accent_color: Some(0x6058c6),
+            ..ProfileUser::default()
+        },
+        ..Profile::default()
+    };
+    let card = ProfileCard {
+        seed: ProfileSeed {
+            user_id: user.id.clone(),
+            community: None,
+            name: name.into(),
+            username: None,
+            avatar: None,
+            status: s.status().map(str::to_owned),
+            color: 0,
+            focus_return: None,
+        },
+        phase: Phase::Ready(Box::new(profile)),
+        view: View::Full,
+    };
+    let (content, accent) = card_content(s, &card, true, true, k);
+    col()
+        .key("settings-preview")
+        .w_full()
+        .padding(2.5)
+        .radius(6.)
+        .fill(accent)
+        .border(2.5, accent)
+        .child(content)
+}
+
+fn card_content(
+    s: &State,
+    card: &ProfileCard,
+    preview: bool,
+    is_self: bool,
+    k: &Kit,
+) -> (El, Color) {
+    let loaded = match &card.phase {
+        Phase::Ready(profile) => Some(profile.as_ref()),
+        _ => None,
+    };
+    let name = loaded
+        .map(Profile::display_name)
+        .filter(|n| !n.is_empty())
+        .unwrap_or(&card.seed.name);
+    let name = if name.is_empty() {
+        "Pessoa desconhecida"
+    } else {
+        name
+    };
+    let accent = loaded
+        .and_then(Profile::accent_color)
+        .map(rgb_color)
+        .unwrap_or(k.c.layer_03);
+    let content = col()
+        .fill(background(k))
+        .corners([0., 0., 3.5, 3.5])
+        .w_full()
+        .shrink_by(0.)
+        .child(header(s, card, name, accent, k))
+        .child(details(s, card, loaded, name, is_self, preview, k))
+        .child(
+            col()
+                .key("profile-actions")
+                .px(12.)
+                .pt(20.)
+                .pb(12.)
+                .child(action(card, is_self, preview, k)),
+        );
+    (content, accent)
+}
+
 fn show_full(s: &mut State) {
     if let Some(card) = &mut s.profile {
         card.view = View::Full;
@@ -239,38 +325,7 @@ fn profile_panel(
     cx: &rune::Cx<State>,
     is_self: bool,
 ) -> El {
-    let loaded = match &card.phase {
-        Phase::Ready(profile) => Some(profile.as_ref()),
-        _ => None,
-    };
-    let name = loaded
-        .map(Profile::display_name)
-        .filter(|n| !n.is_empty())
-        .unwrap_or(&card.seed.name);
-    let name = if name.is_empty() {
-        "Pessoa desconhecida"
-    } else {
-        name
-    };
-    let accent = loaded
-        .and_then(Profile::accent_color)
-        .map(rgb_color)
-        .unwrap_or(k.c.layer_03);
-    let content = col()
-        .fill(background(k))
-        .corners([0., 0., 3.5, 3.5])
-        .w_full()
-        .shrink_by(0.)
-        .child(header(s, card, name, accent, k))
-        .child(details(s, card, loaded, name, is_self, k))
-        .child(
-            col()
-                .key("profile-actions")
-                .px(12.)
-                .pt(20.)
-                .pb(12.)
-                .child(action(card, is_self, k)),
-        );
+    let (content, accent) = card_content(s, card, false, is_self, k);
     col()
         .key("profile-card")
         .role("dialog")
@@ -352,7 +407,13 @@ fn identity(card: &ProfileCard, loaded: Option<&Profile>, name: &str, k: &Kit) -
     identity
 }
 
-fn membership(s: &State, card: &ProfileCard, profile: &Profile, k: &Kit) -> Option<El> {
+fn membership(
+    s: &State,
+    card: &ProfileCard,
+    profile: &Profile,
+    preview: bool,
+    k: &Kit,
+) -> Option<El> {
     let joined = profile
         .joined_at()
         .and_then(|iso| iso.parse::<Timestamp>().ok());
@@ -363,6 +424,19 @@ fn membership(s: &State, card: &ProfileCard, profile: &Profile, k: &Kit) -> Opti
         .parse::<u64>()
         .ok()
         .and_then(|id| Timestamp::from_millisecond(1_420_070_400_000 + (id >> 22) as i64).ok());
+    if preview && let Some(created) = created {
+        return Some(
+            col()
+                .key("profile-meta")
+                .gap(4.)
+                .child(
+                    text("Membro do Fluxer desde")
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base),
+                )
+                .child(date_row("Fluxer", None, created, k)),
+        );
+    }
     if created.is_none() && joined.is_none() {
         return None;
     }
@@ -415,6 +489,7 @@ fn details(
     loaded: Option<&Profile>,
     name: &str,
     is_self: bool,
+    preview: bool,
     k: &Kit,
 ) -> El {
     let bio = loaded.map(Profile::bio).unwrap_or("");
@@ -436,7 +511,7 @@ fn details(
                 .wrap(),
         );
     }
-    if let Some(meta) = loaded.and_then(|profile| membership(s, card, profile, k)) {
+    if let Some(meta) = loaded.and_then(|profile| membership(s, card, profile, preview, k)) {
         body = body.child(meta);
     }
     if let Some(member) = loaded.and_then(|p| p.guild_member.as_ref()) {
@@ -495,20 +570,15 @@ fn details(
     body
 }
 
-fn action(card: &ProfileCard, is_self: bool, k: &Kit) -> El {
+fn action(card: &ProfileCard, is_self: bool, preview: bool, k: &Kit) -> El {
     let scale = k.ty.ui.size / 14.;
     let uid = card.seed.user_id.clone();
-    let (key, label, glyph) = if is_self {
+    let (key, label, glyph) = if is_self && !preview {
         ("profile-edit", "Editar perfil", &PENCIL)
     } else {
         ("profile-dm", "Enviar mensagem", &CHAT)
     };
-    row()
-        .key(key)
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .focus_ring(2., 2., k.c.border_focus)
+    let button = row()
         .w_full()
         .h(34. * scale.max(1.))
         .border(1., k.c.white.alpha(0.18))
@@ -516,6 +586,17 @@ fn action(card: &ProfileCard, is_self: bool, k: &Kit) -> El {
         .gap(6.)
         .radius(8.)
         .fill(Color::srgb(0x413cdd))
+        .child(icon(glyph, 16.).color(k.c.white))
+        .child(text(label).font(font(k, 13., 600., 18.)).color(k.c.white));
+    if preview {
+        return button.opacity(0.45).a11y_hidden();
+    }
+    button
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .focus_ring(2., 2., k.c.border_focus)
         .hover(Color::srgb(0x3530bb))
         .on_press(move |s: &mut State, tx: &mut Tx| {
             s.close_profile();
@@ -525,8 +606,6 @@ fn action(card: &ProfileCard, is_self: bool, k: &Kit) -> El {
                 s.start_dm(uid.clone(), tx)
             }
         })
-        .child(icon(glyph, 16.).color(k.c.white))
-        .child(text(label).font(font(k, 13., 600., 18.)).color(k.c.white))
 }
 
 // FluxerIconMark.tsx, fluxerapp/fluxer (AGPL-3.0-or-later).
@@ -541,7 +620,7 @@ static CHAT: Icon = Icon {
     view: 16.,
     body: r#"<path fill="currentColor" d="M2 8a6 6 0 1 1 6 6H2Z"/>"#,
 };
-static PENCIL: Icon = Icon {
+pub(crate) static PENCIL: Icon = Icon {
     name: "profile-pencil",
     view: 16.,
     body: r#"<path fill="none" stroke="currentColor" stroke-width="1.2" d="M2 11l9-9 3 3-9 9H2ZM9 4l3 3"/>"#,

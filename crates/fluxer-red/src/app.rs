@@ -353,7 +353,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::pins::overlay(s, &k, &mut layer);
         crate::search::overlay(s, &k, &mut layer);
         crate::favorites::overlay(s, &k, &mut layer);
-        settings::overlay(s, &k, &mut layer);
+        settings::overlay(s, &k, cx, &mut layer);
         profile::overlays(s, &k, cx, &mut layer);
         social::overlays(s, &k, cx.window_height(), &mut layer);
         return rune_kit::root(page, layer);
@@ -622,6 +622,10 @@ pub fn spec() -> AppSpec<State> {
                 s.chat = Some(sample_chat(chat::samples()));
                 s.settings.open = Some(Tab::Look);
             }),
+            ("settings-themes", |s| {
+                in_channel(s);
+                s.settings.open = Some(Tab::Themes);
+            }),
             ("settings-notices", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
@@ -709,6 +713,7 @@ fn failed(s: &mut State, problem: Problem) {
 fn signed_in(s: &mut State, name: &str, saved: bool, link: Link) {
     let account = Account {
         user: User {
+            discriminator: Some("1200".into()),
             id: "1".into(),
             username: "marina".into(),
             global_name: Some(name.into()),
