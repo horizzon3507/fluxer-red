@@ -201,14 +201,7 @@ fn why(trouble: &Trouble) -> String {
 }
 
 pub fn button(open: bool, k: &Kit) -> El {
-    let mut popup_kit = k.clone();
-    popup_kit.radius.md = 8.;
     rune_kit::Popover::new("attachments")
-        .surface_fill(if k.dark {
-            k.c.layer_02
-        } else {
-            rune::Color::srgb(0xfbfbfc)
-        })
         .open(open)
         .trigger(
             IconButton::from_el(icon(&crate::glyphs::PLUS, 22.0).color(k.c.text_muted))
@@ -232,6 +225,7 @@ pub fn button(open: bool, k: &Kit) -> El {
 pub fn menu(k: &Kit, layer: &mut Vec<El>) {
     let mut popup_kit = k.clone();
     popup_kit.radius.md = 8.;
+    popup_kit.c.std_border = k.c.border_muted;
     rune_kit::Popover::new("attachments")
         .surface_fill(if k.dark {
             k.c.layer_02
