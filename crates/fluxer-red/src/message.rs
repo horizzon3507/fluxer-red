@@ -59,13 +59,7 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, today: Date,
             if !is_normal(message) {
                 return clock(t);
             }
-            let date = t.date();
-            let day = if date == today || date.tomorrow().is_ok_and(|next| next == today) {
-                day_name(date, today)
-            } else {
-                format!("{:02}/{:02}/{}", date.day(), date.month(), date.year())
-            };
-            format!("{day} às {}", clock(t))
+            timestamp(t, today)
         })
         .unwrap_or_default();
     let version =
@@ -650,10 +644,139 @@ fn styled_text(words: &str, mut style: Span, k: &Kit, spans: &mut Vec<Span>) {
     }
 }
 
+fn append_run_text(s: &State, message: &Message, run: &Run, words: &mut String) -> bool {
+    let place = match run.kind {
+        RunKind::Channel => s
+            .directory()
+            .and_then(|directory| find_channel(directory, &run.target)),
+        _ => None,
+    };
+    match run.kind {
+        RunKind::User => words.push_str(&format!("@{}", person(message, &run.target))),
+        RunKind::Role => words.push_str("@cargo"),
+        RunKind::Channel => match place {
+            Some((community, channel)) => {
+                words.push_str(&home::channel_name(channel, community.is_some()));
+            }
+            None => words.push_str("#canal desconhecido"),
+        },
+        RunKind::Time => {
+            words.push_str(&embeds::format_timestamp(
+                &run.target,
+                &run.text,
+                Timestamp::now(),
+                &s.zone,
+            ));
+        }
+        _ => words.push_str(&run.text),
+    }
+    place.is_some_and(|(_, channel)| home::can_open(channel))
+}
+
+pub fn card_matches(s: &State, message: &Message, query: &str) -> bool {
+    card_text(s, message).to_lowercase().contains(query)
+        || message.blocks.iter().flat_map(|b| &b.runs).any(|run| {
+            run.kind == RunKind::Link
+                && !run.is(Run::SPOILER)
+                && run.target.to_lowercase().contains(query)
+        })
+}
+
+fn card_text(s: &State, message: &Message) -> String {
+    let mut words = String::new();
+    for run in card_runs(message) {
+        if run.is(Run::SPOILER) {
+            words.push_str("[spoiler]");
+        } else {
+            append_run_text(s, message, &run, &mut words);
+        }
+    }
+    if words.is_empty() {
+        crate::panels::preview(message)
+    } else {
+        words
+    }
+}
+
+#[test]
+fn filter_matches_label_and_destination_but_not_hidden_links() {
+    let mut message = crate::chat::sample("1", "Site");
+    let run = &mut message.blocks[0].runs[0];
+    run.kind = RunKind::Link;
+    run.target = "https://example.org".into();
+    let s = State::new();
+    assert!(card_matches(&s, &message, "site"));
+    assert!(card_matches(&s, &message, "example.org"));
+    message.blocks[0].runs[0].style = Run::SPOILER;
+    assert!(!card_matches(&s, &message, "example.org"));
+}
+
+#[test]
+fn filter_uses_displayed_names_not_mention_ids() {
+    let mut message = crate::chat::sample("1", "<@2>");
+    message.people.push(message.author.clone());
+    let run = &mut message.blocks[0].runs[0];
+    run.kind = RunKind::User;
+    run.target = "2".into();
+    run.text.clear();
+    assert_eq!(card_text(&State::new(), &message), "@Bia");
+}
+
+fn card_runs(message: &Message) -> Vec<Run> {
+    let mut runs = vec![];
+    for block in message.blocks.iter().filter(|b| !b.runs.is_empty()) {
+        if !runs.is_empty() {
+            runs.push(Run {
+                text: "\n".into(),
+                kind: RunKind::Plain,
+                target: String::new(),
+                style: 0,
+            });
+        }
+        runs.extend_from_slice(&block.runs);
+    }
+    runs
+}
+
+pub fn card_preview(s: &State, message: &Message, query: &str, k: &Kit) -> El {
+    let runs = card_runs(message);
+    if runs.is_empty() {
+        return text(crate::panels::preview(message));
+    }
+    render_runs(s, message, &runs, true, k, Some(query))
+}
+
+#[test]
+fn preview_keeps_later_paragraphs() {
+    let mut message = crate::chat::sample("1", "Antes");
+    message
+        .blocks
+        .extend(crate::chat::sample("2", "Depois").blocks);
+    assert_eq!(
+        card_runs(&message)
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<String>(),
+        "Antes\nDepois"
+    );
+}
+
 fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) -> El {
-    if runs
-        .iter()
-        .all(|run| run.kind == RunKind::Plain && run.style == 0)
+    render_runs(s, message, runs, full, k, None)
+}
+
+fn render_runs(
+    s: &State,
+    message: &Message,
+    runs: &[Run],
+    full: bool,
+    k: &Kit,
+    preview: Option<&str>,
+) -> El {
+    if preview.is_none()
+        && runs
+            .iter()
+            .all(|run| run.kind == RunKind::Plain && run.style == 0)
     {
         let words: String = runs.iter().map(|run| run.text.as_str()).collect();
         let el = if words.is_ascii() {
@@ -668,7 +791,7 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
         .selectable(true);
         return if full { el.w_full() } else { el };
     }
-    let revealed = is_revealed(s, message);
+    let revealed = preview.is_none() && is_revealed(s, message);
     let mut words = String::new();
     let mut spans = Vec::new();
     let mut links = Vec::new();
@@ -700,31 +823,7 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
             continue;
         }
         hiding = false;
-        let place = match run.kind {
-            RunKind::Channel => s
-                .directory()
-                .and_then(|directory| find_channel(directory, &run.target)),
-            _ => None,
-        };
-        match run.kind {
-            RunKind::User => words.push_str(&format!("@{}", person(message, &run.target))),
-            RunKind::Role => words.push_str("@cargo"),
-            RunKind::Channel => match place {
-                Some((community, channel)) => {
-                    words.push_str(&home::channel_name(channel, community.is_some()));
-                }
-                None => words.push_str("#canal desconhecido"),
-            },
-            RunKind::Time => {
-                words.push_str(&embeds::format_timestamp(
-                    &run.target,
-                    &run.text,
-                    Timestamp::now(),
-                    &s.zone,
-                ));
-            }
-            _ => words.push_str(&run.text),
-        }
+        let can_open = append_run_text(s, message, run, &mut words);
         let range = start..words.len();
         let mut style = span(&range);
         if run.is(Run::STRONG) {
@@ -769,7 +868,7 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
                     rune::Color::srgb(0x099ddc)
                 };
                 style = style.color(accent).weight(600.0).bg(accent.alpha(0.20), 3.);
-                if place.is_some_and(|(_, channel)| home::can_open(channel)) {
+                if can_open {
                     links.push(Link::new(range, Press::GoTo(&run.target).write()));
                 }
             }
@@ -779,6 +878,12 @@ fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) ->
             continue;
         }
         spans.push(style);
+    }
+    if let Some(term) = preview {
+        let highlights = crate::search::highlights(&words, term, k);
+        return rich(words, spans)
+            .strikes(strikes)
+            .text_highlights(highlights);
     }
     let mut out = rich(words, spans)
         .color(k.c.text_base)
@@ -854,6 +959,16 @@ fn system(message: &Message) -> String {
 fn local(message: &Message, zone: &TimeZone) -> Option<ZonedDateTime> {
     let time: Timestamp = message.time.parse().ok()?;
     Some(time.to_zoned_datetime(zone.clone()))
+}
+
+pub fn timestamp(t: &ZonedDateTime, today: Date) -> String {
+    let date = t.date();
+    let day = if date == today || date.tomorrow().is_ok_and(|next| next == today) {
+        day_name(date, today)
+    } else {
+        format!("{:02}/{:02}/{}", date.day(), date.month(), date.year())
+    };
+    format!("{day} às {}", clock(t))
 }
 
 fn clock(time: &ZonedDateTime) -> String {

@@ -195,7 +195,7 @@ pub fn view(
         trailing.push(people::button(s, narrow, k));
     }
     if s.chat.is_some() && !friends_open {
-        trailing.push(crate::search::button(width > 620., k));
+        trailing.push(crate::search::button(s, width > 620., k));
     }
     if !trailing.is_empty() {
         toolbar = toolbar.trailing(
@@ -205,7 +205,7 @@ pub fn view(
                 .children(trailing),
         );
     }
-    let page = if s.people_cover() && !friends_open {
+    let page = if s.people_cover() && !friends_open && !s.search.open {
         people::view(s, k)
     } else if friends_open {
         let friends = social::friends_view(s, directory, k, width, window);
@@ -219,13 +219,22 @@ pub fn view(
                 .child(friends.grow(1.).min_h(0.))
         }
     } else {
-        main(s, account, community, channel, k)
+        let chat = main(s, account, community, channel, k);
+        if s.search.open && width >= PAGE_MIN + crate::search::WIDTH {
+            row()
+                .w_full()
+                .h_full()
+                .pr(crate::search::WIDTH)
+                .child(chat.grow(1.).min_w(0.))
+        } else {
+            chat
+        }
     };
     let mut split = SplitView::new(page);
     if !friends_open {
         split = split.toolbar(toolbar);
     }
-    if listed && !friends_open && !s.people_cover() {
+    if listed && !friends_open && !s.people_cover() && !s.search.open {
         split = split.inspector(
             &members,
             |s: &mut State| &mut s.people.pane,

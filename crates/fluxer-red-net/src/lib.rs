@@ -31,7 +31,7 @@ pub use own::Change;
 pub use profile::{GuildMemberProfile, MutualGuild, Profile, ProfileDetails, ProfileUser};
 pub use room::{Ask, RoomNews};
 pub use saved::SavedPage;
-pub use search::{SearchHit, SearchOutcome, SearchPage, SearchQuery, SearchScope};
+pub use search::{SearchHit, SearchOutcome, SearchPage, SearchQuery, SearchScope, SearchSort};
 pub use secret::Secret;
 pub use social::{InviteAccepted, InviteInfo, parse_invite_code};
 pub use transfer::Transfer;
