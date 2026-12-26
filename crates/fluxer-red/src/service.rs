@@ -85,6 +85,7 @@ pub enum FileNews {
         people: Result<Vec<Person>, NetError>,
     },
     Favorites(u64, Option<fluxer_red_net::SavedPage>),
+    Gifs(Arc<()>, Option<Vec<fluxer_red_net::Gif>>),
     Search(u64, Option<fluxer_red_net::SearchOutcome>),
     /// Pinned messages of a channel, or `None` if loading failed.
     Pins {
@@ -315,7 +316,19 @@ impl Service {
     pub fn asset(&self, asset: Asset) {
         let (work, files) = (self.work.clone(), self.files.clone());
         spawn("asset", move || {
-            let image = work.file(|server| server.asset(&asset)).and_then(decode);
+            let image = work.file(|server| server.asset(&asset)).and_then(|bytes| {
+                if matches!(asset, Asset::Gif(_) | Asset::Sticker { .. }) {
+                    let limits = ImageLimits::new()
+                        .with_max_pixels(1024 * 1024)
+                        .with_stream_animations_over(256 * 1024)
+                        .with_mips(false);
+                    let image = ImageCache::new(Arc::new(|| {})).load_with_limits(bytes, limits);
+                    image.wait().ok()?;
+                    Some(image)
+                } else {
+                    decode(bytes)
+                }
+            });
             files(FileNews::Asset { asset, image });
         });
     }
@@ -548,6 +561,20 @@ impl Service {
                 instance.saved_messages(&token, &me, before.as_deref())
             });
             files(FileNews::Favorites(request, result));
+        });
+    }
+
+    pub fn gifs(&self, request: std::sync::Weak<()>, token: Secret, page: fluxer_red_net::GifPage) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("gifs", move || {
+            if matches!(page, fluxer_red_net::GifPage::Search(_)) {
+                thread::sleep(Duration::from_millis(250));
+            }
+            let Some(request) = request.upgrade() else {
+                return;
+            };
+            let result = work.file(|server| server.gifs(&token, &page));
+            files(FileNews::Gifs(request, result));
         });
     }
 

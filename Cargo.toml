@@ -17,6 +17,7 @@ fluxer-red-net = { path = "crates/fluxer-red-net" }
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = [
     "a11y-tree",
     "aat",
+    "animated",
     "accessibility",
     "autohint",
     "bmp",

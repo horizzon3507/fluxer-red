@@ -11,6 +11,7 @@ fn open() -> (Mock, Instance, Secret) {
 
 fn draft(nonce: &str, text: &str, reply: Option<&str>) -> Draft {
     Draft {
+        sticker: None,
         nonce: nonce.into(),
         text: text.into(),
         reply: reply.map(str::to_owned),
@@ -296,4 +297,19 @@ fn pins_can_be_listed_added_and_removed() {
 
     instance.unpin(&token, "103", &id).unwrap();
     assert!(instance.pins(&token, "103").unwrap().is_empty());
+}
+
+#[test]
+fn sticker_only_message_survives_retry() {
+    let (mock, instance, token) = open();
+    let mut d = draft("s", "", None);
+    d.sticker = Some(fluxer_red_net::Sticker {
+        id: "123".into(),
+        ..Default::default()
+    });
+    for _ in 0..2 {
+        let sent = read(&send(&instance, &token, &d).unwrap());
+        assert_eq!(sent["d"]["sticker_items"][0]["id"], "123");
+    }
+    assert_eq!(mock.count("103"), 1);
 }

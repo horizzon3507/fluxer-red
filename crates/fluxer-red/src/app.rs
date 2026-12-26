@@ -350,6 +350,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         let page = home::view(s, account, directory, online, &k, cx);
         let mut layer = Vec::new();
         compose::overlays(s, &k, cx, &mut layer);
+        compose::expressions::overlay(s, &k, cx.window_width(), cx.window_height(), &mut layer);
         pictures::overlay(s, &k, cx, &mut layer);
         crate::pins::overlay(s, &k, &mut layer);
         crate::search::overlay(s, &k, &mut layer);
@@ -469,6 +470,16 @@ pub fn spec() -> AppSpec<State> {
             ("chat-pins", |s| {
                 in_channel(s);
                 crate::pins::sample_scene(s);
+            }),
+            ("chat-gifs", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::expressions::sample(s, false);
+            }),
+            ("chat-stickers", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::expressions::sample(s, true);
             }),
             ("chat-autocomplete", |s| {
                 in_channel(s);
@@ -785,6 +796,7 @@ fn directory() -> Directory {
             channels,
             colors,
             emojis,
+            stickers: vec![],
         };
     Directory {
         communities: vec![

@@ -475,10 +475,14 @@ pub(crate) fn api(
                 .cloned();
             let content = body["content"].as_str().unwrap_or_default();
             let sent = std::mem::take(&mut state.messages.files.sent);
-            if content.trim().is_empty() && sent.is_empty() {
+            let sticker = body["sticker_ids"][0].as_str();
+            if content.trim().is_empty() && sent.is_empty() && sticker.is_none() {
                 return (400, json!({ "code": "CANNOT_SEND_EMPTY_MESSAGE" }));
             }
             let mut message = state.messages.draft(channel, &author, content);
+            if let Some(id) = sticker {
+                message["sticker_items"] = json!([{"id": id}]);
+            }
             message["nonce"] = body["nonce"].clone();
             let files = &mut state.messages.files;
             message["attachments"] = sent

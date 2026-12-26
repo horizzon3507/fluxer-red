@@ -341,6 +341,7 @@ fn what_is_written_shows_in_the_open_channel_without_a_live_connection() {
         .open_room(Attempt(1), "103".into(), token.clone(), "1".into());
     assert!(matches!(bench.room().1, RoomNews::Page(page) if page.messages.is_empty()));
     let draft = Draft {
+        sticker: None,
         nonce: "a".into(),
         text: "Oi".into(),
         reply: None,

@@ -56,6 +56,8 @@ pub struct Community {
     /// Custom emojis belonging to this community.
     #[serde(default)]
     pub emojis: Vec<ServerEmoji>,
+    #[serde(default)]
+    pub stickers: Vec<crate::Sticker>,
 }
 
 /// A custom emoji belonging to a community.

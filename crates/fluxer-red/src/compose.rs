@@ -2,6 +2,7 @@
 
 mod attach;
 mod emoji;
+pub mod expressions;
 mod reactions;
 mod sending;
 mod typing;
@@ -45,7 +46,7 @@ pub struct Desk {
     channels: HashMap<String, Compose>,
     /// The message with its actions open.
     menu: Option<String>,
-    emoji_menu: bool,
+    pub expressions: expressions::Picker,
     attachment_menu: bool,
     deletion: Option<Deletion>,
     /// Optimistically applied edits awaiting server confirmation, keyed by `(channel, message_id)`.
@@ -67,7 +68,8 @@ pub struct Compose {
     /// The message the next one answers.
     answer: Option<Answer>,
     edit: Option<Edit>,
-    /// Sent one at a time, so they arrive in order. One that fails holds the ones after it.
+    rejected_stickers: VecDeque<(Outgoing, Refusal)>,
+    /// Sent one at a time, so they arrive in order.
     queue: VecDeque<Outgoing>,
     first: Phase,
     /// The first one, while it is busy.
@@ -139,7 +141,7 @@ enum Refusal {
 impl Desk {
     pub fn open(&mut self, channel: &str) {
         self.menu = None;
-        self.emoji_menu = false;
+        self.expressions.close();
         self.attachment_menu = false;
         self.deletion = None;
         self.reactions.close();
@@ -387,6 +389,7 @@ impl State {
         let answer = compose.answer.take();
         compose.queue.push_back(Outgoing {
             draft: Draft {
+                sticker: None,
                 nonce: Timestamp::now().as_nanosecond().to_string(),
                 text: words,
                 reply: answer.as_ref().map(|a| a.id.clone()),
@@ -557,16 +560,23 @@ impl State {
         let compose = self.desk.channels.get_mut(channel);
         match write {
             // One that was cancelled has nothing left to say.
-            Write::Send(_, transfer) => {
+            Write::Send(draft, transfer) => {
                 if let Some(compose) = compose
                     && compose.sending.as_ref() == Some(transfer)
                 {
                     compose.sending = None;
                     compose.first = phase;
-                    if result.is_ok() {
+                    if draft.sticker.is_some()
+                        && matches!(result, Err(NetError::Api { .. }))
+                        && let Phase::Failed(reason) = phase
+                        && let Some(out) = compose.queue.pop_front()
+                    {
+                        compose.rejected_stickers.push_back((out, reason));
+                        compose.first = Phase::Idle;
+                    } else if result.is_ok() {
                         compose.queue.pop_front();
-                        self.send_next(channel);
                     }
+                    self.send_next(channel);
                 }
             }
             Write::Edit { id, text } => {
@@ -723,6 +733,46 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         .px(6.0)
         .pb(6.0)
         .gap(6.0);
+    if let Some((failed, reason)) = compose.rejected_stickers.front()
+        && let Some(sticker) = &failed.draft.sticker
+    {
+        out = out.child(
+            row()
+                .w_full()
+                .items_center()
+                .key("sticker-refused")
+                .child(col().grow(1.).min_w(0.).child(problem(
+                    &format!("Figurinha {}: {}", sticker.name, why(*reason)),
+                    k,
+                )))
+                .child(
+                    Button::new("Tentar de novo")
+                        .disabled(!s.can_write() || compose.first != Phase::Idle)
+                        .on_press(|s: &mut State| {
+                            if let Some(channel) = s.chat.as_ref().map(|c| c.channel.clone())
+                                && let Some(c) = s.compose()
+                                && let Some((out, _)) = c.rejected_stickers.pop_front()
+                            {
+                                c.queue.push_back(out);
+                                s.send_next(&channel);
+                            }
+                        })
+                        .build(k)
+                        .key("retry-sticker"),
+                )
+                .child(
+                    Button::new("Fechar")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut State| {
+                            if let Some(c) = s.compose() {
+                                c.rejected_stickers.pop_front();
+                            }
+                        })
+                        .build(k)
+                        .key("dismiss-sticker-error"),
+                ),
+        );
+    }
     if let Some(edit) = &compose.edit {
         out = out.child(purpose("Editando a mensagem", k));
         match edit.phase {
@@ -785,29 +835,11 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
                     .radius(10.)
                     .fill(k.c.layer_01)
                     .border(1., k.c.border_muted)
-                    .gap(12.0)
+                    .gap(4.0)
                     .items_center()
                     .children(clip)
                     .child(col().grow(1.0).min_w(0.0).child(field))
-                    .children(compose.edit.is_none().then(|| {
-                        crate::glyphs::button(&crate::glyphs::IMAGE_SQUARE, "Anexar imagens", k)
-                            .on_press(|_: &mut State, tx: &mut Tx| State::choose_files(tx, true))
-                            .build(k)
-                            .key("attach-image")
-                    }))
-                    .child(
-                        Menu::new("compose-emojis")
-                            .open(s.desk.emoji_menu)
-                            .trigger(
-                                crate::glyphs::button(&crate::glyphs::SMILEY, "Inserir emoji", k)
-                                    .on_press(|s: &mut State| {
-                                        s.desk.emoji_menu = !s.desk.emoji_menu
-                                    })
-                                    .build(k)
-                                    .key("insert-emoji"),
-                            )
-                            .build_trigger(k),
-                    )
+                    .child(expressions::buttons(s, k, compose.edit.is_some()))
                     .children(
                         (ready && (s.prefs.now.show_send_button || k.touch_controls())).then(
                             || {
@@ -893,6 +925,13 @@ pub fn outgoing(s: &State, channel: &str, i: usize, k: &Kit) -> El {
                 .truncate(),
         );
     }
+    if let Some(sticker) = &out.draft.sticker {
+        place = place.child(line(
+            &format!("Figurinha: {}", sticker.name),
+            k.c.text_muted,
+            k,
+        ));
+    }
     if !out.draft.text.is_empty() {
         place = place.child(
             text(out.draft.text.clone())
@@ -919,12 +958,16 @@ pub fn outgoing(s: &State, channel: &str, i: usize, k: &Kit) -> El {
                             .key("send-again"),
                     )
                     .child(
-                        Button::new("Voltar ao texto")
-                            .variant(ButtonVariant::Ghost)
-                            .disabled(in_the_way.is_some())
-                            .on_press(|s: &mut State, tx: &mut Tx| s.take_back(tx))
-                            .build(k)
-                            .key("take-back"),
+                        Button::new(if out.draft.sticker.is_some() {
+                            "Descartar figurinha"
+                        } else {
+                            "Voltar ao texto"
+                        })
+                        .variant(ButtonVariant::Ghost)
+                        .disabled(in_the_way.is_some())
+                        .on_press(|s: &mut State, tx: &mut Tx| s.take_back(tx))
+                        .build(k)
+                        .key("take-back"),
                     ),
             );
             match in_the_way {
@@ -976,28 +1019,6 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
     if s.desk.attachment_menu && s.can_write() && s.compose_ref().is_some_and(|c| c.edit.is_none())
     {
         attach::menu(k, layer);
-    }
-    if s.desk.emoji_menu && (s.can_write() || s.compose_ref().is_some_and(|c| c.edit.is_some())) {
-        let mut menu = Menu::new("compose-emojis")
-            .open(true)
-            .on_close(|s: &mut State| s.desk.emoji_menu = false);
-        let mut seen = std::collections::HashSet::new();
-        for &(name, glyph) in crate::autocomplete::EMOJIS {
-            if seen.insert(glyph) {
-                menu = menu.item(
-                    MenuItem::new(format!("{glyph}  {name}"))
-                        .key(format!("insert-{name}"))
-                        .on_select_tx(move |s: &mut State, tx: &mut Tx| {
-                            s.desk.emoji_menu = false;
-                            if let Some(c) = s.compose() {
-                                c.text.insert_user(glyph);
-                            }
-                            tx.focus(FIELD, false);
-                        }),
-                );
-            }
-        }
-        menu.build_overlay(k, layer);
     }
     if let Some(message) = s.desk.menu.as_ref().and_then(|id| s.message(id)) {
         let id = || message.id.clone();
@@ -1185,6 +1206,7 @@ pub fn sample(s: &mut State) {
         compose.text = TextEdit::new("Combinado! Levo o bolo\ne o café.");
         let out = |nonce: &str, words: &str| Outgoing {
             draft: Draft {
+                sticker: None,
                 nonce: nonce.into(),
                 text: words.into(),
                 reply: None,
@@ -1218,6 +1240,7 @@ pub fn sample_files(s: &mut State) {
         compose.trouble = Some(Trouble::TooBig("férias.mp4".into()));
         compose.queue = [Outgoing {
             draft: Draft {
+                sticker: None,
                 nonce: "a".into(),
                 text: String::new(),
                 reply: None,

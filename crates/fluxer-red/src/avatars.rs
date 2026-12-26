@@ -123,6 +123,7 @@ impl State {
     }
 
     pub fn on_asset(&mut self, asset: Asset, image: Option<Image>) {
+        self.desk.expressions.loaded(&asset);
         self.avatars.busy = self.avatars.busy.saturating_sub(1);
         if let Some(slot) = self.avatars.all.get_mut(&asset) {
             *slot = match image {
@@ -168,6 +169,9 @@ impl State {
         if let Session::SignedIn { account, .. } = &self.session
             && let Some(asset) = account_asset(&account.user)
         {
+            push(asset);
+        }
+        for asset in self.desk.expressions.pending() {
             push(asset);
         }
         if let Some(card) = &self.profile
@@ -512,6 +516,7 @@ mod tests {
                 channels: vec![],
                 colors: Default::default(),
                 emojis: vec![],
+                stickers: vec![],
             })
             .collect();
         s.session = Session::SignedIn {
@@ -551,6 +556,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             emojis: vec![],
+            stickers: vec![],
         };
         let mut new = old.clone();
         new.colors.remove("2");
@@ -599,6 +605,7 @@ mod tests {
                     channels: vec![],
                     colors: Default::default(),
                     emojis: vec![],
+                    stickers: vec![],
                 }],
                 direct: vec![],
                 relationships: vec![],
@@ -658,6 +665,7 @@ mod tests {
                         channels: vec![],
                         colors: Default::default(),
                         emojis: vec![],
+                        stickers: vec![],
                     },
                     Community {
                         id: "20".into(),
@@ -667,6 +675,7 @@ mod tests {
                         channels: vec![],
                         colors: Default::default(),
                         emojis: vec![],
+                        stickers: vec![],
                     },
                 ],
                 direct: vec![fluxer_red_net::Channel {
