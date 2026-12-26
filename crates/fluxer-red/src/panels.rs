@@ -5,6 +5,11 @@ use rune::{El, Icon, ScrollSpec, col, icon, row, text};
 use rune_kit::Kit;
 
 // Phosphor Icons (MIT, see assets/LICENSE-Phosphor.txt).
+pub static FLAG: Icon = Icon {
+    name: "panel-FlagCheckered",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M227.32,48.75A8,8,0,0,0,218.76,50c-28,24.22-51.72,12.48-79.21-1.13C111.07,34.76,78.78,18.79,42.76,50h0A8,8,0,0,0,40,56V224a8,8,0,0,0,16,0V179.77c26.79-21.16,49.87-9.75,76.45,3.41,16.4,8.11,34.06,16.85,53,16.85,13.93,0,28.54-4.75,43.82-18a8,8,0,0,0,2.76-6V56A8,8,0,0,0,227.32,48.75ZM56,160.44V109.88c16.85-11.28,32.64-11.59,48-7.34v51.74C88.87,150.47,72.87,150.71,56,160.44ZM104,50.87c9.25,2.83,18.61,7.45,28.45,12.32,11.26,5.57,23.11,11.43,35.55,14.56v51.74c15.35,4.25,31.14,3.94,48-7.35v50.11c-16.87,13.32-32.27,13.72-48,8.91V129.49c-21.62-6-42.38-21-64-26.95Z"></path></g>"#,
+};
 pub static PIN: Icon = Icon {
     name: "panel-PushPin",
     view: 256.,
@@ -69,7 +74,7 @@ impl Panel {
             .modal(true, move |s: &mut State| self.close(s));
         layer.push(
             row()
-                .pin(Some(8.), Some(56.), Some(8.), Some(8.))
+                .pin(Some(8.), Some(52.), Some(8.), Some(8.))
                 .justify_end()
                 .child(panel),
         );
@@ -94,13 +99,17 @@ impl Panel {
                     .truncate(),
             );
         }
+        let toolbar_visible = toolbar.is_some();
         if let Some(toolbar) = toolbar {
             header = header.child(toolbar.grow(1.).min_w(0.));
         } else {
             header = header.child(row().grow(1.));
         }
 
-        let mut content = col().h_full().grow(1.).min_w(0.).child(header);
+        let mut content = col().h_full().grow(1.).min_w(0.);
+        if !matches!(self, Self::Favorites) || toolbar_visible {
+            content = content.child(header);
+        }
         if sidebar {
             content = content.child(row().w_full().h(1.).fill(k.c.border_base));
         }
@@ -112,14 +121,14 @@ impl Panel {
                 .max_h(640.)
                 .h_full()
                 .radius(8.)
-                .fill(k.c.bg_base),
+                .fill(if k.dark { k.c.layer_02 } else { k.c.bg_base }),
             Self::Favorites => row()
                 .key("favorites")
                 .max_w(600.)
                 .max_h(900.)
                 .h_full()
                 .radius(8.)
-                .fill(k.c.bg_base),
+                .fill(if k.dark { k.c.layer_02 } else { k.c.bg_base }),
         }
         .w_full()
         .border(1., k.c.border_base)
@@ -228,6 +237,31 @@ impl Panel {
                 .group_opacity(0., 1.),
         )
     }
+}
+
+pub fn notice(k: &Kit, symbol: &'static Icon, size: f32, title: &str, detail: &str) -> El {
+    let mut font = k.ty.body_medium;
+    font.size *= 1.25;
+    col()
+        .w_full()
+        .grow(1.)
+        .min_h(160.)
+        .items_center()
+        .justify_center()
+        .gap(8.)
+        .child(icon(symbol, size).color(k.c.text_muted))
+        .child(
+            text(title.to_owned())
+                .font(font)
+                .color(k.c.text_base)
+                .wrap(),
+        )
+        .child(
+            text(detail.to_owned())
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .wrap(),
+        )
 }
 
 pub fn channel(s: &State, k: &Kit, id: &str) -> Option<El> {

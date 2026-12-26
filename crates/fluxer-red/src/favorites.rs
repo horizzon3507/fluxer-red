@@ -103,6 +103,22 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         );
     }
     if let Some(page) = &f.page {
+        if page.entries.is_empty()
+            && !f.older
+            && page.before.is_none()
+            && !f.only_files
+            && f.filter.text.is_empty()
+        {
+            body = body.child(panels::notice(
+                k,
+                &panels::BOOKMARK,
+                72.,
+                "Nenhuma mensagem salva ainda",
+                "Salve uma mensagem para encontrá-la aqui depois.",
+            ));
+            Panel::Favorites.show(k, layer, "Favoritos", None, body);
+            return;
+        }
         if page.entries.is_empty() && !f.only_files && f.filter.text.trim().is_empty() {
             body = body.child(status("Nenhuma mensagem disponível nesta página."));
         }
@@ -176,7 +192,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         let mut nav = row().w_full().justify_end().gap(6.);
         if f.older {
             nav = nav.child(
-                Button::new("Início")
+                Button::new("Mais recentes")
                     .variant(ButtonVariant::Ghost)
                     .on_press(|s: &mut State| s.load_favorites(None, None))
                     .build(k),
@@ -222,6 +238,14 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         .child(filter.grow(1.).min_w(0.))
         .child(clip);
     Panel::Favorites.show(k, layer, "Favoritos", Some(toolbar), body);
+}
+
+pub fn empty_scene(s: &mut State) {
+    s.favorites.open = true;
+    s.favorites.page = Some(SavedPage {
+        entries: vec![],
+        before: None,
+    });
 }
 
 pub fn sample_scene(s: &mut State) {

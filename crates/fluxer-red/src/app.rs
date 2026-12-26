@@ -456,6 +456,11 @@ pub fn spec() -> AppSpec<State> {
                 thread.channel = "106".into();
                 s.chat = Some(thread);
             }),
+            ("chat-favorites-empty", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                crate::favorites::empty_scene(s);
+            }),
             ("chat-favorites", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));

@@ -136,15 +136,17 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 1 => "1 resultado".into(),
                 n => format!("{n} resultados"),
             };
+            let mut previous = None;
             for hit in &page.hits {
                 let id = hit.message.id.clone();
                 let channel = hit.channel_id.clone();
-                if s.search.scope.is_some()
+                if previous != Some(&hit.channel_id)
                     && let Some(label) = panels::channel(s, k, &channel)
                 {
-                    list = list.child(label);
+                    list = list.child(row().pl(8.).child(label));
                 }
 
+                previous = Some(&hit.channel_id);
                 list = list.child(
                     Panel::Search.card(
                         s,

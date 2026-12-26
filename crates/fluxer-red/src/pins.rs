@@ -233,6 +233,13 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                         .key(format!("pin-{}", item.id)),
                 );
             }
+            body = body.child(crate::panels::notice(
+                k,
+                &crate::panels::FLAG,
+                48.,
+                "Você chegou ao fim",
+                "Membros com \"Fixar mensagens\" podem fixar mensagens para todos.",
+            ));
         }
     }
     Panel::Pins.show(k, layer, "Mensagens fixadas", None, body);
