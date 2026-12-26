@@ -415,15 +415,17 @@ fn tile(
         } else {
             k.c.layer_02
         })
-        .children((selected || unread || mentions > 0).then(|| {
-            row()
-                .w(8.)
-                .h(indicator)
-                .radius(4.)
-                .absolute(-18., (TILE - indicator) / 2.)
-                .fill(k.c.text_base)
-                .a11y_hidden()
-        }))
+        .children(
+            (place.is_some() && (selected || unread || mentions > 0)).then(|| {
+                row()
+                    .w(8.)
+                    .h(indicator)
+                    .radius(4.)
+                    .absolute(-18., (TILE - indicator) / 2.)
+                    .fill(k.c.text_base)
+                    .a11y_hidden()
+            }),
+        )
         .opacity(if available { 1.0 } else { 0.5 })
         .role("listitem")
         .a11y_selected(selected)
@@ -619,7 +621,7 @@ fn channels(
                         .trim_start_matches("    ↳ ")
                         .to_owned(),
                 )
-                .height(k.text_size(if community.is_some() { 32. } else { 42. }))
+                .height(k.text_size(if community.is_some() { 34. } else { 42. }))
                 .title_style(rune::TextStyle {
                     weight: 500.,
                     ..k.ty.body
@@ -691,7 +693,7 @@ fn channels(
                             .radius(4.)
                             .absolute(
                                 -12.,
-                                k.text_size(if community.is_some() { 16. } else { 21. }) - 4.,
+                                k.text_size(if community.is_some() { 17. } else { 21. }) - 4.,
                             )
                             .fill(k.c.text_base)
                             .a11y_hidden()

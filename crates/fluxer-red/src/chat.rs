@@ -379,7 +379,12 @@ pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
                     ScrollBarStyle::from_kit(k)
                         .always_visible()
                         .inside()
-                        .width(6.),
+                        .thumb(if k.dark {
+                            rune::Color::WHITE.alpha(0.2)
+                        } else {
+                            rune::Color::BLACK.alpha(0.2)
+                        })
+                        .webkit_parts(16., 4., 0.),
                 ),
         );
     if !chat.at_end {
