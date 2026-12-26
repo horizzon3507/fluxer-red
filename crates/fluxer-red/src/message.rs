@@ -629,11 +629,43 @@ fn styled_text(words: &str, mut style: Span, k: &Kit, spans: &mut Vec<Span>) {
     }
 }
 
-pub fn card_preview(s: &State, message: &Message, query: &str, k: &Kit) -> El {
-    if let Some(block) = message.blocks.first().filter(|b| !b.runs.is_empty()) {
-        return render_runs(s, message, &block.runs, true, k, Some(query));
+fn card_runs(message: &Message) -> Vec<Run> {
+    let mut runs = vec![];
+    for block in message.blocks.iter().filter(|b| !b.runs.is_empty()) {
+        if !runs.is_empty() {
+            runs.push(Run {
+                text: "\n".into(),
+                kind: RunKind::Plain,
+                target: String::new(),
+                style: 0,
+            });
+        }
+        runs.extend_from_slice(&block.runs);
     }
-    text(crate::panels::preview(message))
+    runs
+}
+
+pub fn card_preview(s: &State, message: &Message, query: &str, k: &Kit) -> El {
+    let runs = card_runs(message);
+    if runs.is_empty() {
+        return text(crate::panels::preview(message));
+    }
+    render_runs(s, message, &runs, true, k, Some(query))
+}
+
+#[test]
+fn preview_keeps_later_paragraphs() {
+    let mut message = crate::chat::sample("1", "Antes");
+    message
+        .blocks
+        .extend(crate::chat::sample("2", "Depois").blocks);
+    assert_eq!(
+        card_runs(&message)
+            .iter()
+            .map(|r| r.text.as_str())
+            .collect::<String>(),
+        "Antes\nDepois"
+    );
 }
 
 fn text_runs(s: &State, message: &Message, runs: &[Run], full: bool, k: &Kit) -> El {
