@@ -74,6 +74,7 @@ impl State {
     pub fn sees(&self, channel: &str) -> bool {
         self.alerts.focused
             && !self.people_cover()
+            && self.settings.open.is_none()
             && self.chat.as_ref().is_some_and(|chat| {
                 chat.channel == channel
                     && chat.at_end

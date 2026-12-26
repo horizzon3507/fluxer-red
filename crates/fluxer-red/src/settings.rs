@@ -45,6 +45,12 @@ impl State {
         self.settings.open.get_or_insert_default();
     }
 
+    pub fn close_settings(&mut self) {
+        self.settings.open = None;
+        // What came behind the window is seen only now.
+        self.mark_read();
+    }
+
     pub fn change_prefs(&mut self, change: impl FnOnce(&mut Prefs), tx: &mut Tx) {
         self.prefs.change(change);
         tx.set_color_scheme(self.prefs.now.theme.scheme());
@@ -104,11 +110,12 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
     Dialog::new("settings", "Configurações")
         .width(460.0)
         .fit()
+        .body_scrollable(true)
         .open(true)
         .close_label("Fechar")
         .content_key("settings-panel")
         .focus_return(BUTTON)
-        .on_close(|s: &mut State| s.settings.open = None)
+        .on_close(State::close_settings)
         .child(body)
         .build(k, layer);
 }
