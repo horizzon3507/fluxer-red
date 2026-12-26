@@ -231,6 +231,90 @@ fn shutting_down_withdraws_a_pending_code() {
 }
 
 #[test]
+fn friend_presence_reaches_the_ui_on_ready_and_on_changes() {
+    use crate::session::{Event, Link, Session};
+    use rune::machine::Seq;
+
+    let mut bench = Bench::new();
+    bench.mock.set_ready_friends(
+        vec![json!({"id":"2","type":1,"user":{"id":"2","username":"bia"}})],
+        vec![json!({"user":{"id":"2"},"status":"online"})],
+    );
+    bench.login_until_code();
+    bench.mock.settle_login("completed");
+    let Answer::SignedIn(account) = bench.next() else {
+        panic!("expected a signed-in account");
+    };
+    let attempt = Attempt(1);
+    bench.service.follow(attempt, account.token.clone());
+    let mut session = Session::SignedIn {
+        attempt,
+        account,
+        link: Link::Connecting,
+    };
+    let mut seq = Seq::new();
+    for status in ["online", "idle", "dnd", "offline"] {
+        if status != "online" {
+            bench.mock.dispatch(
+                "PRESENCE_UPDATE",
+                json!({"user":{"id":"2"},"status":status}),
+            );
+        }
+        session.step(&mut seq, Event::Answer(attempt, bench.next()));
+        let Session::SignedIn {
+            link: Link::Live(directory),
+            ..
+        } = &session
+        else {
+            panic!("expected a live directory");
+        };
+        let friend = crate::social::relationship_of(directory, "2").unwrap();
+        assert_eq!(friend.status, status);
+        assert_eq!(friend.user.name, "bia");
+    }
+}
+
+#[test]
+fn accepting_group_dm_friends_uses_their_last_presence_without_another_update() {
+    let mut bench = Bench::new();
+    bench.mock.set_ready_friends(
+        vec![json!({"id":"3","type":3})],
+        vec![
+            json!({"user":{"id":"3"},"status":"online"}),
+            json!({"user":{"id":"4"},"status":"idle"}),
+        ],
+    );
+    let token = Secret::new(bench.mock.sign_in());
+    bench.service.follow(Attempt(1), token);
+    let Answer::Live(initial) = bench.next() else {
+        panic!("expected a live directory");
+    };
+    assert!(
+        crate::social::relationship_of(&initial, "3")
+            .unwrap()
+            .status
+            .is_empty()
+    );
+    bench
+        .mock
+        .dispatch("PRESENCE_UPDATE", json!({"user":{"id":"4"},"status":"dnd"}));
+    for (id, status) in [("3", "online"), ("4", "dnd")] {
+        bench
+            .mock
+            .dispatch("RELATIONSHIP_ADD", json!({"id":id,"type":1}));
+        let Answer::Live(directory) = bench.next() else {
+            panic!("expected a friend update");
+        };
+        assert_eq!(
+            crate::social::relationship_of(&directory, id)
+                .unwrap()
+                .status,
+            status
+        );
+    }
+}
+
+#[test]
 fn the_live_connection_ends_with_the_login() {
     let mut bench = Bench::new();
     let token = Secret::new(bench.mock.sign_in());
