@@ -7,6 +7,8 @@ use crate::{Instance, NetError, Secret};
 pub struct User {
     pub id: String,
     pub username: String,
+    #[serde(default)]
+    pub discriminator: Option<String>,
     pub global_name: Option<String>,
     #[serde(default)]
     pub avatar: Option<String>,

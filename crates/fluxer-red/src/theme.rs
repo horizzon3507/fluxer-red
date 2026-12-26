@@ -2,6 +2,14 @@
 use rune::{Color, TextStyle, tok::Family};
 use rune_kit::Kit;
 
+pub fn badge_red() -> Color {
+    Color::srgb(0xe53734)
+}
+
+pub fn online(k: &Kit) -> Color {
+    Color::srgb(if k.dark { 0x1daf6b } else { 0x1fad6b })
+}
+
 pub fn register_fonts() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {

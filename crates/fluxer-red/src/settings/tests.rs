@@ -28,11 +28,68 @@ fn press(rt: &mut Runtime<State>, key: &str) {
 }
 
 #[test]
+fn desktop_search_finds_the_section_for_an_option_and_resets_on_close() {
+    let mut rt = scene("settings-profile", (1080., 720.));
+    assert!(rt.find("settings-preview").is_some());
+    let [_, _, width, _] = rt.presented("settings-sidebar").unwrap().0;
+    assert!((width - 259.2).abs() < 1.);
+    press(&mut rt, "settings-search");
+    write(&mut rt, "Apelido");
+    assert!(rt.find("settings-tabs-0").is_none());
+    press(&mut rt, "settings-tabs-3");
+    assert_eq!(rt.state.settings.open, Some(Tab::Community));
+    press(&mut rt, "settings-close");
+    assert!(rt.state.settings.search.text.is_empty());
+    assert!(rt.state.settings.open.is_none());
+}
+
+#[test]
+fn profile_type_opens_the_community_nickname_editor() {
+    let mut rt = scene("settings-profile", (1440., 900.));
+    assert_eq!(rt.presented("profile-type-trigger").unwrap().0[3], 44.);
+    for key in ["profile-handle", "profile-status", "profile-meta"] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    assert!(rt.find("profile-dm").is_none());
+    assert!(rt.find("profile-edit").is_none());
+    press(&mut rt, "profile-type-trigger");
+    press(&mut rt, "profile-type-option-10");
+    assert_eq!(rt.state.settings.open, Some(Tab::Community));
+    assert_eq!(rt.state.settings.form.place.as_deref(), Some("10"));
+    assert!(rt.find("nick").is_some());
+    press(&mut rt, "settings-tabs-2");
+    assert_eq!(rt.state.settings.open, Some(Tab::Profile));
+}
+
+#[test]
+fn compact_navigation_reaches_all_sections_without_horizontal_scrolling() {
+    let mut rt = scene("settings-profile", (360., 480.));
+    assert!(rt.find("settings-sidebar").is_none());
+    for (i, tab) in Tab::ALL.into_iter().enumerate() {
+        press(&mut rt, &format!("settings-tabs-{i}"));
+        assert_eq!(rt.state.settings.open, Some(tab));
+    }
+}
+
+#[test]
+fn sign_out_is_reachable_in_both_layouts() {
+    for size in [(360., 480.), (1080., 720.)] {
+        let mut rt = scene("settings-profile", size);
+        press(&mut rt, "sign-out");
+        assert!(matches!(rt.state.session, Session::SignedOut { .. }));
+        assert!(rt.state.settings.open.is_none());
+    }
+}
+
+#[test]
 fn every_choice_applies_from_the_window() {
     let mut rt = scene("chat", (1080.0, 720.0));
     press(&mut rt, BUTTON);
     assert_eq!(rt.state.settings.open, Some(Tab::Look));
+    press(&mut rt, "open-themes");
+    assert_eq!(rt.state.settings.open, Some(Tab::Themes));
     press(&mut rt, "theme-1");
+    press(&mut rt, "settings-tabs-0");
     press(&mut rt, "font-2");
     press(&mut rt, "density-1");
     let prefs = rt.state.prefs.now;
@@ -67,6 +124,7 @@ fn a_new_look_draws_the_messages_already_on_the_screen_again() {
 fn the_window_fits_the_smallest_app() {
     for name in [
         "settings",
+        "settings-themes",
         "settings-notices",
         "settings-profile",
         "settings-community",
@@ -111,7 +169,7 @@ fn a_status_shows_at_once_and_goes_back_if_refused() {
 #[test]
 fn saving_sends_only_what_changed_and_keeps_the_rest_of_it() {
     let mut rt = scene("settings-profile", (1080.0, 720.0));
-    assert_eq!(save(&mut rt), []);
+    assert!(rt.find("save").is_none());
     press(&mut rt, "pronouns");
     rt.key(KeyEvent::from(Key::End));
     write(&mut rt, "/elas");
@@ -135,7 +193,7 @@ fn saving_sends_only_what_changed_and_keeps_the_rest_of_it() {
         s.on_own(own);
     });
     settle(&mut rt);
-    assert_eq!(save(&mut rt), []);
+    assert!(rt.find("save").is_none());
     let Session::SignedIn { account, .. } = &rt.state.session else {
         panic!("signed in");
     };
@@ -264,4 +322,31 @@ fn a_status_ends_at_its_time() {
         });
         assert_eq!(rt.state.status(), Some(now));
     }
+}
+
+#[test]
+fn control_names_and_keywords_find_their_settings_tab() {
+    for (query, tab) in [
+        ("Tamanho da fonte do chat", Tab::Look),
+        ("Ativar notificações no computador", Tab::Notices),
+        ("Nível de notificação", Tab::Community),
+        ("Status personalizado", Tab::Profile),
+        ("Tema base", Tab::Themes),
+        ("silenciar notificações", Tab::Community),
+    ] {
+        let mut rt = scene("settings-profile", (1080., 720.));
+        press(&mut rt, "settings-search");
+        write(&mut rt, query);
+        let key = format!("settings-tabs-{}", tab as usize);
+        assert!(rt.find(&key).is_some(), "{query}");
+    }
+}
+
+#[test]
+fn notification_click_clears_the_settings_filter() {
+    let mut rt = scene("settings-profile", (1080., 720.));
+    press(&mut rt, "settings-search");
+    write(&mut rt, "Apelido");
+    rt.update(|s, tx| s.open_notice("200", tx));
+    assert!(rt.state.settings.search.text.is_empty());
 }

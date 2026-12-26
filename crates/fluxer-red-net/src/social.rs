@@ -62,6 +62,7 @@ struct WireDirectChannel {
 #[derive(Deserialize)]
 struct WireCreatedInvite {
     code: String,
+    max_age: Option<u64>,
 }
 
 /// Extracts an invite code from either a bare code (`fluxer-br`) or a full invite URL.
@@ -184,13 +185,23 @@ impl Instance {
 
     /// Creates a server invite for `channel_id`, returning its shareable invite code.
     pub fn create_invite(&self, token: &Secret, channel_id: &str) -> Result<String, NetError> {
+        self.create_invite_with_age(token, channel_id)
+            .map(|(code, _)| code)
+    }
+
+    /// Returns the server's lifetime in seconds, when provided (zero means permanent).
+    pub fn create_invite_with_age(
+        &self,
+        token: &Secret,
+        channel_id: &str,
+    ) -> Result<(String, Option<u64>), NetError> {
         let created: WireCreatedInvite = self.http.json(
             Method::POST,
             &self.url(&format!("/channels/{channel_id}/invites")),
             Some(token),
-            Some(&json!({})),
+            Some(&json!({"max_age":604800})),
         )?;
-        Ok(created.code)
+        Ok((created.code, created.max_age))
     }
 
     /// Shareable web URL for an invite code on this instance.
