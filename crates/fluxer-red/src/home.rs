@@ -199,6 +199,8 @@ pub fn view(
     }
     if s.chat.is_some() && !friends_open {
         trailing.push(crate::search::button(s, width > 620., k));
+    }
+    if !welcome && !friends_open {
         trailing.push(crate::favorites::button(s, k));
     }
     if !trailing.is_empty() {
@@ -235,6 +237,11 @@ pub fn view(
         } else {
             chat
         }
+    };
+    let page = if welcome || friends_open {
+        page.child(crate::favorites::button(s, k).pin(None, Some(8.), Some(8.), None))
+    } else {
+        page
     };
     let mut split = SplitView::new(page);
     if !friends_open && !welcome {

@@ -1069,6 +1069,15 @@ mod tests {
     }
 
     #[test]
+    fn inbox_opens_from_empty_favorites_without_a_chat() {
+        let mut rt = at_home();
+        press(&mut rt, "rail-favorites");
+        assert!(rt.state.chat.is_none());
+        press(&mut rt, "favorites-button");
+        assert!(rt.state.favorites.open);
+    }
+
+    #[test]
     fn saved_messages_stay_accessible_from_a_favorite_channel() {
         let mut rt = at_home();
         press(&mut rt, "community-10");
