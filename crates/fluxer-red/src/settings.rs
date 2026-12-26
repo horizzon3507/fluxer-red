@@ -108,7 +108,25 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             |s, tab, _| s.open_tab(tab),
             k,
         ))
-        .child(page.key(format!("settings-{tab:?}")));
+        .child(page.key(format!("settings-{tab:?}")))
+        .child(
+            row()
+                .key("sign-out")
+                .role("button")
+                .label("Sair")
+                .focusable(true)
+                .focus_ring(2., 2., k.c.border_focus)
+                .items_center()
+                .gap(8.)
+                .padding(8.)
+                .radius(k.radius.sm)
+                .hover_fill(k.c.surface_hover)
+                .child(text("Sair").color(k.c.danger.fg).font(k.ty.ui_medium))
+                .child(icon(&crate::glyphs::SIGN_OUT, 20.).color(k.c.danger.icon))
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    s.on(crate::session::Event::SignOut, tx);
+                }),
+        );
     if s.prefs.unsaved {
         body = body.child(
             hint(
