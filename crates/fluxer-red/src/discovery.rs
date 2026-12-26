@@ -779,14 +779,14 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             .width(440.)
             .fit()
             .on_close(|s: &mut State| s.discovery.preview = None)
-            .child(
-                content.child(
-                    Button::new(label)
-                        .disabled(d.joining)
-                        .on_press(State::open_discovered)
-                        .build(k)
-                        .key("discover-join"),
-                ),
+            .body_scrollable(true)
+            .child(content.shrink_by(0.))
+            .footer(
+                Button::new(label)
+                    .disabled(d.joining)
+                    .on_press(State::open_discovered)
+                    .build(k)
+                    .key("discover-join"),
             )
             .build(k, layer);
     }
