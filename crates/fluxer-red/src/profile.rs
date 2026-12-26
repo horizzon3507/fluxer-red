@@ -174,7 +174,7 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
         .w_full()
         .shrink_by(0.)
         .child(header(s, card, name, accent, k))
-        .child(details(s, card, loaded, name, is_self, k))
+        .child(details(s, card, loaded, name, is_self, cx.hover_none(), k))
         .child(
             col()
                 .key("profile-actions")
@@ -239,6 +239,7 @@ fn identity(
     loaded: Option<&Profile>,
     name: &str,
     is_self: bool,
+    no_hover: bool,
     k: &Kit,
 ) -> El {
     let username = loaded
@@ -269,7 +270,7 @@ fn identity(
         title = title.child(
             row()
                 .key("profile-more")
-                .group_opacity(if card.more { 1. } else { 0. }, 1.)
+                .group_opacity(if no_hover || card.more { 1. } else { 0. }, 1.)
                 .shrink_by(0.)
                 .role("button")
                 .label("Mais opções")
@@ -378,6 +379,7 @@ fn details(
     loaded: Option<&Profile>,
     name: &str,
     is_self: bool,
+    no_hover: bool,
     k: &Kit,
 ) -> El {
     let bio = loaded.map(Profile::bio).unwrap_or("");
@@ -389,7 +391,7 @@ fn details(
         .px(16.)
         .pt(14.)
         .gap(8.)
-        .child(identity(card, loaded, name, is_self, k));
+        .child(identity(card, loaded, name, is_self, no_hover, k));
     if !bio.is_empty() {
         body = body.child(
             text(bio.to_owned())
