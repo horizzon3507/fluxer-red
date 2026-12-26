@@ -1193,9 +1193,13 @@ fn slowmode_keeps_the_sticker_for_manual_retry_without_holding_the_queue() {
     );
     assert_eq!(compose(&rt).rejected_stickers[0].1, Refusal::Wait(3));
     assert_eq!(sent(&rt), ["seguinte"]);
+    finish(&mut rt, Err(offline()));
     press(&mut rt, "retry-sticker");
-    assert_eq!(sent(&rt), ["seguinte", ""]);
+    assert!(rt.find("sticker-refused").is_some());
+    assert_eq!(sent(&rt), ["seguinte"]);
+    press(&mut rt, "send-again");
     finish(&mut rt, Ok(()));
+    press(&mut rt, "retry-sticker");
     assert_eq!(compose(&rt).queue[0].draft.nonce, nonce);
     assert_eq!(compose(&rt).first, Phase::Busy);
 }

@@ -747,7 +747,7 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
                 )))
                 .child(
                     Button::new("Tentar de novo")
-                        .disabled(!s.can_write())
+                        .disabled(!s.can_write() || compose.first != Phase::Idle)
                         .on_press(|s: &mut State| {
                             if let Some(channel) = s.chat.as_ref().map(|c| c.channel.clone())
                                 && let Some(c) = s.compose()
