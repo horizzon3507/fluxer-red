@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use fluxer_red_net::Attachment;
-use rune::{ClipboardContent, El, FileDialogOptions, Icon, Tx, col, icon, row, text};
+use rune::image::{Image, ImageLimits, SurfaceFit};
+use rune::{ClipboardContent, El, FileDialogOptions, Tx, col, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
 use super::{Compose, FIELD, problem, status};
@@ -14,10 +15,10 @@ pub const MAX: usize = 10;
 /// How big a file can be on fluxer.com without a paid plan.
 pub const MAX_BYTES: u64 = 25 * 1024 * 1024;
 
-static REMOVE: Icon = Icon {
-    name: "fluxer-red-remove",
-    view: 16.0,
-    body: r#"<path d="m4.5 4.5 7 7m0-7-7 7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"#,
+static TRASH_FILL: rune::Icon = rune::Icon {
+    name: "ph-trash-fill",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M216,48H176V40a24,24,0,0,0-24-24H104A24,24,0,0,0,80,40v8H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,16-16V64h8a8,8,0,0,0,0-16ZM112,168a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm48,0a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Zm0-120H96V40a8,8,0,0,1,8-8h48a8,8,0,0,1,8,8Z"/></g>"#,
 };
 
 /// Why something isn't with the message.
@@ -30,6 +31,8 @@ pub enum Trouble {
     NoDialog,
 }
 
+const IMAGE_EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "webp", "gif", "avif"];
+
 impl State {
     pub(super) fn choose_files(tx: &mut Tx, images: bool) {
         let options = FileDialogOptions {
@@ -40,12 +43,7 @@ impl State {
             }
             .into(),
             filters: if images {
-                vec![(
-                    "Imagens".into(),
-                    ["jpg", "jpeg", "png", "webp", "gif", "avif"]
-                        .map(String::from)
-                        .into(),
-                )]
+                vec![("Imagens".into(), IMAGE_EXTENSIONS.map(String::from).into())]
             } else {
                 vec![]
             },
@@ -113,7 +111,39 @@ impl State {
                 });
             }
         }
+        self.refresh_previews();
         true
+    }
+
+    pub(super) fn refresh_previews(&mut self) {
+        if let Some(channel) = self.chat.as_ref().map(|chat| chat.channel.clone()) {
+            self.preview_files(&channel);
+        }
+    }
+
+    fn preview_files(&mut self, channel: &str) {
+        let (Some(service), Some(compose)) = (&self.service, self.desk.channels.get_mut(channel))
+        else {
+            return;
+        };
+        let cache = service.preview_cache();
+        let pending = compose.files.iter().skip(compose.previews.len());
+        compose.previews.extend(pending.map(|file| {
+            let ext = extension(file);
+            IMAGE_EXTENSIONS
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case(&ext))
+                .then(|| {
+                    cache.load_scaled_with_limits(
+                        file.bytes.clone(),
+                        184.,
+                        2.,
+                        ImageLimits::new()
+                            .with_first_frame_only(true)
+                            .with_max_source_pixels(4096 * 4096),
+                    )
+                })
+        }));
     }
 
     pub fn on_files_read(
@@ -138,6 +168,7 @@ impl State {
         if refused.is_some() {
             compose.trouble = refused;
         }
+        self.preview_files(channel);
     }
 }
 
@@ -169,20 +200,22 @@ fn why(trouble: &Trouble) -> String {
     }
 }
 
-pub fn button(k: &Kit) -> El {
-    IconButton::from_el(icon(&crate::glyphs::PLUS, 22.0).color(k.c.text_muted))
-        .variant(IconButtonVariant::Ghost)
-        .label("Anexar arquivos")
-        .on_press(|_: &mut State, tx: &mut Tx| State::choose_files(tx, false))
-        .build(k)
-        .on_press_with(rune::Mods::SHIFT, |_: &mut State, tx: &mut Tx| {
-            State::choose_files(tx, true)
-        })
-        .key("attach")
+pub fn button(open: bool, k: &Kit) -> El {
+    rune_kit::Menu::new("attachments")
+        .open(open)
+        .trigger(
+            IconButton::from_el(icon(&crate::glyphs::PLUS, 22.0).color(k.c.text_muted))
+                .variant(IconButtonVariant::Ghost)
+                .label("Anexar arquivos")
+                .on_press(|s: &mut State| s.desk.attachment_menu = !s.desk.attachment_menu)
+                .build(k)
+                .key("attach"),
+        )
+        .build_trigger(k)
 }
 
 /// The files that go with the next message, and why others don't.
-pub fn view(compose: &Compose, over: bool, k: &Kit) -> Option<El> {
+pub fn view(compose: &Compose, over: bool, show_cards: bool, k: &Kit) -> Option<El> {
     let mut out = col().key("attached").w_full().gap(6.0);
     let mut any = false;
     if compose.edit.is_none() && !compose.files.is_empty() {
@@ -190,12 +223,43 @@ pub fn view(compose: &Compose, over: bool, k: &Kit) -> Option<El> {
         let mut chips = row()
             .key("chips")
             .w_full()
-            .flex_wrap()
-            .gap(6.0)
+            .scroll_x()
+            .h(if show_cards { 232. } else { 40. })
+            .pt(if show_cards { 20. } else { 4. })
+            .pb(if show_cards { 12. } else { 4. })
+            .px(16.)
+            .gap(24.)
+            .radius(8.)
+            .fill(k.c.layer_01)
             .role("list")
             .label("Anexos");
         for (i, file) in compose.files.iter().enumerate() {
-            chips = chips.child(chip(i, file, k));
+            if !show_cards {
+                chips = chips.child(
+                    row()
+                        .key(format!("chip-{i}"))
+                        .role("listitem")
+                        .label(file.name.clone())
+                        .items_center()
+                        .shrink_by(0.)
+                        .gap(4.)
+                        .child(
+                            text(file.name.clone())
+                                .font(k.ty.small)
+                                .color(k.c.text_base)
+                                .max_w(144.)
+                                .truncate(),
+                        )
+                        .child(remove_button(i, file, k)),
+                );
+                continue;
+            }
+            chips = chips.child(chip(
+                i,
+                file,
+                compose.previews.get(i).and_then(Option::as_ref),
+                k,
+            ));
         }
         out = out.child(chips);
     }
@@ -215,44 +279,119 @@ pub fn view(compose: &Compose, over: bool, k: &Kit) -> Option<El> {
     any.then_some(out)
 }
 
-fn chip(i: usize, file: &Attachment, k: &Kit) -> El {
-    row()
+fn extension(file: &Attachment) -> String {
+    std::path::Path::new(&file.name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_uppercase()
+}
+
+static FILE_TEXT_FILL: rune::Icon = rune::Icon {
+    name: "ph-file-text-fill",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,176H96a8,8,0,0,1,0-16h64a8,8,0,0,1,0,16Zm0-32H96a8,8,0,0,1,0-16h64a8,8,0,0,1,0,16Zm-8-56V44l44,44Z"/></g>"#,
+};
+
+pub(super) static FILE_FILL: rune::Icon = rune::Icon {
+    name: "ph-file-fill",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM152,88V44l44,44Z"/></g>"#,
+};
+
+fn chip(i: usize, file: &Attachment, preview: Option<&Image>, k: &Kit) -> El {
+    let media = col()
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .center()
+        .radius(4.)
+        .fill(k.c.page);
+    let media = if let Some(image) = preview.filter(|image| image.is_ready()) {
+        media.pixels_fit(image.pixels(), SurfaceFit::Fill)
+    } else {
+        let glyph = match extension(file).as_str() {
+            "TXT" | "MD" | "CSV" => &FILE_TEXT_FILL,
+            _ => &FILE_FILL,
+        };
+        media.child(icon(glyph, 100.).color(k.c.border_focus))
+    };
+    let mut filename = k.ty.ui;
+    filename.size *= 13. / 14.;
+    filename.weight = 500.;
+    let mut details = k.ty.small;
+    details.size *= 11. / 12.;
+    col()
         .key(format!("chip-{i}"))
         .role("listitem")
-        .max_w(220.0)
-        .items_center()
-        .gap(6.0)
-        .pl(10.0)
-        .radius(k.radius.md)
-        .fill(k.c.bg_deep)
-        .border(1.0, k.c.border_muted)
+        .label(file.name.clone())
+        .w(200.)
+        .h(200.)
+        .shrink_by(0.)
+        .padding(8.)
+        .gap(8.)
+        .radius(4.)
+        .fill(k.c.bg_base)
+        .child(media)
         .child(
-            text(file.name.clone())
-                .font(k.ty.ui)
-                .color(k.c.text_base)
-                .min_w(0.0)
-                .truncate(),
+            col()
+                .w_full()
+                .min_h(40.)
+                .px(4.)
+                .gap(2.)
+                .child(
+                    text(file.name.clone())
+                        .font(filename)
+                        .color(k.c.text_base)
+                        .w_full()
+                        .truncate(),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .items_center()
+                        .gap(4.)
+                        .child(
+                            text(pictures::bytes(file.bytes.len() as u64))
+                                .font(details)
+                                .color(k.c.text_faint)
+                                .shrink_by(0.),
+                        )
+                        .child(
+                            row().grow(1.).min_w(0.).justify_end().child(
+                                text(extension(file))
+                                    .font(details)
+                                    .color(k.c.border_focus)
+                                    .truncate(),
+                            ),
+                        ),
+                ),
         )
         .child(
-            text(pictures::bytes(file.bytes.len() as u64))
-                .font(k.ty.small)
-                .color(k.c.text_muted)
-                .shrink_by(0.0),
+            remove_button(i, file, k)
+                .absolute(174., -8.)
+                .fill(k.c.layer_01)
+                .border(1., k.c.border_base)
+                .radius(8.),
         )
-        .child(
-            IconButton::from_el(icon(&REMOVE, 16.0).color(k.c.text_muted))
-                .variant(IconButtonVariant::Ghost)
-                .label(format!("Tirar {}", file.name))
-                .on_press(move |s: &mut State, tx: &mut Tx| {
-                    if let Some(compose) = s.compose()
-                        && i < compose.files.len()
-                    {
-                        compose.files.remove(i);
-                        compose.trouble = None;
-                    }
-                    tx.focus(FIELD, false);
-                })
-                .build(k)
-                .key("remove"),
-        )
+}
+
+fn remove_button(i: usize, file: &Attachment, k: &Kit) -> El {
+    IconButton::from_el(icon(&TRASH_FILL, 18.0).color(k.c.danger.icon))
+        .variant(IconButtonVariant::Ghost)
+        .label(format!("Tirar {}", file.name))
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            if let Some(compose) = s.compose()
+                && i < compose.files.len()
+            {
+                compose.files.remove(i);
+                if i < compose.previews.len() {
+                    compose.previews.remove(i);
+                }
+                compose.trouble = None;
+            }
+            tx.focus(FIELD, false);
+        })
+        .build(k)
+        .key("remove")
 }

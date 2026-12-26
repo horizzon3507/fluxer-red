@@ -47,6 +47,7 @@ pub struct Desk {
     menu: Option<String>,
     emoji_menu: bool,
     pub expressions: expressions::Picker,
+    attachment_menu: bool,
     deletion: Option<Deletion>,
     /// Optimistically applied edits awaiting server confirmation, keyed by `(channel, message_id)`.
     pending_edits: HashMap<(String, String), (String, PreviousEdit)>,
@@ -60,6 +61,7 @@ pub struct Desk {
 pub struct Compose {
     pub text: TextEdit,
     files: Vec<Attachment>,
+    previews: Vec<Option<rune::image::Image>>,
     /// Groups of files still being read. The message waits for them.
     reading: usize,
     trouble: Option<Trouble>,
@@ -140,6 +142,7 @@ impl Desk {
         self.menu = None;
         self.emoji_menu = false;
         self.expressions.close();
+        self.attachment_menu = false;
         self.deletion = None;
         self.reactions.close();
         self.typing.forget_people();
@@ -381,6 +384,7 @@ impl State {
         }
         compose.text.clear();
         compose.trouble = None;
+        compose.previews.clear();
         let files = std::mem::take(&mut compose.files);
         let answer = compose.answer.take();
         compose.queue.push_back(Outgoing {
@@ -440,8 +444,10 @@ impl State {
             words.push_str(&compose.text.text);
         }
         compose.text = TextEdit::new(words);
+        compose.previews.clear();
         compose.files.splice(0..0, out.draft.files);
         compose.answer = out.answer.filter(|_| !gone);
+        self.refresh_previews();
         tx.focus_when_shown(FIELD, true);
         if let Some(channel) = self.chat.as_ref().map(|c| c.channel.clone()) {
             self.send_next(&channel);
@@ -735,8 +741,9 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
     } else {
         "Enviar"
     };
-    out = out.children(attach::view(compose, s.desk.over, k));
-    out = out.children(crate::autocomplete::view(s, k));
+    let suggestions = crate::autocomplete::view(s, k);
+    out = out.children(attach::view(compose, s.desk.over, suggestions.is_none(), k));
+    out = out.children(suggestions);
     let ready = compose.is_ready();
     let name = name.replacen("# ", "#", 1);
     let field = TextArea::new(&compose.text)
@@ -765,7 +772,10 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         })
         .build(k)
         .key(FIELD);
-    let clip = compose.edit.is_none().then(|| attach::button(k));
+    let clip = compose
+        .edit
+        .is_none()
+        .then(|| attach::button(s.desk.attachment_menu, k));
     Some(
         out.child(typing::view(s, k)).child(
             row()
@@ -963,7 +973,30 @@ pub fn actions(s: &State, message: &Message, k: &Kit) -> El {
 }
 
 /// The open actions and the question before a message is deleted, over everything else.
-pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
+pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
+    if s.desk.attachment_menu && s.can_write() && s.compose_ref().is_some_and(|c| c.edit.is_none())
+    {
+        let mut menu = Menu::new("attachments")
+            .open(true)
+            .on_close(|s: &mut State| s.desk.attachment_menu = false);
+        for (label, key, glyph, images) in [
+            ("Enviar arquivo", "upload-file", &attach::FILE_FILL, false),
+            (
+                "Anexar imagens",
+                "upload-image",
+                &crate::glyphs::IMAGE_SQUARE,
+                true,
+            ),
+        ] {
+            menu = menu.item(MenuItem::new(label).key(key).icon(glyph).on_select_tx(
+                move |s: &mut State, tx: &mut Tx| {
+                    s.desk.attachment_menu = false;
+                    State::choose_files(tx, images);
+                },
+            ));
+        }
+        menu.build_overlay(k, layer);
+    }
     if s.desk.emoji_menu && (s.can_write() || s.compose_ref().is_some_and(|c| c.edit.is_some())) {
         let mut menu = Menu::new("compose-emojis")
             .open(true)
@@ -1078,7 +1111,7 @@ pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
         }
         menu.build_overlay(k, layer);
     }
-    reactions::overlay(s, k, layer);
+    reactions::overlay(s, k, cx, layer);
 
     let Some(deletion) = &s.desk.deletion else {
         return;
@@ -1153,6 +1186,10 @@ impl State {
     }
 }
 
+pub fn sample_attachment_menu(s: &mut State) {
+    s.desk.attachment_menu = true;
+}
+
 /// Opens the action menu on one message, for scenes.
 pub fn sample_menu(s: &mut State, id: &str) {
     s.desk.menu = Some(id.into());
@@ -1195,6 +1232,10 @@ pub fn sample_files(s: &mut State) {
             file("tela.png", 184_320),
             file("notas da reunião de planejamento do mês.txt", 900),
         ];
+        compose.previews = vec![
+            Some(crate::avatars::sample_image([97, 175, 239], [104, 80, 222])),
+            None,
+        ];
         compose.trouble = Some(Trouble::TooBig("férias.mp4".into()));
         compose.queue = [Outgoing {
             draft: Draft {
@@ -1215,6 +1256,7 @@ pub fn sample_sending(s: &mut State) {
     sample_files(s);
     if let Some(compose) = s.compose() {
         compose.files.clear();
+        compose.previews.clear();
         compose.trouble = None;
         compose.first = Phase::Busy;
         compose.sending = Some(Transfer::default());

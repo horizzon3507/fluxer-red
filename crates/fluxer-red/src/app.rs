@@ -348,7 +348,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         let online = matches!(link, Link::Live(_));
         let page = home::view(s, account, directory, online, &k, cx);
         let mut layer = Vec::new();
-        compose::overlays(s, &k, &mut layer);
+        compose::overlays(s, &k, cx, &mut layer);
         compose::expressions::overlay(s, &k, cx.window_width(), cx.window_height(), &mut layer);
         pictures::overlay(s, &k, cx, &mut layer);
         crate::pins::overlay(s, &k, &mut layer);
@@ -498,6 +498,11 @@ pub fn spec() -> AppSpec<State> {
             ("chat-rich", |s| {
                 in_channel(s);
                 crate::embeds::sample_scene(s);
+            }),
+            ("chat-attachment-menu", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::sample_attachment_menu(s);
             }),
             ("chat-attaching", |s| {
                 in_channel(s);

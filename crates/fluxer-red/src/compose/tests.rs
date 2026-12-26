@@ -934,6 +934,41 @@ fn reactors_dialog_shows_who_reacted_and_gates_removal_by_moderator_permission()
 }
 
 #[test]
+fn removing_a_card_keeps_the_next_preview_with_its_file() {
+    let mut rt = start("chat-attaching");
+    assert!(compose(&rt).previews[0].is_some());
+    press(&mut rt, "remove");
+    assert_eq!(
+        names(&compose(&rt).files),
+        ["notas da reunião de planejamento do mês.txt"]
+    );
+    assert!(matches!(compose(&rt).previews.as_slice(), [None]));
+    assert!(compose(&rt).trouble.is_none());
+}
+
+#[test]
+fn narrow_picker_wraps_before_the_window_edge() {
+    let rt = start("chat-reacting");
+    let (x, y) = rt.find("react-0").unwrap();
+    let (last, _) = rt.find("react-4").unwrap();
+    let (next, row) = rt.find("react-5").unwrap();
+    assert!(last > x && last + 24. <= 360.);
+    assert_eq!(next, x);
+    assert!(row > y);
+}
+
+#[test]
+fn the_message_menu_opens_the_reaction_filters_and_escape_dismisses_them() {
+    let mut rt = start("chat");
+    press(&mut rt, "more-3");
+    press(&mut rt, "reactors");
+    assert!(rt.find("reaction-filters").is_some());
+    assert!(rt.state.desk.reactions.is_inspecting("3"));
+    key(&mut rt, Key::Escape, false);
+    assert!(rt.find("reaction-filters").is_none());
+}
+
+#[test]
 fn composer_emoji_inserts_into_the_draft() {
     let mut rt = start("chat");
     press(&mut rt, "insert-emoji");
@@ -1004,4 +1039,29 @@ fn gif_search_ignores_old_results_and_queues_the_share_link() {
     press(&mut rt, "gif-0");
     assert_eq!(sent(&rt), ["https://klipy.com/gifs/cat"]);
     assert_eq!(field(&rt), "guardado");
+}
+
+#[test]
+fn suggestions_share_space_with_attached_cards_at_minimum_height() {
+    let mut rt = start("chat-attaching");
+    write(&mut rt, " :a");
+    assert!(rt.find("autocomplete").is_some());
+    assert!(rt.find("chips").is_some());
+    assert!(rt.find("remove").is_some());
+    for control in [FIELD, "send"] {
+        assert!((0.0..480.).contains(&rt.find(control).unwrap().1));
+    }
+    press(&mut rt, "remove");
+    assert_eq!(compose(&rt).files.len(), 1);
+    key(&mut rt, Key::Escape, false);
+    assert!(rt.find("chips").is_some());
+}
+
+#[test]
+fn plus_opens_file_and_image_actions_until_escape() {
+    let mut rt = start("chat");
+    press(&mut rt, "attach");
+    assert!(rt.find("upload-file").is_some() && rt.find("upload-image").is_some());
+    key(&mut rt, Key::Escape, false);
+    assert!(rt.find("upload-file").is_none());
 }

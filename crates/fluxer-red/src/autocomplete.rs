@@ -5,7 +5,8 @@ use std::collections::HashSet;
 use rune::{El, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::Kit;
 
-use crate::{app::State, message::display_name};
+use crate::{app::State, avatars, message::display_name};
+use fluxer_red_net::Asset;
 
 const MAX_ITEMS: usize = 6;
 
@@ -30,7 +31,7 @@ pub struct Trigger {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
     pub label: String,
-    pub detail: String,
+    avatar: Option<Asset>,
     pub insert: String,
 }
 
@@ -125,14 +126,14 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
     match trigger.kind {
         TriggerKind::Member => {
             let mut seen = HashSet::new();
-            let mut add = |id: &str, name: &str| {
+            let mut add = |id: &str, name: &str, avatar: Option<Asset>| {
                 if id.is_empty() || name.is_empty() || !seen.insert(id.to_owned()) {
                     return;
                 }
                 if q.is_empty() || name.to_lowercase().contains(&q) {
                     out.push(Candidate {
-                        label: format!("@{name}"),
-                        detail: String::new(),
+                        label: name.to_owned(),
+                        avatar,
                         insert: format!("<@{id}> "),
                     });
                 }
@@ -141,18 +142,26 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
                 && let Some(page) = chat.page()
             {
                 for m in page.messages.iter().rev() {
-                    add(&m.author.id, display_name(&m.author));
+                    add(
+                        &m.author.id,
+                        display_name(&m.author),
+                        avatars::person_asset(&m.author),
+                    );
                 }
             }
+            let guild = s
+                .directory()
+                .and_then(|d| s.home.community(d))
+                .map_or("", |g| g.id.as_str());
             for row in s.people.visible_rows() {
                 if !row.status.is_empty() {
-                    add(&row.id, &row.name);
+                    add(&row.id, &row.name, avatars::member_asset(guild, row));
                 }
             }
             if let Some(directory) = s.directory() {
                 for dm in &directory.direct {
                     for p in &dm.people {
-                        add(&p.id, display_name(p));
+                        add(&p.id, display_name(p), avatars::person_asset(p));
                     }
                 }
             }
@@ -167,8 +176,8 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
                         && (q.is_empty() || ch.name.to_lowercase().contains(&q))
                     {
                         out.push(Candidate {
-                            label: format!("# {}", ch.name),
-                            detail: String::new(),
+                            label: ch.name.clone(),
+                            avatar: None,
                             insert: format!("<#{}> ", ch.id),
                         });
                     }
@@ -180,8 +189,8 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
             for &(name, glyph) in EMOJIS {
                 if name.contains(&q) && seen.insert(glyph) {
                     out.push(Candidate {
-                        label: format!("{glyph} :{name}:"),
-                        detail: String::new(),
+                        label: format!(":{name}:"),
+                        avatar: None,
                         insert: format!("{glyph} "),
                     });
                 }
@@ -262,40 +271,65 @@ pub fn view(s: &State, k: &Kit) -> Option<El> {
         .role("listbox")
         .label("Sugestões")
         .w_full()
-        .padding(4.0)
-        .gap(2.0)
-        .radius(k.radius.md)
-        .fill(k.c.bg_base)
-        .border(1.0, k.c.border_base);
+        .px(6.0)
+        .py(8.0)
+        .gap(4.0)
+        .radius(8.)
+        .box_shadow(rune::Shadow {
+            y: 8.,
+            blur: 16.,
+            color: rune::Color::srgb(0).alpha(0.24),
+            ..Default::default()
+        })
+        .fill(k.c.bg_deep)
+        .border(1.0, k.c.border_base)
+        .child(
+            text(match trigger.kind {
+                TriggerKind::Member
+                    if s.directory().and_then(|d| s.home.community(d)).is_some() =>
+                {
+                    "Membros"
+                }
+                TriggerKind::Member => "Usuários",
+                TriggerKind::Channel => "Canais",
+                TriggerKind::Emoji => "Emojis",
+            })
+            .font(k.ty.small_medium)
+            .color(k.c.text_muted)
+            .px(6.)
+            .py(4.),
+        );
     for (i, item) in list.iter().enumerate() {
         let active = i == selected;
         let trig = trigger.clone();
         let insert = item.insert.clone();
+        let leading = match trigger.kind {
+            TriggerKind::Member => avatars::face(s, item.avatar.clone(), &item.label, 24., k),
+            TriggerKind::Channel => rune::icon(&crate::glyphs::HASH, 16.).color(k.c.text_muted),
+            TriggerKind::Emoji => text(item.insert.trim().to_owned()).font(k.ty.body).w(24.),
+        };
         let mut line = row()
             .key(format!("ac-{i}"))
             .role("option")
+            .a11y_selected(active)
+            .label(item.label.clone())
             .w_full()
-            .px(8.0)
-            .py(6.0)
-            .gap(8.0)
+            .padding(8.)
+            .gap(8.)
             .items_center()
-            .radius(k.radius.sm)
+            .radius(8.)
+            .child(leading)
             .child(
                 text(item.label.clone())
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_base),
+                    .font(k.ty.body.lh(20.))
+                    .color(k.c.text_base)
+                    .min_w(0.)
+                    .truncate(),
             );
-        if !item.detail.is_empty() {
-            line = line.child(
-                text(item.detail.clone())
-                    .font(k.ty.small)
-                    .color(k.c.text_muted),
-            );
-        }
         if active {
-            line = line.fill(k.c.bg_deep);
+            line = line.fill(k.c.surface_hover);
         } else {
-            line = line.hover(k.c.bg_deep);
+            line = line.hover(k.c.surface_hover);
         }
         line = line.on_press(move |s: &mut State, _: &mut Tx| {
             s.apply_completion(&trig, &insert);
