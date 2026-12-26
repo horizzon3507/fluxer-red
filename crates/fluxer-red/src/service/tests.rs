@@ -235,8 +235,8 @@ fn the_live_connection_ends_with_the_login() {
     let mut bench = Bench::new();
     let token = Secret::new(bench.mock.sign_in());
     bench.service.follow(Attempt(1), token.clone());
-    assert_eq!(bench.next(), Answer::RefreshFavorites);
     assert!(matches!(bench.next(), Answer::Live(d) if d.communities.len() == 3));
+    assert_eq!(bench.next(), Answer::RefreshFavorites);
     bench.service.sign_out(token);
     bench.wait_for(|mock| mock.seen().goodbyes == 1 && mock.sessions() == 0);
     assert!(

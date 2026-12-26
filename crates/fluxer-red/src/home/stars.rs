@@ -459,13 +459,27 @@ fn skeleton(k: &Kit) -> El {
             .w(width)
             .h(height)
             .radius(4.)
-            .fill(k.c.layer_02)
+            .fill(Color::srgb(if k.dark { 0x27252c } else { 0xd8dadf }))
             .a11y_hidden()
     };
-    let mut rows = col().w_full().px(8.).opacity(0.55).a11y_hidden();
-    for (width, n) in [(112., 3), (96., 5), (100., 4), (90., 6)] {
-        rows = rows.child(row().h(34.).items_center().child(block(width, 10.)));
-        for w in [144., 162., 212., 116., 128., 156.].iter().take(n) {
+    let mut rows = col().w_full().px(8.).a11y_hidden();
+    let sections: &[(f32, &[f32])] = &[
+        (112., &[145., 162., 211.]),
+        (96., &[115., 114., 132., 128., 152.]),
+        (100., &[201., 117., 176., 164.]),
+        (90., &[114., 155., 151., 122., 192., 169.]),
+    ];
+    for &(width, channels) in sections {
+        rows = rows.child(
+            row()
+                .w_full()
+                .h(34.)
+                .items_center()
+                .child(block(width, 10.))
+                .child(col().grow(1.))
+                .child(block(12., 12.)),
+        );
+        for w in channels {
             rows = rows.child(
                 row()
                     .h(34.)
@@ -526,7 +540,7 @@ pub(super) fn welcome(s: &State, k: &Kit) -> El {
         .px(12.)
         .items_center()
         .radius(6.)
-        .fill(k.c.layer_02)
+        .fill(Color::srgb(if k.dark { 0x2a2730 } else { 0xfbfbfc }))
         .hover_fill(k.c.layer_03)
         .border(1., k.c.border_base)
         .role("button")
@@ -540,9 +554,13 @@ pub(super) fn welcome(s: &State, k: &Kit) -> El {
             .w(80.)
             .h(80.)
             .radius(40.)
-            .fill(k.c.layer_02)
+            .fill(Color::srgb(if k.dark { 0x29262f } else { 0xeaebee }))
             .center()
-            .child(icon(&glyphs::STAR, 48.).color(k.c.text_faint)),
+            .child(icon(&glyphs::STAR, 48.).color(Color::srgb(if k.dark {
+                0xb1acbb
+            } else {
+                0x6e7686
+            }))),
     )
     .child(
         col()
