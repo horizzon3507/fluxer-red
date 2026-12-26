@@ -130,9 +130,11 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 continue;
             }
             if !query.is_empty()
-                && !hit
-                    .as_ref()
-                    .is_some_and(|h| panels::preview(&h.message).to_lowercase().contains(&query))
+                && !hit.as_ref().is_some_and(|h| {
+                    crate::message::card_text(s, &h.message)
+                        .to_lowercase()
+                        .contains(&query)
+                })
             {
                 continue;
             }
