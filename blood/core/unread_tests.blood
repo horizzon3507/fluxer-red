@@ -199,3 +199,29 @@ test "a thread publishes unread messages and mentions" {
         if channel.id == "110" { assert !channel.unread && channel.mentions == 1 }
     }
 }
+
+test "only direct changes to a friend's presence refresh the directory" {
+    let g = start(",\"relationships\":[{\"id\":\"2\",\"type\":1},{\"id\":\"3\",\"type\":3}],\"presences\":[{\"user\":{\"id\":\"3\"},\"status\":\"online\"},{\"user\":{\"id\":\"2\"},\"status\":\"idle\"}]")?
+    assert g.reads.relationships[0].status == "idle"
+    assert g.reads.relationships[1].status == ""
+    let same = event(mut g, "PRESENCE_UPDATE", "{\"user\":{\"id\":\"2\"},\"status\":\"idle\"}")?
+    assert same == .Event
+    let guild = event(mut g, "PRESENCE_UPDATE", "{\"guild_id\":\"10\",\"user\":{\"id\":\"2\"},\"status\":\"offline\"}")?
+    assert guild == .Event
+    let _ = event(mut g, "RELATIONSHIP_UPDATE", "{\"id\":\"2\",\"type\":1}")?
+    assert g.reads.relationships[1].status == "idle"
+    let _ = event(mut g, "RELATIONSHIP_REMOVE", "{\"id\":\"2\"}")?
+    let gone = event(mut g, "PRESENCE_UPDATE", "{\"user\":{\"id\":\"2\"},\"status\":\"online\"}")?
+    assert gone == .Event
+    assert g.reads.relationships.len() == 1
+}
+
+test "leaving the last shared group drops a non-friend's cached presence" {
+    let g = start(READ)?
+    let _ = event(mut g, "CHANNEL_CREATE", "{\"id\":\"201\",\"type\":3,\"recipients\":[{\"id\":\"3\"}]}")?
+    let _ = event(mut g, "PRESENCE_UPDATE", "{\"user\":{\"id\":\"3\"},\"status\":\"online\"}")?
+    assert (g.reads.group_status.lookup("3") ?? "") == "online"
+    let _ = event(mut g, "CHANNEL_RECIPIENT_REMOVE", "{\"channel_id\":\"201\",\"user\":{\"id\":\"3\"}}")?
+    let _ = event(mut g, "RELATIONSHIP_ADD", "{\"id\":\"3\",\"type\":1}")?
+    assert g.reads.relationships[0].status == ""
+}

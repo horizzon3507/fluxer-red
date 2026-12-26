@@ -170,7 +170,7 @@ fn saved(s: &State, k: &Kit) -> El {
             if !query.is_empty()
                 && !hit
                     .as_ref()
-                    .is_some_and(|h| panels::preview(&h.message).to_lowercase().contains(&query))
+                    .is_some_and(|h| crate::message::card_matches(s, &h.message, &query))
             {
                 continue;
             }

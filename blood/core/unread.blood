@@ -37,6 +37,7 @@ pub struct Relationship {
     pub id: str
     pub kind: u64
     pub user: Person
+    pub status: str
 }
 
 @derive(std.Json)
@@ -48,6 +49,7 @@ pub struct Reads {
     pub rules: std.Map<str, Rules>
     pub blocked: Vec<str>
     pub relationships: Vec<Relationship>
+    pub group_status: std.Map<str, str>
     /// The caller's clock, in milliseconds since 1970.
     pub now: u64
     /// Whether the account has MFA enabled.
@@ -66,6 +68,7 @@ pub struct Notice {
 priv const ALL: u64 = 0
 priv const NOTHING: u64 = 2
 priv const INHERIT: u64 = 3
+priv const FRIEND: u64 = 1
 priv const BLOCKED: u64 = 2
 /// The message flag of one sent without a notification.
 priv const SILENT: u64 = 4096
@@ -115,11 +118,22 @@ priv struct WireRelationship {
 priv struct WireRelationshipFrame { priv d: WireRelationship }
 
 @derive(std.Json)
+priv struct WirePresence {
+    priv user: Option<WireUser>
+    priv status: Option<str>
+    priv guild_id: Option<str>
+}
+
+@derive(std.Json)
+priv struct FriendPresenceFrame { priv d: WirePresence }
+
+@derive(std.Json)
 priv struct ReadsReady {
     priv user: Option<WireUser>
     priv read_states: Option<Vec<WireMark>>
     priv user_guild_settings: Option<Vec<WireRules>>
     priv relationships: Option<Vec<WireRelationship>>
+    priv presences: Option<Vec<WirePresence>>
 }
 
 @derive(std.Json)
@@ -161,6 +175,7 @@ pub fn new_reads() -> Reads {
         rules: std.Map.new()
         blocked: Vec.new()
         relationships: Vec.new()
+        group_status: std.Map.new()
         now: 0
         mfa_enabled: false
     }
@@ -189,7 +204,48 @@ pub fn read_reads(frame: str, now: u64) -> Reads fails { std.json.Bad } {
             put_relationship(mut reads, one)
         }
     }
+    if ready.d.presences is Some(presences) {
+        for presence in presences { let _ = put_presence(mut reads, presence, true) }
+    }
     reads
+}
+
+/// A group DM can already supply a presence before a friendship starts. Keep it only
+/// while the account shares a group with that person.
+pub fn sync_group_status(mut reads: Reads, direct: Vec<Channel>) {
+    let next: std.Map<str, str> = std.Map.new()
+    for channel in direct {
+        if channel.kind == 3 {
+            for user in channel.people {
+                let status = (reads.group_status.lookup(user.id) ?? "").clone()
+                next.insert(user.id.clone(), move status)
+            }
+        }
+    }
+    for friend in reads.relationships {
+        if friend.kind == FRIEND && next.lookup(friend.id) is Some(_) {
+            next.insert(friend.id.clone(), friend.status.clone())
+        }
+    }
+    reads.group_status = move next
+}
+
+priv fn put_presence(mut reads: Reads, presence: WirePresence, ready: bool) -> bool {
+    if presence.guild_id is Some(_) { return false }
+    if presence.user is Some(user) {
+        if presence.status is Some(status) {
+            if ready || reads.group_status.lookup(user.id) is Some(_) {
+                reads.group_status.insert(user.id.clone(), status.clone())
+            }
+            for friend in mut reads.relationships {
+                if friend.kind == FRIEND && friend.id == user.id && friend.status != status {
+                    friend.status = status.clone()
+                    return true
+                }
+            }
+        }
+    }
+    false
 }
 
 priv fn put_relationship(mut reads: Reads, wire: WireRelationship) {
@@ -197,13 +253,18 @@ priv fn put_relationship(mut reads: Reads, wire: WireRelationship) {
     reads.blocked.retain(|id: str| -> bool { id != wire.id })
     if kind == BLOCKED { reads.blocked.push(wire.id.clone()) }
     let existing = Person { id: wire.id.clone(), name: "", avatar: "" }
+    let status = ""
+    if kind == FRIEND { status = (reads.group_status.lookup(wire.id) ?? "").clone() }
     for old in reads.relationships {
-        if old.id == wire.id { existing = old.user.clone() }
+        if old.id == wire.id {
+            existing = old.user.clone()
+            if kind == FRIEND && old.kind == FRIEND { status = old.status.clone() }
+        }
     }
     let who = if wire.user is Some(u) { person(u) } else { existing }
     reads.relationships.retain(|one: Relationship| -> bool { one.id != wire.id })
     if kind != 0 {
-        reads.relationships.push(Relationship { id: wire.id.clone(), kind: kind, user: who })
+        reads.relationships.push(Relationship { id: wire.id.clone(), kind: kind, user: who, status: status })
     }
 }
 
@@ -260,6 +321,9 @@ pub fn update_reads(mut reads: Reads, mut directory: Directory, event: str, fram
         let changed = std.json.decode<WireRulesFrame>(frame)?
         put_rules(mut reads, changed.d)
         true
+    } else if event == "PRESENCE_UPDATE" {
+        let changed = std.json.decode<FriendPresenceFrame>(frame)?
+        put_presence(mut reads, changed.d, false)
     } else if event == "RELATIONSHIP_ADD" || event == "RELATIONSHIP_UPDATE" || event == "RELATIONSHIP_REMOVE" {
         let changed = std.json.decode<WireRelationshipFrame>(frame)?
         if event == "RELATIONSHIP_REMOVE" {
