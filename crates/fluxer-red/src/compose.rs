@@ -954,7 +954,7 @@ pub fn actions(s: &State, message: &Message, k: &Kit) -> El {
 
 /// The open actions and the question before a message is deleted, over everything else.
 pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
-    if s.desk.emoji_menu && s.can_write() {
+    if s.desk.emoji_menu && (s.can_write() || s.compose_ref().is_some_and(|c| c.edit.is_some())) {
         let mut menu = Menu::new("compose-emojis")
             .open(true)
             .on_close(|s: &mut State| s.desk.emoji_menu = false);
