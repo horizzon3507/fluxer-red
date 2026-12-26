@@ -123,6 +123,8 @@ pub struct Relationship {
     pub id: String,
     pub kind: u64,
     pub user: Person,
+    #[serde(default)]
+    pub status: String,
 }
 
 impl Relationship {

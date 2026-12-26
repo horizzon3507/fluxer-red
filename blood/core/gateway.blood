@@ -138,6 +138,7 @@ pub fn receive(mut gateway: Gateway, frame: [u8], now: u64) -> Step fails { std.
                 let ready = std.json.decode<ReadyFrame>(text)?
                 gateway.reads = read_reads(text, now)?
                 gateway.directory = read_directory(text, gateway.reads.me)?
+                sync_group_status(mut gateway.reads, gateway.directory.direct)
                 gateway.own = read_own(text)?
                 gateway.shown = gateway.own.status.clone()
                 gateway.session = ready.d.session_id
@@ -163,6 +164,10 @@ pub fn receive(mut gateway: Gateway, frame: [u8], now: u64) -> Step fails { std.
                     }
                 } catch {
                     std.json.Bad { .. } => false
+                }
+                if changed && (event == "CHANNEL_CREATE" || event == "CHANNEL_UPDATE" || event == "CHANNEL_DELETE"
+                    || event == "CHANNEL_RECIPIENT_ADD" || event == "CHANNEL_RECIPIENT_REMOVE") {
+                    sync_group_status(mut gateway.reads, gateway.directory.direct)
                 }
                 let mine = try { update_own(mut gateway.own, event, text, gateway.reads.me)? } catch {
                     std.json.Bad { .. } => false
