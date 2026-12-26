@@ -969,7 +969,7 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
     {
         attach::menu(k, layer);
     }
-    if s.desk.emoji_menu && s.can_write() {
+    if s.desk.emoji_menu && (s.can_write() || s.compose_ref().is_some_and(|c| c.edit.is_some())) {
         let mut menu = Menu::new("compose-emojis")
             .open(true)
             .on_close(|s: &mut State| s.desk.emoji_menu = false);
