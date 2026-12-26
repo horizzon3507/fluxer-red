@@ -323,6 +323,28 @@ pub fn is_normal(message: &Message) -> bool {
     matches!(message.kind, DEFAULT | REPLY)
 }
 
+pub(crate) fn inbox_day(
+    message: &Message,
+    zone: &TimeZone,
+    previous: &mut Option<Date>,
+    k: &Kit,
+) -> Option<El> {
+    let date = local(message, zone)?.date();
+    if previous.replace(date) == Some(date) {
+        return None;
+    }
+    let weekday = [
+        "segunda-feira",
+        "terça-feira",
+        "quarta-feira",
+        "quinta-feira",
+        "sexta-feira",
+        "sábado",
+        "domingo",
+    ][date.weekday().to_monday_zero_offset() as usize];
+    Some(day(&format!("{weekday}, {}", full_date(date)), k).pb(10.))
+}
+
 fn day(name: &str, k: &Kit) -> El {
     let line = || el().grow(1.0).h(1.0).fill(k.c.border_muted);
     row()
@@ -976,6 +998,16 @@ fn clock(time: &ZonedDateTime) -> String {
 }
 
 fn day_name(day: Date, today: Date) -> String {
+    if day == today {
+        return "Hoje".into();
+    }
+    if day.tomorrow().is_ok_and(|next| next == today) {
+        return "Ontem".into();
+    }
+    full_date(day)
+}
+
+fn full_date(day: Date) -> String {
     const MONTHS: [&str; 12] = [
         "janeiro",
         "fevereiro",
@@ -990,12 +1022,6 @@ fn day_name(day: Date, today: Date) -> String {
         "novembro",
         "dezembro",
     ];
-    if day == today {
-        return "Hoje".into();
-    }
-    if day.tomorrow().is_ok_and(|next| next == today) {
-        return "Ontem".into();
-    }
     let month = MONTHS[(day.month() - 1) as usize];
     format!("{} de {month} de {}", day.day(), day.year())
 }

@@ -378,7 +378,7 @@ fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
         return true;
     }
     if key.key == rune::Key::Escape
-        && (s.favorites.close() || s.search.close() || s.close_lightbox() || s.close_pins())
+        && (s.favorites.dismiss() || s.search.close() || s.close_lightbox() || s.close_pins())
     {
         return true;
     }
@@ -457,6 +457,31 @@ pub fn spec() -> AppSpec<State> {
                 ]);
                 thread.channel = "106".into();
                 s.chat = Some(thread);
+            }),
+            ("chat-unreads", |s| {
+                let mut places = directory();
+                for (index, id) in [(0, "904"), (3, "903")] {
+                    let c = &mut places.communities[0].channels[index];
+                    c.unread = true;
+                    c.last = id.into();
+                }
+                places.communities[0].channels[3].mentions = 1;
+                signed_in(s, "Marina", true, Link::Live(places));
+                s.home.open(Some("10".into()), "102".into());
+                s.chat = Some(sample_chat(chat::samples()));
+                crate::favorites::sample_inbox(s, false, false);
+            }),
+            ("chat-mentions", |s| {
+                in_channel(s);
+                crate::favorites::sample_inbox(s, true, false);
+            }),
+            ("chat-empty-unreads", |s| {
+                in_channel(s);
+                crate::favorites::sample_inbox(s, false, true);
+            }),
+            ("chat-empty-mentions", |s| {
+                in_channel(s);
+                crate::favorites::sample_inbox(s, true, true);
             }),
             ("chat-favorites-empty", |s| {
                 in_channel(s);

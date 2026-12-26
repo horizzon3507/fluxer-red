@@ -434,10 +434,11 @@ priv fn level_of(rules: Option<Rules>, usual: u64, parent: str, channel: str) ->
 }
 
 /// The same for what lists show, where the usual is everything.
-priv fn badges_of(rules: Option<Rules>, parent: str, channel: str) -> u64 {
+priv fn badges_of(rules: Option<Rules>, category: str, parent: str, channel: str) -> u64 {
     if rules is Some(r) {
         if r.channels.lookup(channel) is Some(own) { if own.badges < INHERIT { return own.badges } }
         if r.channels.lookup(parent) is Some(above) { if above.badges < INHERIT { return above.badges } }
+        if category != "" && r.channels.lookup(category) is Some(top) { if top.badges < INHERIT { return top.badges } }
         if r.volume.badges < INHERIT { return r.volume.badges }
     }
     ALL
@@ -459,21 +460,34 @@ priv fn silent(volume: Volume, now: u64) -> bool {
 
 /// Fills in what is unread in channels of the community `guild`, or in direct messages if it is empty.
 pub fn mark_channels(mut channels: Vec<Channel>, guild: str, joined: str, reads: Reads) {
+    for i in 0..channels.len() {
+        let category = thread_category(channels, channels[i])
+        mark_one(mut channels[i], category, guild, joined, reads)
+    }
+}
+
+priv fn thread_category(channels: Vec<Channel>, channel: Channel) -> str {
+    if is_thread(channel.kind) {
+        if find_channel(channels, channel.parent) is Some(at) { return channels[at].parent.clone() }
+    }
+    ""
+}
+
+priv fn mark_one(mut channel: Channel, category: str, guild: str, joined: str, reads: Reads) {
+    // Text, announcements, threads, and direct messages with others.
+    if channel.kind != 0 && channel.kind != 5 && channel.kind != 1 && channel.kind != 3 && !is_thread(channel.kind) { return }
     let hidden = false
     let rules = reads.rules.lookup(guild)
     if rules is Some(r) { hidden = guild != "" && r.volume.level == NOTHING }
-    for channel in mut channels {
-        // Text, announcements, and direct messages with others.
-        if channel.kind != 0 && channel.kind != 5 && channel.kind != 1 && channel.kind != 3 { continue }
-        let mark = reads.marks.lookup(channel.id) ?? Mark { seen: "", mentions: 0 }
-        channel.seen = mark.seen.clone()
-        let badges = if guild == "" { ALL } else { badges_of(rules, channel.parent, channel.id) }
-        channel.mentions = if badges == NOTHING { 0 } else { mark.mentions }
-        channel.unread = !hidden
-            && badges == ALL
-            && !is_muted(reads, guild, channel.parent, channel.id)
-            && is_new(channel, mark, guild, joined)
-    }
+    let mark = reads.marks.lookup(channel.id) ?? Mark { seen: "", mentions: 0 }
+    channel.seen = mark.seen.clone()
+    let badges = if guild == "" { ALL } else { badges_of(rules, category, channel.parent, channel.id) }
+    channel.mentions = if badges == NOTHING { 0 } else { mark.mentions }
+    channel.unread = !hidden
+        && badges == ALL
+        && !is_muted(reads, guild, channel.parent, channel.id)
+        && (category == "" || !is_muted(reads, guild, "", category))
+        && is_new(channel, mark, guild, joined)
 }
 
 /// Whether the newest message came after what was read, or after the account joined if it never read anything.
@@ -495,9 +509,10 @@ pub fn standing(directory: Directory, reads: Reads, frame: str) -> (bool, u64) f
     let id = std.json.decode<NewMessageFrame>(frame)?.d.channel_id.clone()
     for community in directory.communities {
         if find_channel(community.channels, id) is Some(at) {
-            let one: Vec<Channel> = [community.channels[at].clone()]
-            mark_channels(mut one, community.id, community.joined, reads)
-            return (one[0].unread, one[0].mentions)
+            let one = community.channels[at].clone()
+            let category = thread_category(community.channels, one)
+            mark_one(mut one, category, community.id, community.joined, reads)
+            return (one.unread, one.mentions)
         }
     }
     (false, 0)
