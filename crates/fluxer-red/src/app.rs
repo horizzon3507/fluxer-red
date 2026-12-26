@@ -376,7 +376,7 @@ fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
         return true;
     }
     if key.key == rune::Key::Escape
-        && (s.favorites.close() || s.search.close() || s.close_lightbox() || s.close_pins())
+        && (s.favorites.dismiss() || s.search.close() || s.close_lightbox() || s.close_pins())
     {
         return true;
     }

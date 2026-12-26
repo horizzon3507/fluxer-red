@@ -42,6 +42,12 @@ impl Feed {
     }
 }
 
+impl super::Favorites {
+    pub fn dismiss(&mut self) -> bool {
+        std::mem::take(&mut self.feed.menu) || self.close()
+    }
+}
+
 impl State {
     fn unread_channels(&self) -> Vec<&Channel> {
         let Some(d) = self.directory() else {
@@ -733,6 +739,22 @@ mod tests {
         click(&mut rt, "inbox-saved", 0.6);
         assert_eq!(rt.state.favorites.feed.tab, Tab::Saved);
         assert!(rt.find("favorites-files").is_some());
+    }
+
+    #[test]
+    fn escape_dismisses_filters_before_the_inbox() {
+        let mut rt = scene("chat-mentions");
+        click(&mut rt, "inbox-filter", 0.1);
+        click(&mut rt, "mention-filter-0", 0.2);
+        assert!(rt.state.favorites.feed.menu);
+        rt.key(rune::KeyEvent::from(rune::Key::Escape));
+        rt.frame(0.3);
+        assert!(!rt.state.favorites.feed.menu);
+        assert!(rt.state.favorites.open);
+        assert!(rt.state.favorites.feed.filters.exclude_everyone);
+        rt.key(rune::KeyEvent::from(rune::Key::Escape));
+        rt.frame(0.4);
+        assert!(!rt.state.favorites.open);
     }
 
     #[test]
