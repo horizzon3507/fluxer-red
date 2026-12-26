@@ -625,6 +625,24 @@ impl Service {
         self.keep(spawn("logout", move || work.sign_out(&token)));
     }
 
+    /// Run after shutdown joins the in-flight write, without relying on UI callbacks.
+    pub fn finish_favorites(
+        &self,
+        token: Secret,
+        pending: std::collections::VecDeque<fluxer_red_net::FavoriteEdit>,
+    ) -> impl FnOnce() + Send + 'static {
+        let work = self.work.clone();
+        move || {
+            if let Ok(instance) = Instance::discover(&work.address) {
+                for edit in pending {
+                    if let Err(error) = instance.favorite_channels(&token, Some(&edit)) {
+                        eprintln!("fluxer-red: could not save favorite channels: {error}");
+                    }
+                }
+            }
+        }
+    }
+
     /// Cancels the login in progress, closes the live connection and calls `done` when nothing is left halfway.
     pub fn shut_down(&mut self, done: impl FnOnce() + Send + 'static) {
         self.cancel();

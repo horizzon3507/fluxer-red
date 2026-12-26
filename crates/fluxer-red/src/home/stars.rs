@@ -41,6 +41,14 @@ struct Picker {
 }
 
 impl Stars {
+    pub fn take_unsent(&mut self) -> VecDeque<FavoriteEdit> {
+        let mut pending = std::mem::take(&mut self.pending);
+        if self.busy && self.writing {
+            pending.pop_front();
+        }
+        pending
+    }
+
     pub fn picking(&self) -> bool {
         self.picker.is_some()
     }

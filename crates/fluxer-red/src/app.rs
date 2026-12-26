@@ -90,7 +90,18 @@ impl State {
 
     pub fn quit(&mut self, cleanup: QuitCleanup) {
         if let Some(service) = &mut self.service {
-            service.shut_down(move || cleanup.finish());
+            let pending = self.home.stars.take_unsent();
+            if let Session::SignedIn { account, .. } = &self.session
+                && !pending.is_empty()
+            {
+                let flush = service.finish_favorites(account.token.clone(), pending);
+                service.shut_down(move || {
+                    flush();
+                    cleanup.finish();
+                });
+            } else {
+                service.shut_down(move || cleanup.finish());
+            }
         }
     }
 

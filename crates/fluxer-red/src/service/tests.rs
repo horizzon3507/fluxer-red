@@ -221,6 +221,39 @@ fn shutting_down_waits_for_the_logout() {
 }
 
 #[test]
+fn shutdown_applies_remaining_favorite_edits_in_order() {
+    use fluxer_red_net::{FavoriteChannel, FavoriteEdit};
+    let mut bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    let add = |id: &str| {
+        FavoriteEdit::Add(FavoriteChannel {
+            id: id.into(),
+            guild: "10".into(),
+            ..Default::default()
+        })
+    };
+    bench
+        .service
+        .favorite_channels(Attempt(1), token.clone(), Some(add("102")));
+    let flush = bench.service.finish_favorites(
+        token.clone(),
+        [FavoriteEdit::Remove("102".into()), add("104")].into(),
+    );
+    let (done, wait) = channel();
+    bench.service.shut_down(move || {
+        flush();
+        done.send(()).unwrap();
+    });
+    wait.recv_timeout(Duration::from_secs(10)).unwrap();
+    let saved = Instance::discover(bench.mock.address())
+        .unwrap()
+        .favorite_channels(&token, None)
+        .unwrap();
+    assert_eq!(saved.channels.len(), 1);
+    assert_eq!(saved.channels[0].id, "104");
+}
+
+#[test]
 fn shutting_down_withdraws_a_pending_code() {
     let mut bench = Bench::new();
     bench.login_until_code();
