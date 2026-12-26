@@ -278,8 +278,14 @@ fn build(
         el().w(FACE).shrink_by(0.0)
     } else {
         let face_seed = author_seed;
-        avatars::face(s, author_asset, author, FACE, k)
+        row()
             .key(format!("profile-author-{}", message.id))
+            .role("button")
+            .label(format!("Perfil de {author}"))
+            .focusable(true)
+            .focus_ring(2., 2., k.c.border_focus)
+            .shrink_by(0.)
+            .child(avatars::face(s, author_asset, author, FACE, k))
             .on_press(move |s: &mut State, _: &mut Tx| s.open_profile(face_seed.clone()))
     };
     let mut line = row()
