@@ -973,6 +973,23 @@ mod tests {
     }
 
     #[test]
+    fn collapsed_categories_keep_mentions_but_hide_read_threads() {
+        let mut state = State::new();
+        let mut places = directory();
+        places.communities[0].channels[4].mentions = 1;
+        signed_in(&mut state, "Marina", true, Link::Live(places));
+        state.home.open(Some("10".into()), "102".into());
+        let mut rt = Runtime::new(state, view, (1080., 720.), Env::new(true, 1.));
+        settle(&mut rt);
+        press(&mut rt, "category-101");
+        assert!(rt.find("channel-102").is_some());
+        assert!(rt.find("channel-103").is_some());
+        assert!(rt.find("channel-106").is_none());
+        press(&mut rt, "category-101");
+        assert!(rt.find("channel-106").is_some());
+    }
+
+    #[test]
     fn each_community_remembers_its_channel() {
         let mut rt = at_home();
         press(&mut rt, "channel-200");
