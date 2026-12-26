@@ -318,6 +318,8 @@ fn names(files: &[Attachment]) -> Vec<&str> {
 fn a_file_goes_without_words_and_comes_back_when_it_fails() {
     let mut rt = start("chat");
     read(&mut rt, &["a.png", "b.txt"], None);
+    rt.update(|s, _| s.prefs.now.show_send_button = true);
+    settle(&mut rt);
     press(&mut rt, "send");
     assert_eq!(
         names(&compose(&rt).queue[0].draft.files),
@@ -358,6 +360,8 @@ fn a_message_has_at_most_ten_files() {
     assert_eq!(compose(&rt).files.len(), 10);
     assert_eq!(compose(&rt).trouble, Some(Trouble::TooMany));
 
+    rt.update(|s, _| s.prefs.now.show_send_button = true);
+    settle(&mut rt);
     press(&mut rt, "send");
     finish(&mut rt, Err(offline()));
     read(&mut rt, &["d"], None);
@@ -418,6 +422,8 @@ fn a_cancelled_message_goes_back_to_the_field_and_the_next_one_goes() {
 fn a_message_cancelled_during_an_edit_waits_for_it() {
     let mut rt = start("chat-mine");
     read(&mut rt, &["a.png"], None);
+    rt.update(|s, _| s.prefs.now.show_send_button = true);
+    settle(&mut rt);
     press(&mut rt, "send");
     press(&mut rt, FIELD);
     key(&mut rt, Key::Up, false);
@@ -974,6 +980,9 @@ fn composer_emoji_inserts_into_the_draft() {
     press(&mut rt, "insert-emoji");
     press(&mut rt, "insert-alegria");
     assert_eq!(field(&rt), "😂");
+    assert!(rt.find("send").is_none());
+    rt.set_touch_controls(true);
+    settle(&mut rt);
     assert!(rt.find("send").is_some());
 }
 
@@ -981,6 +990,8 @@ fn composer_emoji_inserts_into_the_draft() {
 fn suggestions_share_space_with_attached_cards_at_minimum_height() {
     let mut rt = start("chat-attaching");
     write(&mut rt, " :a");
+    rt.set_touch_controls(true);
+    settle(&mut rt);
     assert!(rt.find("autocomplete").is_some());
     assert!(rt.find("chips").is_some());
     assert!(rt.find("remove").is_some());
@@ -1042,4 +1053,17 @@ fn broadcast_mentions_require_channel_permission() {
     settle(&mut rt);
     press(&mut rt, "ac-0");
     assert_eq!(field(&rt), "@everyone ");
+}
+
+#[test]
+fn search_cannot_submit_a_collapsed_result() {
+    let mut rt = start("chat");
+    rt.update(|s, _| super::reactions::open_picker_with_query(s, "3", "grinning face"));
+    settle(&mut rt);
+    assert!(rt.find("react-0").is_some());
+    press(&mut rt, "emoji-section-people");
+    assert!(rt.find("react-0").is_none());
+    press(&mut rt, "reaction-search");
+    key(&mut rt, Key::Enter, false);
+    assert!(!rt.state.desk.reactions.is_busy("3", "😀"));
 }

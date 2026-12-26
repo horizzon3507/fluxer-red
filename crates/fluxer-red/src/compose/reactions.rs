@@ -590,18 +590,32 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
         move |s, _, emoji| s.react(&id, emoji),
         State::close_picker,
     );
+    let (anchor, placement) = if message.reactions.is_empty() || cx.window_width() < width + 160. {
+        (
+            format!("more-{}", message.id),
+            rune_kit::Placement::BottomEnd,
+        )
+    } else {
+        (
+            format!("add-reaction-{}", message.id),
+            rune_kit::Placement::RightStart,
+        )
+    };
+    let mut popup_kit = k.clone();
+    popup_kit.radius.md = 8.;
     Popover::new(PICKER)
-        .anchor_key(format!("more-{}", message.id))
-        .placement(rune_kit::Placement::BottomEnd)
+        .anchor_key(anchor.clone())
+        .placement(placement)
+        .gutter(10.)
         .label("Reagir")
         .width(width)
         .padding(0.0)
         .close_on_escape(true)
         .open(true)
-        .focus_return_key(format!("more-{}", message.id))
+        .focus_return_key(anchor)
         .on_close(|s: &mut State| s.close_picker())
         .child(body)
-        .build_overlay(k, layer);
+        .build_overlay(&popup_kit, layer);
 }
 
 /// The shared emoji tab, without a trigger or popover. Returns its snapped width and content.
@@ -617,23 +631,61 @@ pub fn emoji_panel(
     let server = filtered_server_emojis(s, query);
     let standard = filtered_standard_emojis(query);
     let custom_unicode = custom_unicode_choice(query, &standard);
+    let collapsed = &s.desk.reactions.collapsed;
+    let usage = &s.desk.reactions.usage;
+    let mut recent = Vec::new();
+    if query.is_empty() {
+        recent.extend(usage.keys().copied());
+        recent.sort_unstable_by_key(|i| (std::cmp::Reverse(usage[i]), *i));
+        recent.truncate(22);
+    }
+    let frequent = recent
+        .first()
+        .filter(|_| !collapsed.contains("frequent"))
+        .copied();
     let first_entry = server
         .first()
+        .filter(|_| !collapsed.contains("server-emojis"))
         .map(|e| PickEntry::Server { emoji: e.clone() })
-        .or_else(|| standard.first().map(|&index| PickEntry::Standard { index }))
+        .or_else(|| {
+            frequent
+                .or_else(|| {
+                    standard
+                        .iter()
+                        .copied()
+                        .find(|&i| !collapsed.contains(CHOICES[i].group))
+                })
+                .map(|index| PickEntry::Standard { index })
+        })
         .or_else(|| {
             custom_unicode
                 .as_ref()
                 .map(|g| PickEntry::CustomUnicode { glyph: g.clone() })
         });
-    let first_key = first_entry.as_ref().map(PickEntry::key);
+    let first_key = first_entry.as_ref().map(|entry| match entry {
+        PickEntry::Standard { index } if Some(*index) == frequent => format!("frequent-{index}"),
+        _ => entry.key(),
+    });
+    let inspected = s.desk.reactions.hovered.as_ref().or(first_entry.as_ref());
+    let placeholder = match inspected {
+        Some(PickEntry::Standard { index }) => CHOICES[*index].aliases.to_string(),
+        Some(entry) => format!(":{}:", entry.emoji().name),
+        None => "Buscar emoji".to_string(),
+    };
     let first_emoji = first_entry.as_ref().map(PickEntry::emoji);
     let submit = select.clone();
     let first_key_down = first_key.clone();
+    let highlight = |button: El, key: &str| {
+        if s.desk.reactions.hovered.is_none() && first_key.as_deref() == Some(key) {
+            button.fill(k.c.text_base.alpha(0.1))
+        } else {
+            button
+        }
+    };
     let search = TextArea::new(&s.desk.reactions.search)
         .plain()
         .label("Buscar emoji")
-        .placeholder("Buscar emoji")
+        .placeholder(placeholder)
         .width(None)
         .auto_grow(1, 1)
         .on_edit(|s: &mut State| {
@@ -673,7 +725,6 @@ pub fn emoji_panel(
         rune::Color::srgb(0xfbfbfc)
     };
     let grid = rune::Color::srgb(if k.dark { 0x2a2730 } else { 0xdee0e4 });
-    let collapsed = &s.desk.reactions.collapsed;
     let mut sections = col().w(grid_w).gap(8.).shrink_by(0.);
     let mut rail = col().w(46.).items_center().py(8.).gap(8.).fill(surface);
     let jump = |key: &'static str, target: String, label: &'static str, glyph: El| {
@@ -697,7 +748,7 @@ pub fn emoji_panel(
     let heading = |key: &'static str, label: &str| {
         let folded = collapsed.contains(key);
         row()
-            .key(key)
+            .key(format!("emoji-section-{key}"))
             .role("button")
             .label(label.to_owned())
             .focusable(true)
@@ -706,6 +757,9 @@ pub fn emoji_panel(
             .gap(6.)
             .w_full()
             .h(32.)
+            .children(
+                (key == "frequent").then(|| icon(&super::emoji::CLOCK, 16.).color(k.c.text_muted)),
+            )
             .px(8.)
             .child(
                 text(label.to_owned())
@@ -785,24 +839,18 @@ pub fn emoji_panel(
                     .focus_group()
                     .w(grid_w)
                     .flex_wrap()
-                    .children(
-                        server
-                            .iter()
-                            .map(|e| server_choice(s, select.clone(), e, k)),
-                    )
+                    .children(server.iter().map(|e| {
+                        highlight(
+                            server_choice(s, select.clone(), e, k),
+                            &format!("react-server-{}", e.id),
+                        )
+                    }))
             }));
     }
     for &(key, label, glyph) in GROUPS {
         let frequent = key == "frequent";
         let indices = if frequent {
-            if !query.is_empty() {
-                continue;
-            }
-            let usage = &s.desk.reactions.usage;
-            let mut recent: Vec<_> = usage.keys().copied().collect();
-            recent.sort_unstable_by_key(|i| (std::cmp::Reverse(usage[i]), *i));
-            recent.truncate(22);
-            recent
+            std::mem::take(&mut recent)
         } else {
             standard
                 .iter()
@@ -835,11 +883,9 @@ pub fn emoji_panel(
                     .focus_group()
                     .w(grid_w)
                     .flex_wrap()
-                    .children(
-                        indices
-                            .into_iter()
-                            .map(|i| standard_choice(select.clone(), i, k).key(target(i))),
-                    ),
+                    .children(indices.into_iter().map(|i| {
+                        highlight(standard_choice(select.clone(), i, k), &target(i)).key(target(i))
+                    })),
             );
         }
     }
@@ -862,7 +908,7 @@ pub fn emoji_panel(
         .gap(8.)
         .items_center()
         .fill(surface);
-    if let Some(entry) = s.desk.reactions.hovered.as_ref().or(first_entry.as_ref()) {
+    if let Some(entry) = inspected {
         let emoji = entry.emoji();
         let label = match entry {
             PickEntry::Standard { index } => CHOICES[*index].name,
@@ -897,9 +943,8 @@ pub fn emoji_panel(
         .shrink()
         .min_h(0.)
         .w(width)
-        .radius(12.)
-        .clip_rounded(12.)
-        .border(1., k.c.border_base)
+        .radius(8.)
+        .clip_rounded(8.)
         .fill(if k.dark { grid } else { surface })
         .child(
             row().w_full().padding(12.).child(
@@ -909,7 +954,11 @@ pub fn emoji_panel(
                     .px(10.)
                     .radius(8.)
                     .border(1., k.c.border_base)
-                    .fill(k.c.layer_01)
+                    .fill(if k.dark {
+                        k.c.layer_01
+                    } else {
+                        rune::Color::srgb(0xd5d5d5)
+                    })
                     .child(icon(&crate::glyphs::MAGNIFYING_GLASS, 18.).color(k.c.text_faint))
                     .child(col().grow(1.).min_w(0.).child(search)),
             ),
@@ -930,7 +979,7 @@ pub fn emoji_panel(
                                 .shrink()
                                 .min_h(0.)
                                 .w_full()
-                                .h((max_height - 120.).clamp(96., 570.))
+                                .h((max_height - 120.).clamp(96., 578.))
                                 .scroll(ScrollSpec::default())
                                 .fill(grid)
                                 .px(8.)

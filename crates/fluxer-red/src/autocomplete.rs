@@ -186,7 +186,7 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
                     ),
                     (
                         "@here",
-                        "Notificar todos online com permissão para ver este canal.",
+                        "Notificar todos online que têm permissão para ver este canal.",
                     ),
                 ];
                 let mut extra = Vec::new();
@@ -348,6 +348,9 @@ pub fn view(s: &State, k: &Kit, compact: bool) -> Option<El> {
             .py(4.),
         );
     for (i, item) in list.iter().enumerate() {
+        if i > 0 && item.insert.starts_with('@') && !list[i - 1].insert.starts_with('@') {
+            box_el = box_el.child(row().w_full().h(1.).fill(k.c.border_muted));
+        }
         let active = i == selected;
         let trig = trigger.clone();
         let insert = item.insert.clone();
@@ -367,6 +370,18 @@ pub fn view(s: &State, k: &Kit, compact: bool) -> Option<El> {
                             .radius(6.)
                             .border(2., surface)
                             .fill(color)
+                            .center()
+                            .children(match item.status.as_str() {
+                                "idle" => Some(row().size(6., 6.).radius(3.).fill(surface).pin(
+                                    Some(1.),
+                                    Some(1.),
+                                    None,
+                                    None,
+                                )),
+                                "dnd" => Some(row().size(5., 2.).radius(1.).fill(surface)),
+                                "offline" => Some(row().size(4., 4.).radius(2.).fill(surface)),
+                                _ => None,
+                            })
                             .pin(None, None, Some(-1.), Some(-1.))
                             .a11y_hidden(),
                     );
@@ -404,7 +419,7 @@ pub fn view(s: &State, k: &Kit, compact: bool) -> Option<El> {
                     .truncate()
             }));
         if active {
-            line = line.fill(k.c.surface_hover);
+            line = line.fill(k.c.text_base.alpha(0.05));
         } else {
             line = line.hover(k.c.surface_hover);
         }

@@ -201,7 +201,14 @@ fn why(trouble: &Trouble) -> String {
 }
 
 pub fn button(open: bool, k: &Kit) -> El {
+    let mut popup_kit = k.clone();
+    popup_kit.radius.md = 8.;
     rune_kit::Popover::new("attachments")
+        .surface_fill(if k.dark {
+            k.c.layer_02
+        } else {
+            rune::Color::srgb(0xfbfbfc)
+        })
         .open(open)
         .trigger(
             IconButton::from_el(icon(&crate::glyphs::PLUS, 22.0).color(k.c.text_muted))
@@ -220,7 +227,14 @@ pub fn button(open: bool, k: &Kit) -> El {
 }
 
 pub fn menu(k: &Kit, layer: &mut Vec<El>) {
+    let mut popup_kit = k.clone();
+    popup_kit.radius.md = 8.;
     rune_kit::Popover::new("attachments")
+        .surface_fill(if k.dark {
+            k.c.layer_02
+        } else {
+            rune::Color::srgb(0xfbfbfc)
+        })
         .open(true)
         .close_on_escape(true)
         .label("Anexos")
@@ -229,43 +243,33 @@ pub fn menu(k: &Kit, layer: &mut Vec<El>) {
         .width(208.)
         .on_close(|s: &mut State| s.desk.attachment_menu = false)
         .child(
-            col()
-                .w_full()
-                .padding(6.)
-                .radius(8.)
-                .fill(if k.dark {
-                    k.c.layer_02
-                } else {
-                    rune::Color::srgb(0xfbfbfc)
-                })
-                .border(1., k.c.border_base)
-                .child(
-                    row()
-                        .key("upload-file")
-                        .role("button")
-                        .label("Enviar arquivo")
-                        .focusable(true)
-                        .focus_ring(2., -2., k.c.border_focus)
-                        .w_full()
-                        .h(34.)
-                        .px(8.)
-                        .items_center()
-                        .radius(4.)
-                        .hover_fill(k.c.surface_hover)
-                        .child(
-                            text("Enviar arquivo")
-                                .font(k.ty.ui_medium)
-                                .color(k.c.text_base)
-                                .grow(1.),
-                        )
-                        .child(icon(&super::emoji::PAPERCLIP, 16.).color(k.c.text_base))
-                        .on_press(|s: &mut State, tx: &mut Tx| {
-                            s.desk.attachment_menu = false;
-                            State::choose_files(tx, false);
-                        }),
-                ),
+            col().w_full().padding(6.).child(
+                row()
+                    .key("upload-file")
+                    .role("button")
+                    .label("Enviar arquivo")
+                    .focusable(true)
+                    .focus_ring(2., -2., k.c.border_focus)
+                    .w_full()
+                    .h(34.)
+                    .px(8.)
+                    .items_center()
+                    .radius(4.)
+                    .hover_fill(k.c.surface_hover)
+                    .child(
+                        text("Enviar arquivo")
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_base)
+                            .grow(1.),
+                    )
+                    .child(icon(&super::emoji::PAPERCLIP, 16.).color(k.c.text_base))
+                    .on_press(|s: &mut State, tx: &mut Tx| {
+                        s.desk.attachment_menu = false;
+                        State::choose_files(tx, false);
+                    }),
+            ),
         )
-        .build_overlay(k, layer);
+        .build_overlay(&popup_kit, layer);
 }
 
 /// The files that go with the next message, and why others don't.
