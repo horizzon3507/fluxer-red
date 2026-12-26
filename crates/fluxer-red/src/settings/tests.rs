@@ -340,3 +340,12 @@ fn exact_control_names_find_their_settings_tab() {
         assert!(rt.find(&key).is_some(), "{query}");
     }
 }
+
+#[test]
+fn notification_click_clears_the_settings_filter() {
+    let mut rt = scene("settings-profile", (1080., 720.));
+    press(&mut rt, "settings-search");
+    write(&mut rt, "Apelido");
+    rt.update(|s, tx| s.open_notice("200", tx));
+    assert!(rt.state.settings.search.text.is_empty());
+}

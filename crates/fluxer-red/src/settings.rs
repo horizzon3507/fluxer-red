@@ -83,9 +83,13 @@ impl State {
         }
     }
 
-    pub fn close_settings(&mut self) {
+    pub fn dismiss_settings(&mut self) {
         self.settings.open = None;
         self.settings.search = TextEdit::default();
+    }
+
+    pub fn close_settings(&mut self) {
+        self.dismiss_settings();
         // What came behind the window is seen only now.
         self.mark_read();
     }

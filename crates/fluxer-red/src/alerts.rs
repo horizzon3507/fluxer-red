@@ -211,7 +211,7 @@ impl State {
     }
 
     pub fn open_notice(&mut self, channel: &str, tx: &mut Tx) {
-        self.settings.open = None;
+        self.dismiss_settings();
         self.go_to_channel(channel, tx);
     }
 
