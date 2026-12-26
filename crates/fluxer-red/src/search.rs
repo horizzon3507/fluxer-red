@@ -55,28 +55,28 @@ pub fn button(wide: bool, k: &Kit) -> El {
     let open = |s: &mut State, _: &mut Tx| s.search.open = true;
     if wide {
         rune::row()
-            .w(208.)
-            .h(34.)
+            .w(244.)
+            .h(38.)
             .px(10.)
             .gap(8.)
             .items_center()
-            .radius(8.)
+            .radius(12.)
             .fill(k.c.layer_01)
             .border(1., k.c.border_base)
             .role("button")
-            .label("Buscar mensagens")
+            .label("Pesquisar mensagens")
             .focusable(true)
             .focus_ring(2., 0., k.c.border_focus)
             .on_press(open)
             .child(rune::icon(&crate::glyphs::MAGNIFYING_GLASS, 18.).color(k.c.text_faint))
             .child(
-                rune::text("Buscar mensagens")
+                rune::text("Pesquisar mensagens")
                     .font(k.ty.ui)
                     .color(k.c.text_faint)
                     .truncate(),
             )
     } else {
-        crate::glyphs::button(&crate::glyphs::MAGNIFYING_GLASS, "Buscar mensagens", k)
+        crate::glyphs::button(&crate::glyphs::MAGNIFYING_GLASS, "Pesquisar mensagens", k)
             .on_press(open)
             .build(k)
     }

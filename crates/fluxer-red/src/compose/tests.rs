@@ -938,3 +938,10 @@ fn composer_emoji_inserts_into_the_draft() {
     assert_eq!(field(&rt), "😂");
     assert!(rt.find("send").is_some());
 }
+
+#[test]
+fn the_reaction_row_opens_the_same_picker_as_the_menu() {
+    let mut rt = start("chat");
+    press(&mut rt, "add-reaction-3");
+    assert!(rt.find("reaction-search").is_some());
+}
