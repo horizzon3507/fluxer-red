@@ -374,7 +374,9 @@ pub fn view(s: &State, k: &Kit, compact: bool) -> Option<El> {
                 face
             }
             TriggerKind::Channel => rune::icon(&crate::glyphs::HASH, 16.).color(k.c.text_muted),
-            TriggerKind::Emoji => text(item.insert.trim().to_owned()).font(k.ty.body).w(24.),
+            TriggerKind::Emoji => crate::twemoji::image(item.insert.trim(), 20.)
+                .unwrap_or_else(|| text(item.insert.trim().to_owned()).font(k.ty.body))
+                .w(24.),
         };
         let mut line = row()
             .key(format!("ac-{i}"))

@@ -492,12 +492,65 @@ impl<'a> Press<'a> {
     }
 }
 
+// Split only at whole graphemes, leaving the original message and its markdown untouched.
+fn unicode_runs(input: &[Run], revealed: bool) -> std::borrow::Cow<'_, [Run]> {
+    let mut out = Vec::new();
+    let mut next = 0;
+    for (i, run) in input.iter().enumerate() {
+        if run.kind != RunKind::Plain
+            || run.text.is_ascii()
+            || run.is(Run::CODE)
+            || (run.is(Run::SPOILER) && !revealed)
+        {
+            continue;
+        }
+        let part = |text: &str, kind| Run {
+            text: text.to_owned(),
+            kind,
+            style: run.style,
+            target: String::new(),
+        };
+        let mut start = 0;
+        for (at, glyph) in rune_unicode::grapheme_indices(&run.text) {
+            if crate::twemoji::lookup(glyph).is_none() {
+                continue;
+            }
+            if start == 0 {
+                out.extend_from_slice(&input[next..i]);
+                next = i + 1;
+            }
+            if start < at {
+                out.push(part(&run.text[start..at], RunKind::Plain));
+            }
+            out.push(part(glyph, RunKind::Emoji));
+            start = at + glyph.len();
+        }
+        if start > 0 && start < run.text.len() {
+            out.push(part(&run.text[start..], RunKind::Plain));
+        }
+    }
+    if out.is_empty() {
+        return std::borrow::Cow::Borrowed(input);
+    }
+    out.extend_from_slice(&input[next..]);
+    std::borrow::Cow::Owned(out)
+}
+
+fn emoji_image(s: &State, run: &Run, size: f32) -> Option<El> {
+    if run.target.is_empty() {
+        crate::twemoji::image(&run.text, size)
+    } else {
+        avatars::emoji(s, &run.target, size)
+    }
+}
+
 fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit) -> El {
     let revealed = is_revealed(s, message);
+    let runs = &unicode_runs(runs, revealed);
     let has_emoji = runs.iter().any(|run| {
         run.kind == RunKind::Emoji
             && (!run.is(Run::SPOILER) || revealed)
-            && avatars::emoji(s, &run.target, 20.0).is_some()
+            && (run.target.is_empty() || avatars::emoji(s, &run.target, 20.0).is_some())
     });
     if !has_emoji {
         return text_runs(s, message, runs, true, k);
@@ -553,10 +606,10 @@ fn emoji_line(
     let mut parts = Vec::new();
     let mut start = 0;
     for (idx, run) in runs.iter().enumerate() {
-        let is_image = run.kind == RunKind::Emoji
+        if run.kind == RunKind::Emoji
             && (!run.is(Run::SPOILER) || revealed)
-            && avatars::emoji(s, &run.target, size).is_some();
-        if is_image {
+            && let Some(image) = emoji_image(s, run, size)
+        {
             if start < idx {
                 let seg = &runs[start..idx];
                 if !seg
@@ -566,21 +619,20 @@ fn emoji_line(
                     parts.push(text_runs(s, message, seg, false, k));
                 }
             }
-            if let Some(image) = avatars::emoji(s, &run.target, size) {
-                parts.push(
-                    row()
-                        .key(format!(
-                            "emoji-{}-{}-{}",
-                            message.id,
-                            run.target,
-                            offset + idx
-                        ))
-                        .role("img")
-                        .label(run.text.clone())
-                        .items_center()
-                        .child(image),
-                );
-            }
+
+            parts.push(
+                row()
+                    .key(format!(
+                        "emoji-{}-{}-{}",
+                        message.id,
+                        run.target,
+                        offset + idx
+                    ))
+                    .role("img")
+                    .label(run.text.clone())
+                    .items_center()
+                    .child(image),
+            );
             start = idx + 1;
         }
     }
@@ -875,6 +927,34 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(builds() > 1);
         rt
+    }
+
+    #[test]
+    fn inline_twemoji_preserves_formatting_and_hidden_content() {
+        let plain = |s: &str, style| Run {
+            text: s.into(),
+            style,
+            kind: RunKind::Plain,
+            target: String::new(),
+        };
+        let input = [
+            plain("Olá 👩🏽‍💻🇧🇷!\n❤️", Run::STRONG),
+            plain("🎉", Run::SPOILER),
+            plain("👍", Run::CODE),
+        ];
+        let parts = unicode_runs(&input, false);
+        assert_eq!(
+            parts
+                .iter()
+                .filter(|r| r.kind == RunKind::Emoji)
+                .map(|r| r.text.as_str())
+                .collect::<Vec<_>>(),
+            ["👩🏽‍💻", "🇧🇷", "❤️"]
+        );
+        assert_eq!(parts[0], plain("Olá ", Run::STRONG));
+        assert_eq!(parts[3], plain("!\n", Run::STRONG));
+        assert_eq!(&parts[5..], &input[1..]);
+        assert_eq!(unicode_runs(&input, true)[5].kind, RunKind::Emoji);
     }
 
     #[test]

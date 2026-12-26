@@ -23,6 +23,7 @@ mod session;
 mod settings;
 mod social;
 mod theme;
+mod twemoji;
 
 use std::{sync::Arc, time::Duration};
 
