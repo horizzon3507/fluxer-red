@@ -554,13 +554,13 @@ fn channels(
                     .items_center()
                     .role("button")
                     .label(name.clone())
-                    .focusable(true)
-                    .focus_ring(2., -2., k.c.border_focus)
+                    .expanded(!closed)
                     .on_press(move |s: &mut State, _: &mut Tx| {
                         if !s.home.collapsed.remove(&id) {
                             s.home.collapsed.insert(id.clone());
                         }
                     })
+                    .focusable(false)
                     .child(
                         text(name)
                             .font(k.ty.ui_medium)
@@ -631,6 +631,7 @@ fn channels(
                                 s.open_share_invite(name.clone(), id.clone())
                             })
                             .build(k)
+                            .focusable(false)
                             .key("community-invite"),
                     );
                 }
