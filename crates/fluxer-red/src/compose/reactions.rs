@@ -597,34 +597,6 @@ fn apply(page: &mut Page, id: &str, emoji: &Emoji, on: bool, affect_mine: bool) 
 pub fn view(s: &State, message: &Message, k: &Kit) -> Vec<El> {
     let mut out = vec![];
     if !message.reactions.is_empty() {
-        let first = &message.reactions[0];
-        let first_emoji = Emoji {
-            name: first.name.clone(),
-            id: first.id.clone(),
-        };
-        let id = message.id.clone();
-        let who = row()
-            .key(format!("reactors-{}", message.id))
-            .role("button")
-            .label("Quem reagiu")
-            .focusable(true)
-            .focus_ring(2.0, 1.0, k.c.border_focus)
-            .h(24.0)
-            .px(8.0)
-            .items_center()
-            .radius(12.0)
-            .fill(k.c.surface_base)
-            .hover_fill(k.c.surface_hover)
-            .border(1.0, k.c.border_muted)
-            .child(
-                text("Quem reagiu")
-                    .font(k.ty.small)
-                    .color(k.c.text_muted)
-                    .truncate(),
-            )
-            .on_press(move |s: &mut State, _: &mut Tx| {
-                s.inspect_reactions(&id, first_emoji.clone())
-            });
         out.push(
             row()
                 .key("reactions")
@@ -635,8 +607,7 @@ pub fn view(s: &State, message: &Message, k: &Kit) -> Vec<El> {
                 .items_center()
                 .gap(4.0)
                 .pt(2.0)
-                .children(message.reactions.iter().map(|r| chip(s, message, r, k)))
-                .child(who),
+                .children(message.reactions.iter().map(|r| chip(s, message, r, k))),
         );
     }
     if let Some((id, refusal)) = &s.desk.reactions.refused
@@ -833,7 +804,7 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
         let guild = s.directory().and_then(|d| s.home.community(d));
         let tile = guild
             .and_then(|g| avatars::tile_icon(s, g, false))
-            .unwrap_or_else(|| icon(&crate::glyphs::USERS_THREE, 20.).color(k.c.text_muted));
+            .unwrap_or_else(|| icon(&crate::glyphs::USERS, 20.).color(k.c.text_muted));
         rail = rail.child(jump("server-emojis", "Servidor", tile));
         sections = sections
             .child(heading(

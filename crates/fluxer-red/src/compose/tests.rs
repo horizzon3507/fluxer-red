@@ -871,7 +871,8 @@ fn reactors_dialog_shows_who_reacted_and_gates_removal_by_moderator_permission()
 
     // Regular member: sees who reacted and can remove only their own reaction.
     let mut rt = start("chat");
-    press(&mut rt, "reactors-3");
+    press(&mut rt, "more-3");
+    press(&mut rt, "reactors");
     assert!(rt.state.desk.reactions.is_inspecting("3"));
     rt.update(|s, _| s.on_reactors("102", "3", &party, None, Ok(people())));
     settle(&mut rt);
@@ -893,7 +894,8 @@ fn reactors_dialog_shows_who_reacted_and_gates_removal_by_moderator_permission()
     // Close the pre-opened action menu first, then open "Quem reagiu".
     rt.update(|s, _| s.desk.menu = None);
     settle(&mut rt);
-    press(&mut rt, "reactors-3");
+    press(&mut rt, "more-3");
+    press(&mut rt, "reactors");
     rt.update(|s, _| s.on_reactors("102", "3", &party, None, Ok(people())));
     settle(&mut rt);
     assert!(rt.find("remove-reaction-1").is_some());
@@ -961,4 +963,13 @@ fn the_message_menu_opens_the_reaction_filters_and_escape_dismisses_them() {
     assert!(rt.state.desk.reactions.is_inspecting("3"));
     key(&mut rt, Key::Escape, false);
     assert!(rt.find("reaction-filters").is_none());
+}
+
+#[test]
+fn composer_emoji_inserts_into_the_draft() {
+    let mut rt = start("chat");
+    press(&mut rt, "insert-emoji");
+    press(&mut rt, "insert-alegria");
+    assert_eq!(field(&rt), "😂");
+    assert!(rt.find("send").is_some());
 }

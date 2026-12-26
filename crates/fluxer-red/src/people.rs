@@ -11,7 +11,7 @@ use crate::{
     session::Session,
 };
 
-const ROW: f32 = 40.0;
+const ROW: f32 = 44.0;
 /// The server sends rows by the hundred, and up to this many hundreds.
 const PAGE: u64 = 100;
 const MOST: u64 = 10;
@@ -258,7 +258,7 @@ pub fn button(s: &State, narrow: bool, k: &Kit) -> El {
         Mode::Beside => !narrow,
         Mode::Over => true,
     };
-    IconButton::from_el(icon(&crate::glyphs::USERS_THREE, 22.0).color(k.c.text_muted))
+    IconButton::from_el(icon(&crate::glyphs::USERS, 22.0).color(k.c.text_muted))
         .variant(IconButtonVariant::Ghost)
         .label(if open {
             "Esconder quem está aqui"
