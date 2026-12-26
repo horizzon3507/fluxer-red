@@ -690,7 +690,7 @@ fn a_change_to_the_account_reaches_the_server_and_comes_back() {
 
 #[test]
 fn invite_delivery_creates_a_dm_and_reports_the_recipient() {
-    let bench = Bench::new();
+    let mut bench = Bench::new();
     let token = Secret::new(bench.mock.sign_in());
     bench
         .service
@@ -716,7 +716,10 @@ fn invite_delivery_creates_a_dm_and_reports_the_recipient() {
             reply: None,
         },
     );
+    let (done, quit) = channel();
+    bench.service.shut_down(move || done.send(()).unwrap());
+    quit.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(
-        matches!(bench.files.recv_timeout(Duration::from_secs(5)).unwrap(),FileNews::InviteSent{request:42,recipient,ok:true,..} if recipient=="2")
+        matches!(bench.files.try_recv().unwrap(),FileNews::InviteSent{request:42,recipient,ok:true,..} if recipient=="2")
     );
 }

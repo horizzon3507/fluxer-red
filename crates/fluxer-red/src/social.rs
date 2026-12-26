@@ -375,7 +375,9 @@ impl State {
         if *state != Delivery::Failed {
             return;
         }
-        if let (Some(service), Session::SignedIn { account, .. }) = (&self.service, &self.session) {
+        if let (Some(service), Session::SignedIn { account, .. }) =
+            (&mut self.service, &self.session)
+        {
             *state = Delivery::Sending;
             let draft = fluxer_red_net::Draft {
                 nonce: nonce.clone(),
@@ -1365,16 +1367,19 @@ pub fn overlays(s: &State, k: &Kit, height: f32, layer: &mut Vec<El>) {
         let query = search.text.trim().to_lowercase();
         let mut matches = col().w_full().max_h(320.).scroll(ScrollSpec::default());
         if let Some(dir) = s.directory() {
-            for (c, in_guild) in dir.direct.iter().map(|c| (c, false)).chain(
+            for (c, guild) in dir.direct.iter().map(|c| (c, None)).chain(
                 dir.communities
                     .iter()
-                    .flat_map(|g| &g.channels)
-                    .map(|c| (c, true)),
+                    .flat_map(|g| g.channels.iter().map(move |c| (c, Some(&g.name)))),
             ) {
                 if !crate::home::can_open(c) {
                     continue;
                 }
-                let name = crate::home::channel_name(c, in_guild);
+                let mut name = crate::home::channel_name(c, guild.is_some());
+                if let Some(community) = guild {
+                    name.push_str(" · ");
+                    name.push_str(community);
+                }
                 if !name.to_lowercase().contains(&query) {
                     continue;
                 }
@@ -1756,6 +1761,12 @@ mod tests {
         assert!(rt.find("dm-2").is_some());
         press(&mut rt, "place");
         assert!(rt.find("quick-search").is_some());
+        rt.update(|s, _| s.social.quick = Some(TextEdit::new("Fluxer em Português")));
+        rt.frame(1. / 60.);
+        assert!(rt.find("jump-102").is_some());
+        assert!(rt.find("jump-200").is_none());
+        rt.update(|s, _| s.social.quick = Some(TextEdit::default()));
+        rt.frame(1. / 60.);
         press(&mut rt, "jump-200");
         assert!(rt.state.social.quick.is_none());
         assert!(!rt.state.social.friends_open);

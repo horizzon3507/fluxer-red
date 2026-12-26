@@ -437,7 +437,7 @@ impl Service {
     }
 
     pub fn send_invite(
-        &self,
+        &mut self,
         requester: String,
         token: Secret,
         request: i128,
@@ -445,7 +445,7 @@ impl Service {
         draft: Draft,
     ) {
         let (work, files) = (self.work.clone(), self.files.clone());
-        spawn("send invite", move || {
+        self.keep(spawn("send invite", move || {
             let result = work.call(|server| {
                 let dm = server.open_dm(&token, &recipient)?;
                 server.send(&token, &dm, &draft, &Transfer::default(), || {})
@@ -456,7 +456,7 @@ impl Service {
                 recipient,
                 ok: result.is_ok(),
             });
-        });
+        }));
     }
 
     /// Creates a shareable server invite URL for `channel`.
