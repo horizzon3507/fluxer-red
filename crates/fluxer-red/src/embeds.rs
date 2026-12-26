@@ -145,6 +145,14 @@ pub fn standalone(embed: &Embed) -> Option<&EmbedMedia> {
     embed.image.as_ref().or(embed.thumbnail.as_ref())
 }
 
+fn animated_media<'a>(s: &State, embed: &'a Embed) -> Option<&'a EmbedMedia> {
+    standalone(embed).filter(|m| {
+        s.pictures
+            .image(&media_key(&m.url))
+            .is_some_and(|img| img.is_animated())
+    })
+}
+
 pub fn only_media_link(s: &State, message: &fluxer_red_net::Message) -> bool {
     let source = message.source.trim();
     (source.starts_with("https://") || source.starts_with("http://"))
@@ -153,12 +161,12 @@ pub fn only_media_link(s: &State, message: &fluxer_red_net::Message) -> bool {
         && message
             .embeds
             .iter()
-            .all(|e| standalone(e).is_some_and(|m| s.pictures.image(&media_key(&m.url)).is_some()))
+            .all(|e| animated_media(s, e).is_some())
 }
 
 /// Renders one embed card.
 pub fn embed_view(s: &State, embed: &Embed, index: usize, k: &Kit) -> El {
-    if let Some(media) = standalone(embed) {
+    if let Some(media) = animated_media(s, embed) {
         return embed_image(s, media, k).key(format!("embed-{index}"));
     }
     let stripe = if embed.color != 0 && embed.color <= 0xFF_FFFF {
@@ -577,6 +585,11 @@ mod tests {
             media_key(url),
             crate::avatars::sample_image([0; 3], [255; 3]),
         );
+        assert!(!only_media_link(&state, &message));
+        let image = rune::image::ImageCache::new(std::sync::Arc::new(|| {}))
+            .load(include_bytes!("service/formats/motion.gif").as_slice());
+        image.wait().unwrap();
+        state.pictures.put(media_key(url), image);
         assert!(only_media_link(&state, &message));
         message.source.push_str(" oi");
         assert!(!only_media_link(&state, &message));
