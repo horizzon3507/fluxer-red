@@ -1,12 +1,27 @@
-use crate::{app::State, chat, panels::Panel, session::Session};
-use fluxer_red_net::{SearchHit, SearchOutcome, SearchPage, SearchQuery, SearchScope};
+use crate::{
+    app::State,
+    chat, glyphs,
+    panels::{self, Panel},
+    session::Session,
+};
+use fluxer_red_net::{SearchHit, SearchOutcome, SearchPage, SearchQuery, SearchScope, SearchSort};
 use rune::{El, TextEdit, Tx, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, TextArea};
+use rune_kit::{Button, ButtonVariant, IconButton, Kit, TextArea};
+
+pub const WIDTH: f32 = 420.;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Menu {
+    Scope,
+    Sort,
+}
 
 #[derive(Default)]
 pub struct Search {
     pub open: bool,
     input: TextEdit,
+    menu: Option<Menu>,
+    scope: Option<SearchScope>,
+    sort: SearchSort,
     pub request: u64,
     status: Option<Result<SearchOutcome, &'static str>>,
 }
@@ -36,7 +51,14 @@ impl State {
             self.search.status = None;
             return;
         }
-        let mut query = SearchQuery::new(input, SearchScope::Channel(chat.channel.clone()));
+        let mut query = SearchQuery::new(
+            input,
+            self.search
+                .scope
+                .clone()
+                .unwrap_or_else(|| SearchScope::Channel(chat.channel.clone())),
+        );
+        query.sort = self.search.sort;
         query.page = page;
         query.hits_per_page = 4;
         self.search.status = Some(Err("Buscando…"));
@@ -51,7 +73,11 @@ impl State {
     }
 }
 
-pub fn button(wide: bool, k: &Kit) -> El {
+pub fn button(s: &State, wide: bool, k: &Kit) -> El {
+    // The active field occupies this slot but belongs to the results' focus scope.
+    if s.search.open {
+        return row().w(if wide { 208. } else { 32. }).h(34.);
+    }
     let open = |s: &mut State, _: &mut Tx| s.search.open = true;
     if wide {
         rune::row()
@@ -94,26 +120,12 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
     if !s.search.open {
         return;
     }
-    let field = TextArea::new(&s.search.input)
-        .label("Buscar neste canal")
-        .placeholder("Digite uma palavra ou frase")
-        .width(None)
-        .auto_grow(1, 1)
-        .on_edit(|s: &mut State| &mut s.search.input)
-        .on_change(|s: &mut State, _| {
-            s.search.request += 1;
-            s.search.status = None;
-        })
-        .on_submit(|s: &mut State, _| s.search_page(1))
-        .build(k)
-        .grow(1.)
-        .min_w(0.);
-    let toolbar = row()
-        .items_center()
-        .child(field)
-        .child(page_button(k, "Buscar", 1));
+    let toolbar = controls(&s.search, k);
     let mut title = "Buscar neste canal".to_owned();
     let mut list = Panel::Search.list();
+    if let Some(menu) = s.search.menu {
+        list = list.child(options(s, k, menu));
+    }
     let note = match &s.search.status {
         None => "",
         Some(Err(note)) => note,
@@ -126,6 +138,13 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             };
             for hit in &page.hits {
                 let id = hit.message.id.clone();
+                let channel = hit.channel_id.clone();
+                if s.search.scope.is_some()
+                    && let Some(label) = panels::channel(s, k, &channel)
+                {
+                    list = list.child(label);
+                }
+
                 list = list.child(
                     Panel::Search.card(
                         s,
@@ -135,6 +154,17 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                             Button::new("Ir")
                                 .variant(ButtonVariant::Ghost)
                                 .on_press(move |s: &mut State, tx: &mut Tx| {
+                                    if s.chat.as_ref().is_none_or(|c| c.channel != channel) {
+                                        if s.directory()
+                                            .and_then(|d| chat::find_channel(d, &channel))
+                                            .is_none()
+                                        {
+                                            s.search.status =
+                                                Some(Err("O canal não está disponível."));
+                                            return;
+                                        }
+                                        s.go_to_channel(&channel, tx);
+                                    }
                                     s.search.close();
                                     s.reveal_chat_for_jump(tx);
                                     s.jump_to_message(&id, tx)
@@ -172,7 +202,132 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 .wrap(),
         );
     }
-    Panel::Search.show(k, layer, &title, Some(toolbar), list);
+    let panel = Panel::Search.surface(k, &title, Some(toolbar), list);
+    let field = TextArea::new(&s.search.input)
+        .label("Buscar mensagens")
+        .placeholder("Buscar mensagens")
+        .width(Some(208.))
+        .auto_grow(1, 1)
+        .on_edit(|s: &mut State| &mut s.search.input)
+        .on_change(|s: &mut State, _| {
+            s.search.request += 1;
+            s.search.menu = None;
+            s.search.status = None;
+        })
+        .on_submit(|s: &mut State, _| s.search_page(1))
+        .build(k)
+        .key("search-input");
+    let header = row()
+        .w_full()
+        .h(48.)
+        .shrink_by(0.)
+        .justify_end()
+        .items_center()
+        .pr(12.)
+        .child(row().fill(k.c.bg_base).child(field));
+    layer.push(
+        row()
+            .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+            .justify_end()
+            .child(
+                rune::col()
+                    .w_full()
+                    .max_w(WIDTH)
+                    .h_full()
+                    .key("search-scope")
+                    .modal(true, |s: &mut State| {
+                        s.search.close();
+                    })
+                    .child(header)
+                    .child(panel.grow(1.).min_h(0.)),
+            ),
+    );
+}
+
+fn controls(search: &Search, k: &Kit) -> El {
+    let button = |menu: Menu, icon: &'static rune::Icon, label: &'static str| {
+        IconButton::from_el(rune::icon(icon, 18.).color(k.c.text_base))
+            .size_px(30., 30.)
+            .label(label)
+            .help(label)
+            .expanded(search.menu == Some(menu))
+            .on_press(move |s: &mut State| {
+                s.search.menu = (s.search.menu != Some(menu)).then_some(menu)
+            })
+            .build(k)
+            .fill(k.c.layer_03)
+            .radius(6.)
+    };
+    let scope = match search.scope {
+        None => &panels::HASH,
+        Some(SearchScope::Community(_)) => &glyphs::USERS_THREE,
+        Some(SearchScope::Direct) => &glyphs::CHAT_CIRCLE,
+        _ => &glyphs::MAGNIFYING_GLASS,
+    };
+    let sort = match search.sort {
+        SearchSort::Newest => &panels::NEWEST,
+        SearchSort::Oldest => &panels::OLDEST,
+        SearchSort::Relevant => &panels::RELEVANT,
+    };
+    row()
+        .justify_end()
+        .gap(8.)
+        .child(button(Menu::Scope, scope, "Onde buscar").key("search-location"))
+        .child(button(Menu::Sort, sort, "Ordenar").key("search-sort"))
+}
+
+fn options(s: &State, k: &Kit, menu: Menu) -> El {
+    let mut list = rune::col()
+        .w_full()
+        .fill(k.c.bg_base)
+        .padding(4.)
+        .radius(8.);
+    match menu {
+        Menu::Scope => {
+            let mut scopes = vec![("Neste canal", None)];
+            if let Some(c) = s.directory().and_then(|d| s.home.community(d)) {
+                scopes.push((
+                    "Nesta comunidade",
+                    Some(SearchScope::Community(c.id.clone())),
+                ));
+            }
+            scopes.extend([
+                ("Mensagens diretas", Some(SearchScope::Direct)),
+                ("Em todo lugar", Some(SearchScope::All)),
+            ]);
+            for (label, scope) in scopes {
+                list = list.child(
+                    Button::new(label)
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |s: &mut State| {
+                            s.search.scope = scope.clone();
+                            s.search.menu = None;
+                            s.search_page(1);
+                        })
+                        .build(k),
+                );
+            }
+        }
+        Menu::Sort => {
+            for (label, sort) in [
+                ("Mais recentes", SearchSort::Newest),
+                ("Mais antigas", SearchSort::Oldest),
+                ("Mais relevantes", SearchSort::Relevant),
+            ] {
+                list = list.child(
+                    Button::new(label)
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(move |s: &mut State| {
+                            s.search.sort = sort;
+                            s.search.menu = None;
+                            s.search_page(1);
+                        })
+                        .build(k),
+                );
+            }
+        }
+    }
+    list
 }
 
 pub fn sample_results() -> SearchOutcome {

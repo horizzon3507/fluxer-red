@@ -2,7 +2,44 @@
 use crate::{app::State, avatars, chat, home, message};
 use fluxer_red_net::Message;
 use rune::{El, Icon, ScrollSpec, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Kit};
+use rune_kit::Kit;
+
+// Phosphor Icons (MIT, see assets/LICENSE-Phosphor.txt).
+pub static PIN: Icon = Icon {
+    name: "panel-PushPin",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M235.32,81.37,174.63,20.69a16,16,0,0,0-22.63,0L98.37,74.49c-10.66-3.34-35-7.37-60.4,13.14a16,16,0,0,0-1.29,23.78L85,159.71,42.34,202.34a8,8,0,0,0,11.32,11.32L96.29,171l48.29,48.29A16,16,0,0,0,155.9,224c.38,0,.75,0,1.13,0a15.93,15.93,0,0,0,11.64-6.33c19.64-26.1,17.75-47.32,13.19-60L235.33,104A16,16,0,0,0,235.32,81.37ZM224,92.69h0l-57.27,57.46a8,8,0,0,0-1.49,9.22c9.46,18.93-1.8,38.59-9.34,48.62L48,100.08c12.08-9.74,23.64-12.31,32.48-12.31A40.13,40.13,0,0,1,96.81,91a8,8,0,0,0,9.25-1.51L163.32,32,224,92.68Z"></path></g>"#,
+};
+pub static BOOKMARK: Icon = Icon {
+    name: "panel-BookmarkSimple",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M184,32H72A16,16,0,0,0,56,48V224a8,8,0,0,0,12.24,6.78L128,193.43l59.77,37.35A8,8,0,0,0,200,224V48A16,16,0,0,0,184,32Z"></path></g>"#,
+};
+pub static HASH: Icon = Icon {
+    name: "panel-Hash",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M224,88H175.4l8.47-46.57a8,8,0,0,0-15.74-2.86l-9,49.43H111.4l8.47-46.57a8,8,0,0,0-15.74-2.86L95.14,88H48a8,8,0,0,0,0,16H92.23L83.5,152H32a8,8,0,0,0,0,16H80.6l-8.47,46.57a8,8,0,0,0,6.44,9.3A7.79,7.79,0,0,0,80,224a8,8,0,0,0,7.86-6.57l9-49.43H144.6l-8.47,46.57a8,8,0,0,0,6.44,9.3A7.79,7.79,0,0,0,144,224a8,8,0,0,0,7.86-6.57l9-49.43H208a8,8,0,0,0,0-16H163.77l8.73-48H224a8,8,0,0,0,0-16Zm-76.5,64H99.77l8.73-48h47.73Z"></path></g>"#,
+};
+pub static NEWEST: Icon = Icon {
+    name: "panel-ClockClockwise",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M136,80v43.47l36.12,21.67a8,8,0,0,1-8.24,13.72l-40-24A8,8,0,0,1,120,128V80a8,8,0,0,1,16,0Zm88-24a8,8,0,0,0-8,8V82c-6.35-7.36-12.83-14.45-20.12-21.83a96,96,0,1,0-2,137.7,8,8,0,0,0-11-11.64A80,80,0,1,1,184.54,71.4C192.68,79.64,199.81,87.58,207,96H184a8,8,0,0,0,0,16h40a8,8,0,0,0,8-8V64A8,8,0,0,0,224,56Z"></path></g>"#,
+};
+pub static OLDEST: Icon = Icon {
+    name: "panel-ClockCounterClockwise",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M136,80v43.47l36.12,21.67a8,8,0,0,1-8.24,13.72l-40-24A8,8,0,0,1,120,128V80a8,8,0,0,1,16,0Zm-8-48A95.44,95.44,0,0,0,60.08,60.15C52.81,67.51,46.35,74.59,40,82V64a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H72a8,8,0,0,0,0-16H49c7.15-8.42,14.27-16.35,22.39-24.57a80,80,0,1,1,1.66,114.75,8,8,0,1,0-11,11.64A96,96,0,1,0,128,32Z"></path></g>"#,
+};
+pub static RELEVANT: Icon = Icon {
+    name: "panel-Sparkle",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M197.58,129.06,146,110l-19-51.62a15.92,15.92,0,0,0-29.88,0L78,110l-51.62,19a15.92,15.92,0,0,0,0,29.88L78,178l19,51.62a15.92,15.92,0,0,0,29.88,0L146,178l51.62-19a15.92,15.92,0,0,0,0-29.88ZM137,164.22a8,8,0,0,0-4.74,4.74L112,223.85,91.78,169A8,8,0,0,0,87,164.22L32.15,144,87,123.78A8,8,0,0,0,91.78,119L112,64.15,132.22,119a8,8,0,0,0,4.74,4.74L191.85,144ZM144,40a8,8,0,0,1,8-8h16V16a8,8,0,0,1,16,0V32h16a8,8,0,0,1,0,16H184V64a8,8,0,0,1-16,0V48H152A8,8,0,0,1,144,40ZM248,88a8,8,0,0,1-8,8h-8v8a8,8,0,0,1-16,0V96h-8a8,8,0,0,1,0-16h8V72a8,8,0,0,1,16,0v8h8A8,8,0,0,1,248,88Z"></path></g>"#,
+};
+pub static CLIP: Icon = Icon {
+    name: "panel-Paperclip",
+    view: 256.,
+    body: r#"<g fill="currentColor"><path d="M209.66,122.34a8,8,0,0,1,0,11.32l-82.05,82a56,56,0,0,1-79.2-79.21L147.67,35.73a40,40,0,1,1,56.61,56.55L105,193A24,24,0,1,1,71,159L154.3,74.38A8,8,0,1,1,165.7,85.6L82.39,170.31a8,8,0,1,0,11.27,11.36L192.93,81A24,24,0,1,0,159,47L59.76,147.68a40,40,0,1,0,56.53,56.62l82.06-82A8,8,0,0,1,209.66,122.34Z"></path></g>"#,
+};
 
 pub enum Panel {
     Search,
@@ -27,34 +64,25 @@ impl Panel {
         toolbar: Option<El>,
         body: El,
     ) {
-        let (key, width, height) = match self {
-            Self::Search => ("search", 420., f32::INFINITY),
-            Self::Pins => ("pins", 480., 640.),
-            Self::Favorites => ("favorites", 600., 900.),
-        };
+        let panel = self
+            .surface(k, title, toolbar, body)
+            .modal(true, move |s: &mut State| self.close(s));
+        layer.push(
+            row()
+                .pin(Some(8.), Some(56.), Some(8.), Some(8.))
+                .justify_end()
+                .child(panel),
+        );
+    }
+
+    pub fn surface(&self, k: &Kit, title: &str, toolbar: Option<El>, body: El) -> El {
         let sidebar = matches!(self, Self::Search);
-        const PIN: Icon = Icon {
-            name: "panel-pin",
-            view: 24.,
-            body: r#"<path d="M3 21l6-6m-5-4 4-1 6-6 1-2 7 7-2 1-6 6-1 4z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>"#,
-        };
-        const BOOKMARK: Icon = Icon {
-            name: "panel-bookmark",
-            view: 24.,
-            body: r#"<path d="M5 3h14v18l-7-4-7 4z" fill="currentColor" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>"#,
-        };
-        let close = Button::new("×")
-            .variant(ButtonVariant::Ghost)
-            .on_press(move |s: &mut State| self.close(s))
-            .build(k)
-            .key(format!("{key}-close"))
-            .label("Fechar");
         let mut header = row()
             .w_full()
-            .px(12.)
+            .px(if sidebar { 16. } else { 12. })
             .gap(4.)
             .items_center()
-            .min_h(if sidebar { 56. } else { 68. });
+            .min_h(if matches!(self, Self::Pins) { 68. } else { 56. });
         if matches!(self, Self::Pins) {
             header = header.px(16.).child(icon(&PIN, 24.).color(k.c.text_muted));
         }
@@ -71,23 +99,31 @@ impl Panel {
         } else {
             header = header.child(row().grow(1.));
         }
-        header = header.child(close);
+
         let mut content = col().h_full().grow(1.).min_w(0.).child(header);
         if sidebar {
             content = content.child(row().w_full().h(1.).fill(k.c.border_base));
         }
-        let mut panel = row()
-            .key(key)
-            .w_full()
-            .max_w(width)
-            .h_full()
-            .fill(if sidebar { k.c.page } else { k.c.bg_base })
-            .border(1., k.c.border_base)
-            .modal(true, move |s: &mut State| self.close(s))
-            .label(title.to_owned());
-        if !sidebar {
-            panel = panel.max_h(height).radius(8.);
+        let mut panel = match self {
+            Self::Search => row().key("search").fill(k.c.page),
+            Self::Pins => row()
+                .key("pins")
+                .max_w(480.)
+                .max_h(640.)
+                .h_full()
+                .radius(8.)
+                .fill(k.c.bg_base),
+            Self::Favorites => row()
+                .key("favorites")
+                .max_w(600.)
+                .max_h(900.)
+                .h_full()
+                .radius(8.)
+                .fill(k.c.bg_base),
         }
+        .w_full()
+        .border(1., k.c.border_base)
+        .label(title.to_owned());
         if matches!(self, Self::Favorites) {
             panel = panel
                 .child(
@@ -99,18 +135,12 @@ impl Panel {
                             .justify_center()
                             .radius(6.)
                             .fill(k.c.layer_03)
-                            .child(icon(&BOOKMARK, 18.).color(k.c.text_base)),
+                            .child(icon(&BOOKMARK, 16.).color(k.c.text_base)),
                     ),
                 )
                 .child(col().w(1.).h_full().fill(k.c.border_base));
         }
-        let edge = if sidebar { 0. } else { 8. };
-        layer.push(
-            row()
-                .pin(Some(edge), Some(52.), Some(edge), Some(edge))
-                .justify_end()
-                .child(panel.child(content.child(body))),
-        );
+        panel.child(content.child(body))
     }
 
     pub fn list(&self) -> El {
@@ -149,7 +179,7 @@ impl Panel {
         let mut card = row()
             .w_full()
             .px(16.)
-            .py(8.)
+            .py(9.)
             .gap(12.)
             .hover_group()
             .radius(if search { 6. } else { 8. })
@@ -202,7 +232,9 @@ impl Panel {
 
 pub fn channel(s: &State, k: &Kit, id: &str) -> Option<El> {
     let (guild, c) = chat::find_channel(s.directory()?, id)?;
-    let label = home::channel_name(c, guild.is_some());
+    let label = home::channel_name(c, guild.is_some())
+        .trim_start()
+        .to_owned();
     Some(
         text(label)
             .font(k.ty.ui_medium)
@@ -248,5 +280,43 @@ mod tests {
     fn previews_mask_spoilers_and_use_parsed_content_when_source_is_empty() {
         assert_eq!(preview(&chat::sample("1", "||segredo||")), "[spoiler]");
         assert_eq!(preview(&chat::samples()[0]), "Novidades da semana");
+    }
+
+    #[test]
+    fn panels_stay_below_the_header_and_inside_the_window() {
+        let spec = crate::app::spec();
+        for (name, width, edge) in [
+            ("pins", 480., 8.),
+            ("favorites", 600., 8.),
+            ("search", 420., 0.),
+        ] {
+            for window in [360., 1080.] {
+                let mut state = State::new();
+                let (_, set) = spec
+                    .scenes
+                    .iter()
+                    .find(|(scene, _)| *scene == format!("chat-{name}"))
+                    .unwrap();
+                set(&mut state);
+                let mut rt =
+                    rune::Runtime::new(state, spec.view, (window, 640.), rune::Env::new(true, 1.));
+                rt.frame(0.);
+                let [x, y, w, h] = rt.presented(name).unwrap().0;
+                assert_eq!(w, f32::min(width, window - 2. * edge));
+                assert_eq!(x + w, window - edge);
+                assert!(y >= 48. && y + h <= 640.);
+                if window > 400. {
+                    rt.pointer_down(10., 100.);
+                    rt.pointer_up(10., 100.);
+                } else {
+                    rt.key(rune::KeyEvent {
+                        key: rune::Key::Escape,
+                        mods: Default::default(),
+                    });
+                }
+                rt.frame(0.016);
+                assert!(!rt.state.pins.open && !rt.state.search.open && !rt.state.favorites.open);
+            }
+        }
     }
 }

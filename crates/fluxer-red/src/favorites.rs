@@ -6,12 +6,14 @@ use crate::{
 };
 use fluxer_red_net::{SavedPage, SearchHit};
 use rune::{El, TextEdit, Tx, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, TextArea};
+use rune_kit::{Button, ButtonVariant, IconButton, IconButtonVariant, Kit, TextArea};
 
 #[derive(Default)]
 pub struct Favorites {
     pub open: bool,
     filter: TextEdit,
+    only_files: bool,
+    older: bool,
     request: u64,
     page: Option<SavedPage>,
     loading: bool,
@@ -46,6 +48,7 @@ impl State {
     ) {
         self.favorites.close();
         self.favorites.open = true;
+        self.favorites.older = before.is_some();
         self.favorites.loading = true;
         if let (Some(service), Session::SignedIn { account, .. }) = (&self.service, &self.session) {
             service.favorites(
@@ -98,13 +101,16 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         );
     }
     if let Some(page) = &f.page {
-        if page.entries.is_empty() {
+        if page.entries.is_empty() && !f.only_files && f.filter.text.trim().is_empty() {
             body = body.child(status("Nenhuma mensagem disponível nesta página."));
         }
         let query = f.filter.text.trim().to_lowercase();
         let mut previous = None;
         let mut visible = false;
         for (id, hit) in &page.entries {
+            if f.only_files && hit.as_ref().is_none_or(|h| h.message.files.is_empty()) {
+                continue;
+            }
             if !query.is_empty()
                 && !hit
                     .as_ref()
@@ -122,7 +128,13 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             if let Some(hit) = hit {
                 if previous != Some(&hit.channel_id) {
                     if let Some(label) = panels::channel(s, k, &hit.channel_id) {
-                        body = body.child(label);
+                        body = body.child(
+                            row()
+                                .w_full()
+                                .pl(17.)
+                                .pt(if previous.is_some() { 8. } else { 0. })
+                                .child(label),
+                        );
                     }
                     previous = Some(&hit.channel_id);
                 }
@@ -156,15 +168,18 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 );
             }
         }
-        if !visible && !query.is_empty() {
+        if !visible && (f.only_files || !query.is_empty()) {
             body = body.child(status("Nenhum resultado nesta página."));
         }
-        let mut nav = row().w_full().justify_end().gap(6.).child(
-            Button::new("Início")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State| s.load_favorites(None, None))
-                .build(k),
-        );
+        let mut nav = row().w_full().justify_end().gap(6.);
+        if f.older {
+            nav = nav.child(
+                Button::new("Início")
+                    .variant(ButtonVariant::Ghost)
+                    .on_press(|s: &mut State| s.load_favorites(None, None))
+                    .build(k),
+            );
+        }
         if let Some(cursor) = page.before.clone() {
             nav = nav.child(
                 Button::new("Mais antigas")
@@ -172,16 +187,39 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     .build(k),
             );
         }
-        body = body.child(nav);
+        if f.older || page.before.is_some() {
+            body = body.child(nav);
+        }
     }
     let filter = TextArea::new(&f.filter)
+        .plain()
         .label("Buscar nos favoritos desta página")
-        .placeholder("Buscar nos favoritos desta página")
+        .placeholder("Buscar nos favoritos")
         .width(None)
         .auto_grow(1, 1)
         .on_edit(|s: &mut State| &mut s.favorites.filter)
         .build(k);
-    Panel::Favorites.show(k, layer, "Favoritos", Some(filter), body);
+    let clip = IconButton::from_el(rune::icon(&panels::CLIP, 18.).color(if f.only_files {
+        k.c.text_accent
+    } else {
+        k.c.text_muted
+    }))
+    .variant(IconButtonVariant::Ghost)
+    .size_px(30., 30.)
+    .pressed(f.only_files)
+    .label("Somente com arquivos")
+    .help("Somente com arquivos")
+    .on_press(|s: &mut State| s.favorites.only_files = !s.favorites.only_files)
+    .build(k)
+    .key("favorites-files");
+    let toolbar = row()
+        .items_center()
+        .radius(8.)
+        .fill(k.c.layer_01)
+        .px(4.)
+        .child(filter.grow(1.).min_w(0.))
+        .child(clip);
+    Panel::Favorites.show(k, layer, "Favoritos", Some(toolbar), body);
 }
 
 pub fn sample_scene(s: &mut State) {
