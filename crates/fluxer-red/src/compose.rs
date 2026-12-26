@@ -57,6 +57,7 @@ pub struct Desk {
 pub struct Compose {
     pub text: TextEdit,
     files: Vec<Attachment>,
+    previews: Vec<Option<rune::image::Image>>,
     /// Groups of files still being read. The message waits for them.
     reading: usize,
     trouble: Option<Trouble>,
@@ -376,6 +377,7 @@ impl State {
         }
         compose.text.clear();
         compose.trouble = None;
+        compose.previews.clear();
         let files = std::mem::take(&mut compose.files);
         let answer = compose.answer.take();
         compose.queue.push_back(Outgoing {
@@ -434,8 +436,10 @@ impl State {
             words.push_str(&compose.text.text);
         }
         compose.text = TextEdit::new(words);
+        compose.previews.clear();
         compose.files.splice(0..0, out.draft.files);
         compose.answer = out.answer.filter(|_| !gone);
+        self.refresh_previews();
         tx.focus_when_shown(FIELD, true);
         if let Some(channel) = self.chat.as_ref().map(|c| c.channel.clone()) {
             self.send_next(&channel);
@@ -934,7 +938,7 @@ pub fn actions(s: &State, message: &Message, k: &Kit) -> El {
 }
 
 /// The open actions and the question before a message is deleted, over everything else.
-pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
+pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
     if let Some(message) = s.desk.menu.as_ref().and_then(|id| s.message(id)) {
         let id = || message.id.clone();
         let reacted = id();
@@ -1026,7 +1030,7 @@ pub fn overlays(s: &State, k: &Kit, layer: &mut Vec<El>) {
         }
         menu.build_overlay(k, layer);
     }
-    reactions::overlay(s, k, layer);
+    reactions::overlay(s, k, cx, layer);
 
     let Some(deletion) = &s.desk.deletion else {
         return;
@@ -1142,6 +1146,10 @@ pub fn sample_files(s: &mut State) {
             file("tela.png", 184_320),
             file("notas da reunião de planejamento do mês.txt", 900),
         ];
+        compose.previews = vec![
+            Some(crate::avatars::sample_image([97, 175, 239], [104, 80, 222])),
+            None,
+        ];
         compose.trouble = Some(Trouble::TooBig("férias.mp4".into()));
         compose.queue = [Outgoing {
             draft: Draft {
@@ -1161,6 +1169,7 @@ pub fn sample_sending(s: &mut State) {
     sample_files(s);
     if let Some(compose) = s.compose() {
         compose.files.clear();
+        compose.previews.clear();
         compose.trouble = None;
         compose.first = Phase::Busy;
         compose.sending = Some(Transfer::default());
