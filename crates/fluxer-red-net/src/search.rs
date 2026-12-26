@@ -20,11 +20,20 @@ pub enum SearchScope {
     All,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum SearchSort {
+    #[default]
+    Newest,
+    Oldest,
+    Relevant,
+}
+
 /// Parameters for `POST /v1/search/messages`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchQuery {
     pub text: String,
     pub scope: SearchScope,
+    pub sort: SearchSort,
     /// 1-based page number (1..=400).
     pub page: u32,
     /// Page size (1..=25).
@@ -36,6 +45,7 @@ impl SearchQuery {
         Self {
             text: text.into(),
             scope,
+            sort: SearchSort::Newest,
             page: 1,
             hits_per_page: 25,
         }
@@ -77,8 +87,8 @@ impl Instance {
         let mut body = json!({
             "page": query.page.clamp(1, 400),
             "hits_per_page": query.hits_per_page.clamp(1, 25),
-            "sort_by": "timestamp",
-            "sort_order": "desc",
+            "sort_by": if query.sort==SearchSort::Relevant {"relevance"}else{"timestamp"},
+            "sort_order": if query.sort==SearchSort::Oldest {"asc"}else{"desc"},
         });
         let trimmed = query.text.trim();
         if !trimmed.is_empty() {

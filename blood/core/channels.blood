@@ -16,6 +16,7 @@ pub struct Channel {
     pub last: str
     /// Where a link channel goes, or empty.
     pub url: str
+    pub topic: str
     /// The other people in a direct message.
     pub people: Vec<Person>
     /// The last message the account read, or empty. Only a directory from `arranged` has this and the rest.
@@ -67,6 +68,7 @@ priv struct WireChannel {
     priv position: Option<i64>
     priv last_message_id: Option<str>
     priv url: Option<str>
+    priv topic: Option<str>
     priv recipients: Option<Vec<WireUser>>
     priv permission_overwrites: Option<Vec<WireOverwrite>>
     priv thread_metadata: Option<ThreadMetadata>
@@ -133,6 +135,7 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
         position: wire.position ?? 0
         last: move last
         url: (wire.url ?? "").clone()
+        topic: (wire.topic ?? "").trim().clone()
         people: move people
         seen: ""
         unread: false

@@ -174,10 +174,13 @@ impl State {
         for asset in self.desk.expressions.pending() {
             push(asset);
         }
-        if let Some(card) = &self.profile
-            && let Some(asset) = card.avatar_asset()
-        {
-            push(asset);
+        if let Some(card) = &self.profile {
+            if let Some(asset) = card.avatar_asset() {
+                push(asset);
+            }
+            if let Some(asset) = card.banner_asset() {
+                push(asset);
+            }
         }
         let open_community = self.directory().and_then(|d| self.home.community(d));
         if let Some(community) = open_community
@@ -523,6 +526,7 @@ mod tests {
             attempt: rune::machine::Attempt(0),
             account: crate::session::Account {
                 user: User {
+                    discriminator: None,
                     id: "1".into(),
                     username: "marina".into(),
                     global_name: Some("Marina".into()),
@@ -588,6 +592,7 @@ mod tests {
             attempt: rune::machine::Attempt(0),
             account: crate::session::Account {
                 user: User {
+                    discriminator: None,
                     id: "1".into(),
                     username: "marina".into(),
                     global_name: Some("Marina".into()),
@@ -647,6 +652,7 @@ mod tests {
             attempt: rune::machine::Attempt(0),
             account: crate::session::Account {
                 user: User {
+                    discriminator: None,
                     id: "1".into(),
                     username: "marina".into(),
                     global_name: Some("Marina".into()),
@@ -684,6 +690,7 @@ mod tests {
                     kind: 1,
                     parent: String::new(),
                     url: String::new(),
+                    topic: String::new(),
                     last: String::new(),
                     seen: String::new(),
                     unread: false,

@@ -3,10 +3,10 @@
 use std::collections::{HashMap, HashSet};
 
 use fluxer_red_net::Message;
-use rune::{El, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit};
+use rune::{El, Tx, row, text};
+use rune_kit::{Button, ButtonVariant, Kit};
 
-use crate::{app::State, message, session::Session};
+use crate::{app::State, panels::Panel, session::Session};
 
 #[derive(Default)]
 pub struct Pins {
@@ -173,7 +173,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         return;
     }
     let can_unpin = s.can_manage_pins();
-    let mut body = col().w_full().padding(14.0).gap(10.0);
+    let mut body = Panel::Pins.list();
     match &s.pins.loaded {
         PinsLoaded::Idle | PinsLoaded::Loading => {
             body = body.child(
@@ -205,17 +205,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             );
         }
         PinsLoaded::Ready(list) => {
-            for item in list.iter().take(12) {
-                let author = message::display_name(&item.author);
-                let preview = if !item.source.is_empty() {
-                    item.source.clone()
-                } else if !item.embeds.is_empty() {
-                    "[embed]".to_owned()
-                } else if !item.files.is_empty() {
-                    "[arquivo]".to_owned()
-                } else {
-                    "[mensagem]".to_owned()
-                };
+            for item in list {
                 let jump_id = item.id.clone();
                 let mut actions = row().gap(6.0).child(
                     Button::new("Ir")
@@ -237,63 +227,22 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                             .key(format!("pin-remove-{}", item.id)),
                     );
                 }
-                let card = col()
-                    .key(format!("pin-{}", item.id))
-                    .w_full()
-                    .padding(10.0)
-                    .gap(4.0)
-                    .radius(k.radius.md)
-                    .fill(k.c.bg_deep)
-                    .border(1.0, k.c.border_muted)
-                    .child(
-                        row()
-                            .w_full()
-                            .items_center()
-                            .gap(8.0)
-                            .child(
-                                text(author.to_owned())
-                                    .font(k.ty.body_medium)
-                                    .color(k.c.text_base)
-                                    .grow(1.0)
-                                    .min_w(0.0)
-                                    .truncate(),
-                            )
-                            .child(actions),
-                    )
-                    .child(
-                        text(preview)
-                            .font(k.ty.ui)
-                            .color(k.c.text_muted)
-                            .w_full()
-                            .max_lines(3)
-                            .wrap(),
-                    );
-                body = body.child(card);
+                body = body.child(
+                    Panel::Pins
+                        .card(s, k, item, actions)
+                        .key(format!("pin-{}", item.id)),
+                );
             }
+            body = body.child(crate::panels::notice(
+                k,
+                &crate::panels::FLAG,
+                48.,
+                "Você chegou ao fim",
+                "Membros com \"Fixar mensagens\" podem fixar mensagens para todos.",
+            ));
         }
     }
-    body = body.child(
-        row().w_full().justify_end().child(
-            Button::new("Fechar")
-                .variant(ButtonVariant::Ghost)
-                .on_press(|s: &mut State, _: &mut Tx| {
-                    s.close_pins();
-                })
-                .build(k)
-                .key("pins-close"),
-        ),
-    );
-
-    Dialog::new("pins", "Mensagens fixadas")
-        .width(520.0)
-        .fit()
-        .open(true)
-        .close_button(false)
-        .on_close(|s: &mut State| {
-            s.close_pins();
-        })
-        .child(body)
-        .build(k, layer);
+    Panel::Pins.show(k, layer, "Mensagens fixadas", None, body);
 }
 
 /// Populates the pinned messages dialog for headless scenes and tests.
