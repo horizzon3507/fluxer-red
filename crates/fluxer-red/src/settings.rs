@@ -132,6 +132,14 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
     if !k.dark {
         settings_kit.c.page = settings_kit.c.bg_base;
     }
+    settings_kit.metrics.field = Some(rune_kit::FieldMetrics {
+        padding_x: 12.,
+        ..rune_kit::FieldMetrics::kit(k)
+    });
+    settings_kit.metrics.text_area = Some(rune_kit::TextAreaMetrics {
+        padding: 12.,
+        ..rune_kit::TextAreaMetrics::kit(k)
+    });
     let k = &settings_kit;
     let mut popups = Vec::new();
     let page = match tab {

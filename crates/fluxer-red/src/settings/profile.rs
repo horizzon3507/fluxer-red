@@ -396,54 +396,79 @@ pub fn shortcut(s: &State, active: bool, k: &Kit) -> El {
 }
 
 pub fn message_preview(s: &State, k: &Kit) -> El {
-    let (face, name) = identity(s, 40., k);
-    let now = Timestamp::now().to_zoned_datetime(s.zone.clone());
+    let now = Timestamp::now();
     let compact = s.prefs.now.density == crate::prefs::Density::Compact;
-    let mut messages = col()
-        .min_w(0.)
-        .grow(1.)
-        .gap(if compact { 1. } else { 6. })
+    let group = |when: Timestamp, lines: &[&str]| {
+        let (face, name) = identity(s, 40., k);
+        let time = when.to_zoned_datetime(s.zone.clone());
+        let mut messages = col()
+            .min_w(0.)
+            .grow(1.)
+            .gap(if compact { 1. } else { 6. })
+            .child(
+                row()
+                    .items_center()
+                    .gap(6.)
+                    .child(
+                        text(name)
+                            .font(k.ty.body_medium)
+                            .color(k.c.text_base)
+                            .min_w(0.)
+                            .truncate(),
+                    )
+                    .child(
+                        text(format!("Hoje às {:02}:{:02}", time.hour(), time.minute()))
+                            .font(k.ty.small)
+                            .color(k.c.text_faint)
+                            .shrink_by(0.),
+                    ),
+            );
+        for words in lines {
+            messages = messages.child(
+                text((*words).to_owned())
+                    .font(k.ty.body)
+                    .color(k.c.text_base)
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        row()
+            .w_full()
+            .shrink_by(0.)
+            .gap(12.)
+            .items_start()
+            .child(face)
+            .child(messages)
+    };
+    let bg = k.c.surface_weak;
+    col()
+        .w_full()
+        .h(176.)
+        .px(20.)
+        .pt(8.)
+        .gap(20.)
+        .radius(6.)
+        .clip_rounded(6.)
+        .border(1., k.c.border_base)
+        .fill(bg)
+        .child(group(
+            now,
+            &[
+                "É assim que as mensagens aparecem",
+                "Com diferentes modos de exibição disponíveis",
+                "Personalize o espaçamento e o tamanho",
+            ],
+        ))
+        .child(group(
+            now + jiff::SignedDuration::from_secs(600),
+            &["Esperando você…"],
+        ))
         .child(
             row()
-                .items_center()
-                .gap(6.)
-                .child(
-                    text(name)
-                        .font(k.ty.body_medium)
-                        .color(k.c.text_base)
-                        .min_w(0.)
-                        .truncate(),
-                )
-                .child(
-                    text(format!("Hoje às {:02}:{:02}", now.hour(), now.minute()))
-                        .font(k.ty.small)
-                        .color(k.c.text_faint)
-                        .shrink_by(0.),
-                ),
-        );
-    for words in [
-        "É assim que as mensagens aparecem",
-        "Com diferentes modos de exibição disponíveis",
-        "Personalize o espaçamento e o tamanho",
-    ] {
-        messages = messages.child(
-            text(words)
-                .font(k.ty.body)
-                .color(k.c.text_base)
-                .w_full()
-                .wrap(),
-        );
-    }
-    row()
-        .w_full()
-        .padding(16.)
-        .gap(12.)
-        .radius(6.)
-        .border(1., k.c.border_base)
-        .fill(k.c.surface_weak)
-        .items_start()
-        .child(face)
-        .child(messages)
+                .pin(Some(0.), None, Some(0.), Some(0.))
+                .h(36.)
+                .gradient(bg.alpha(0.), bg),
+        )
 }
 
 fn preview(s: &State, own: &Own, k: &Kit) -> El {
