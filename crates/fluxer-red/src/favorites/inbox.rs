@@ -266,7 +266,7 @@ pub(super) fn rail(s: &State, k: &Kit) -> El {
 
 fn menu(s: &State, k: &Kit) -> El {
     let f = &s.favorites;
-    let mut menu = col()
+    let menu = col()
         .pin(Some(4.), None, None, Some(8.))
         .px(8.)
         .py(8.)
@@ -301,25 +301,92 @@ fn menu(s: &State, k: &Kit) -> El {
                     .build(k),
             );
     }
-    menu = menu.child(
-        Button::new("Marcar como lidas")
-            .disabled(f.loading || f.feed.hits.is_empty())
-            .on_press(State::read_mentions)
-            .build(k),
-    );
+    let mut font = k.ty.ui_medium;
+    font.size = 13.;
+    font.weight = 500.;
+    let item = |label: &'static str, indicator: El| {
+        row()
+            .w_full()
+            .min_h(32.)
+            .px(9.)
+            .gap(8.)
+            .items_center()
+            .radius(6.)
+            .hover(k.c.layer_03)
+            .focusable(true)
+            .label(label)
+            .child(
+                text(label)
+                    .font(font.lh(18.))
+                    .color(k.c.text_base)
+                    .grow(1.)
+                    .min_w(0.)
+                    .wrap(),
+            )
+            .child(col().w(18.).center().child(indicator))
+    };
+    let disabled = f.loading || f.feed.hits.is_empty();
+    let mut mark = item("Marcar como lida", icon(&CHECK, 18.).color(k.c.text_base))
+        .role("menuitem")
+        .key("mention-read")
+        .disabled(disabled);
+    if disabled {
+        mark = mark.opacity(0.5);
+    } else {
+        mark = mark.on_press(|s: &mut State, _: &mut Tx| s.read_mentions());
+    }
+    let mut menu = col()
+        .key("mention-menu")
+        .role("menu")
+        .pin(Some(4.), None, None, Some(8.))
+        .w_full()
+        .max_w(302.)
+        .px(7.)
+        .py(7.)
+        .radius(8.)
+        .fill(k.c.bg_base)
+        .border(1., k.c.border_base)
+        .box_shadow(rune::Shadow {
+            x: 0.,
+            y: 8.,
+            blur: 16.,
+            spread: 0.,
+            color: rune::Color::srgb(0).alpha(if k.dark { 0.24 } else { 0.14 }),
+            inset: false,
+        })
+        .child(mark)
+        .child(
+            col()
+                .px(2.)
+                .py(4.)
+                .child(row().w_full().h(1.).fill(k.c.border_base.alpha(0.55))),
+        );
     let filters = &f.feed.filters;
     for (i, (label, off)) in [
-        ("Incluir @everyone", filters.exclude_everyone),
-        ("Incluir @cargo", filters.exclude_roles),
-        ("Todas as comunidades", filters.current_only),
+        ("Incluir menções a @everyone", filters.exclude_everyone),
+        ("Incluir menções a @role", filters.exclude_roles),
+        (
+            "Incluir todas as menções da comunidade",
+            filters.current_only,
+        ),
     ]
     .into_iter()
     .enumerate()
     {
+        let indicator = col().w(16.).h(16.).radius(4.).center();
+        let indicator = if off {
+            indicator.border(1., k.c.border_base)
+        } else {
+            indicator
+                .fill(rune::Color::srgb(0x4437ed))
+                .child(icon(&CHECK_BOLD, 13.).color(rune::Color::WHITE))
+        };
         menu = menu.child(
-            Button::new(format!("{} {label}", if off { "☐" } else { "✓" }))
-                .variant(ButtonVariant::Ghost)
-                .on_press(move |s: &mut State| {
+            item(label, indicator)
+                .key(format!("mention-filter-{i}"))
+                .role("menuitemcheckbox")
+                .checked(!off)
+                .on_press(move |s: &mut State, _: &mut Tx| {
                     let filters = &mut s.favorites.feed.filters;
                     match i {
                         0 => filters.exclude_everyone = !off,
@@ -327,8 +394,8 @@ fn menu(s: &State, k: &Kit) -> El {
                         _ => filters.current_only = !off,
                     }
                     s.select_tab(Tab::Mentions);
-                })
-                .build(k),
+                    s.favorites.feed.menu = true;
+                }),
         )
     }
     menu
@@ -607,7 +674,17 @@ pub(super) fn content(s: &State, k: &Kit) -> El {
             .child(text(title).font(font.lh(28.)).color(k.c.text_base).wrap())
             .child(text(description).font(k.ty.ui).color(k.c.text_muted).wrap());
     }
-    col().child(body).children(feed.menu.then(|| menu(s, k)))
+    let mut content = col().child(body);
+    if feed.menu {
+        content = content
+            .child(
+                col()
+                    .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                    .on_press(|s: &mut State, _: &mut Tx| s.favorites.feed.menu = false),
+            )
+            .child(menu(s, k));
+    }
+    content
 }
 
 #[cfg(test)]
@@ -648,7 +725,12 @@ mod tests {
         assert_eq!(rt.state.favorites.feed.tab, Tab::Mentions);
         click(&mut rt, "inbox-filter", 0.3);
         assert!(rt.state.favorites.feed.menu);
-        click(&mut rt, "inbox-saved", 0.4);
+        click(&mut rt, "mention-filter-0", 0.4);
+        assert!(rt.state.favorites.feed.filters.exclude_everyone);
+        assert!(rt.state.favorites.feed.menu);
+        click(&mut rt, "mention-filter-0", 0.5);
+        assert!(!rt.state.favorites.feed.filters.exclude_everyone);
+        click(&mut rt, "inbox-saved", 0.6);
         assert_eq!(rt.state.favorites.feed.tab, Tab::Saved);
         assert!(rt.find("favorites-files").is_some());
     }
