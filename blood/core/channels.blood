@@ -29,6 +29,7 @@ pub struct Channel {
     pub overwrites: Vec<Overwrite>
     /// Whether the account can send messages here. Only a directory from `arranged` has this.
     pub can_write: bool
+    pub can_mention_everyone: bool
     /// Whether the account can delete other people's messages here. Only a directory from `arranged` has this.
     pub can_delete: bool
     pub can_pin: bool
@@ -42,6 +43,7 @@ pub struct Person { pub id: str, pub name: str, pub avatar: str }
 priv struct WireUser {
     priv id: str
     priv username: Option<str>
+    priv discriminator: Option<str>
     priv global_name: Option<str>
     priv avatar: Option<str>
     priv mfa_enabled: Option<bool>
@@ -140,6 +142,7 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
         mentions: 0
         overwrites: move overwrites
         can_write: false
+        can_mention_everyone: false
         can_delete: false
         can_pin: false
     }
@@ -283,6 +286,12 @@ priv fn has_category(list: Vec<Channel>, id: str) -> bool {
 /// IDs are decimal numbers, so a longer one is newer.
 pub fn compare_ids(a: str, b: str) -> std.Ordering {
     if a.len != b.len { a.len.cmp(b.len) } else { a.cmp(b) }
+}
+
+priv fn user_tag(user: WireUser) -> str {
+    let username = user.username ?? ""
+    let discriminator = user.discriminator ?? ""
+    if username != "" && discriminator != "" { "${username}#${discriminator}" } else { username.clone() }
 }
 
 pub fn person(user: WireUser) -> Person {

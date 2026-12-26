@@ -509,6 +509,11 @@ impl Service {
         });
     }
 
+    pub fn preview_cache(&self) -> ImageCache {
+        let report = self.files.clone();
+        ImageCache::new(Arc::new(move || report(FileNews::Moved)))
+    }
+
     /// Reads files of this machine.
     pub fn read_files(&self, channel: String, paths: Vec<PathBuf>) {
         let report = self.files.clone();
