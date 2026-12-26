@@ -470,7 +470,10 @@ fn dm_heading(k: &Kit) -> El {
                 .truncate(),
         )
         .child(
-            glyphs::button(&glyphs::PLUS, "Nova mensagem direta", k)
+            rune_kit::IconButton::from_el(rune::icon(&glyphs::PLUS, 16.).color(k.c.icon_muted))
+                .variant(rune_kit::IconButtonVariant::Ghost)
+                .label("Nova mensagem direta")
+                .help("Nova mensagem direta")
                 .on_press(|s: &mut State, tx: &mut Tx| {
                     s.open_friends(tx);
                     s.select_all_friends(tx);
@@ -586,8 +589,13 @@ fn channels(
                     }))
             });
         if community.is_none() {
+            side = side.child(row().key("friends-inset").h(8.));
             let mut friends = SidebarRow::new("Amigos")
-                .icon(&glyphs::USERS)
+                .avatar(
+                    rune::icon(&glyphs::USERS, 24.)
+                        .shrink_by(0.)
+                        .color(k.c.icon_base),
+                )
                 .height(40.)
                 .title_style(k.ty.body_medium)
                 .selected(friends_open)
@@ -595,7 +603,12 @@ fn channels(
             if incoming > 0 {
                 friends = friends.trailing(social::pending_badge(incoming, k));
             }
-            side = side.child(friends.build(k).key("friends-row"));
+            let mut line = friends.build(k).key("friends-row").pl(16.).gap(20.);
+            if friends_open && !k.dark {
+                line = line.fill(k.c.layer_02);
+            }
+            side = side.child(line);
+            side = side.child(row().key("dm-inset").h(10.));
         }
         // Blood emits each category followed by all its channels and threads,
         // including threads whose immediate parent isn't in the list.
@@ -736,14 +749,19 @@ fn channels(
                 if unread {
                     item = item.title_style(k.ty.body_medium);
                 }
+                let item = item.build(if unread {
+                    &unread_kit
+                } else if active {
+                    k
+                } else {
+                    &channel_kit
+                });
+                let item = if community.is_none() {
+                    item.pl(20.).gap(20.)
+                } else {
+                    item
+                };
                 let item = item
-                    .build(if unread {
-                        &unread_kit
-                    } else if active {
-                        k
-                    } else {
-                        &channel_kit
-                    })
                     .key(format!("channel-{}", channel.id))
                     .children((unread && !active).then(|| {
                         row()

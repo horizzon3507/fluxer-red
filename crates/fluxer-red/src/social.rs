@@ -911,20 +911,13 @@ pub fn with_status(face: El, rel: Option<&Relationship>, size: f32, bg: Color, k
         } else {
             "offline"
         };
-        avatar = avatar.child(
-            row()
-                .absolute(size - 13., size - 13.)
-                .size(16., 16.)
-                .radius(8.)
-                .items_center()
-                .justify_center()
-                .fill(bg)
-                .child(
-                    crate::settings::profile::status_dot(status, k)
-                        .size(10., 10.)
-                        .radius(5.),
-                ),
-        );
+        let color = match status {
+            "online" => k.c.success.icon,
+            "idle" => Color::srgb(0xffb000),
+            "dnd" => k.c.danger.icon,
+            _ => k.c.text_muted,
+        };
+        avatar = avatar.child(crate::people::presence_badge(status, color, bg));
     }
     avatar
 }
@@ -1024,7 +1017,7 @@ fn friend_row(s: &State, rel: &Relationship, k: &Kit) -> El {
             rel,
             match rel.status.as_str() {
                 "online" => "Online",
-                "idle" => "Ausente",
+                "idle" => "Inativo",
                 "dnd" => "Não perturbe",
                 _ => "Offline",
             },
@@ -1132,7 +1125,14 @@ fn invite_dialog(key: &str, title: &str, body: El, close: fn(&mut State), k: &Ki
         )
 }
 
-fn preview_dialog(s: &State, info: &InviteInfo, k: &Kit, height: f32) -> Dialog {
+fn invite_initials(name: &str) -> String {
+    name.split_whitespace()
+        .filter_map(|w| w.chars().find(|c| c.is_alphanumeric()))
+        .take(3)
+        .collect()
+}
+
+fn preview_dialog(info: &InviteInfo, k: &Kit, height: f32) -> Dialog {
     let name = if info.guild_name.is_empty() {
         &info.code
     } else {
@@ -1169,7 +1169,23 @@ fn preview_dialog(s: &State, info: &InviteInfo, k: &Kit, height: f32) -> Dialog 
         .padding(32.)
         .gap(10.)
         .fill(k.c.bg_base.alpha(0.86))
-        .child(avatars::face(s, None, name, 80., k))
+        .child(
+            row()
+                .size(80., 80.)
+                .radius(40.)
+                .center()
+                .fill(if k.dark {
+                    k.c.bg_deep
+                } else {
+                    Color::srgb(0xffffff)
+                })
+                .child(
+                    text(invite_initials(name))
+                        .font(title)
+                        .color(k.c.text_muted)
+                        .truncate(),
+                ),
+        )
         .child(
             text("Você foi convidado(a) para entrar")
                 .font(k.ty.ui)
@@ -1270,6 +1286,16 @@ fn invite_recipients(s: &State, modal: &ShareInviteModal, k: &Kit, height: f32) 
         .w_full()
         .h((height - 420.).clamp(96., 410.))
         .scroll(ScrollSpec::default());
+    let members = s.people.members_for(&modal.channel_id);
+    let known: std::collections::HashSet<_> = members
+        .into_iter()
+        .flat_map(|m| &m.rows)
+        .filter(|r| !r.status.is_empty())
+        .map(|r| r.id.as_str())
+        .collect();
+    let complete =
+        members.is_some_and(|m| m.size == m.rows.len() as u64 && m.total == known.len() as u64);
+    let mut excluded = false;
     let mut found = false;
     for rel in s
         .directory()
@@ -1277,6 +1303,10 @@ fn invite_recipients(s: &State, modal: &ShareInviteModal, k: &Kit, height: f32) 
         .flat_map(|d| &d.relationships)
         .filter(|r| r.kind == Relationship::FRIEND && r.user.name.to_lowercase().contains(&query))
     {
+        if known.contains(rel.id.as_str()) {
+            excluded = true;
+            continue;
+        }
         let user = rel.id.clone();
         let (label, disabled) = match modal.deliveries.get(&user).map(|(_, state)| state) {
             Some(Delivery::Sending) => ("Enviando…", true),
@@ -1320,6 +1350,7 @@ fn invite_recipients(s: &State, modal: &ShareInviteModal, k: &Kit, height: f32) 
         );
     }
     if !found {
+        let all_members = excluded && complete && query.is_empty();
         list = list.child(
             col()
                 .key("no-recipient")
@@ -1327,9 +1358,18 @@ fn invite_recipients(s: &State, modal: &ShareInviteModal, k: &Kit, height: f32) 
                 .items_center()
                 .py(32.)
                 .child(
-                    text("Nenhum amigo encontrado")
-                        .font(k.ty.body_medium)
-                        .color(k.c.text_base),
+                    text(if all_members {
+                        "Seus amigos já estão nesta comunidade."
+                    } else {
+                        "Nenhum amigo encontrado"
+                    })
+                    .key(if all_members {
+                        "already-members"
+                    } else {
+                        "no-match"
+                    })
+                    .font(k.ty.body_medium)
+                    .color(k.c.text_base),
                 ),
         );
     }
@@ -1516,7 +1556,12 @@ pub fn overlays(s: &State, k: &Kit, height: f32, layer: &mut Vec<El>) {
                 );
             }
             InvitePhase::Ready(info) => {
-                preview_dialog(s, info, k, height).build(k, layer);
+                let mut preview = k.clone();
+                let mut metrics = rune_kit::DialogMetrics::kit(k);
+                metrics.radius = 16.;
+                metrics.fill = Some(brand());
+                preview.metrics.dialog = Some(metrics);
+                preview_dialog(info, k, height).build(&preview, layer);
                 return;
             }
         }
@@ -1852,6 +1897,32 @@ mod tests {
         rt.frame(1.0 / 60.0);
         assert!(rt.state.social.share.is_none());
         assert!(!rt.state.social.friends_open);
+    }
+
+    #[test]
+    fn share_skips_known_members_of_the_destination_only() {
+        let mut rt = scene("share-invite");
+        rt.update(|s, _| crate::people::sample(s, false));
+        rt.frame(1. / 60.);
+        assert!(rt.find("invite-dm-2").is_none());
+        assert!(rt.find("no-recipient").is_some());
+        assert!(rt.find("already-members").is_some());
+        rt.update(|s, _| {
+            let mut partial = s.people.members_for("102").unwrap().clone();
+            partial.rows.pop();
+            s.people.set_list(partial);
+        });
+        rt.frame(1. / 60.);
+        assert!(rt.find("already-members").is_none());
+        assert!(rt.find("invite-dm-2").is_none());
+        rt.update(|s, _| s.social.share.as_mut().unwrap().channel_id = "103".into());
+        rt.frame(1. / 60.);
+        assert!(rt.find("invite-dm-2").is_some());
+    }
+
+    #[test]
+    fn invite_preserves_initial_case() {
+        assert_eq!(invite_initials("Clube das Artes"), "CdA");
     }
 
     #[test]
