@@ -970,6 +970,7 @@ mod tests {
         assert_eq!((account_y, account_h), (composer_y, composer_h));
         assert_eq!(composer_h, 58.);
         assert_eq!(rect("rail")[2], 72.);
+        assert_eq!(rect("direct")[1], 6.);
         assert_eq!(rect("place")[3], 56.);
         assert!(rect("topic")[0] > rect("title")[0]);
         assert!(rect("topic")[0] + rect("topic")[2] < rect("search-button")[0]);

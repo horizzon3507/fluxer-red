@@ -126,14 +126,7 @@ pub fn view(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .child(
-                    col()
-                        .w(RAIL)
-                        .h_full()
-                        .shrink_by(0.)
-                        .pt(cx.titlebar_inset().min(16.))
-                        .child(rail(s, directory, community, k)),
-                )
+                .child(rail(s, directory, community, k))
                 .child(
                     col()
                         .key("list")
