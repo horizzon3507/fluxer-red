@@ -193,4 +193,9 @@ test "a thread publishes unread messages and mentions" {
         if channel.id == "110" { found = channel.unread && channel.mentions == 1 }
     }
     assert found
+    let _ = event(mut g, "USER_GUILD_SETTINGS_UPDATE", "{\"guild_id\":\"10\",\"channel_overrides\":{\"101\":{\"muted\":true}},\"version\":2}")?
+    let muted = arranged(g.directory, g.reads)
+    for channel in muted.communities[0].channels {
+        if channel.id == "110" { assert !channel.unread && channel.mentions == 1 }
+    }
 }
