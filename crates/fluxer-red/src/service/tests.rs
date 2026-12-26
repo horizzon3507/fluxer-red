@@ -711,6 +711,7 @@ fn invite_delivery_creates_a_dm_and_reports_the_recipient() {
         42,
         "2".into(),
         Draft {
+            sticker: None,
             nonce: "123".into(),
             text: url,
             files: vec![],
