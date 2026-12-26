@@ -21,6 +21,7 @@ mod service;
 mod session;
 mod settings;
 mod social;
+mod theme;
 
 use std::{sync::Arc, time::Duration};
 

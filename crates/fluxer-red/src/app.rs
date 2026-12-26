@@ -7,7 +7,7 @@ use rune::{
     AppSpec, Cx, El, KeyEvent, QuitCleanup, Tx,
     machine::{Attempt, Seq},
 };
-use rune_kit::{CopyButtonState, Kit, shell::is_sidebar_toggle};
+use rune_kit::{CopyButtonState, shell::is_sidebar_toggle};
 
 use crate::{
     alerts::Alerts,
@@ -341,7 +341,7 @@ impl State {
 fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.press_on_return();
     let prefs = s.prefs.now;
-    let k = Kit::neutral(prefs.theme.is_dark(cx.system_dark())).with_text_scale(prefs.font.scale());
+    let k = crate::theme::kit(prefs.theme.is_dark(cx.system_dark()), prefs.font.scale());
     if let Session::SignedIn { account, link, .. } = &s.session
         && let Link::Live(directory) | Link::Lost(directory) = link
     {
@@ -388,6 +388,7 @@ fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
 }
 
 pub fn spec() -> AppSpec<State> {
+    crate::theme::register_fonts();
     AppSpec::<State> {
         min_size: Some((360.0, 480.0)),
         on_key: Some(on_key),
