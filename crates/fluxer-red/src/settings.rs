@@ -515,15 +515,29 @@ fn look(s: &State, k: &Kit) -> El {
         .child(profile::message_preview(s, k))
         .child(
             col().gap(16.).child(heading("Tema", k)).child(
-                rune_kit::headless::Button::new(
-                    hint("Você pode escolher um tema escuro ou claro em “Temas”.", k)
-                        .color(k.c.text_accent)
-                        .key("open-themes")
-                        .focus_ring(2., -2., k.c.border_focus),
-                )
-                .label("Temas")
-                .on_press(|s: &mut State, _: &mut Tx| s.open_tab(Tab::Themes))
-                .build(),
+                row()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .child(
+                        text("Você pode escolher um tema escuro ou claro em ")
+                            .font(k.ty.ui)
+                            .color(k.c.text_base)
+                            .wrap(),
+                    )
+                    .child(
+                        rune_kit::headless::Button::new(
+                            text("“Temas”")
+                                .font(k.ty.ui)
+                                .color(k.c.text_accent)
+                                .key("open-themes")
+                                .focus_ring(2., -2., k.c.border_focus),
+                        )
+                        .label("Temas")
+                        .on_press(|s: &mut State, _: &mut Tx| s.open_tab(Tab::Themes))
+                        .build(),
+                    )
+                    .child(text(".").font(k.ty.ui).color(k.c.text_base)),
             ),
         )
         .child(divider(k))

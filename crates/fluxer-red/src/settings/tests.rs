@@ -46,6 +46,12 @@ fn desktop_search_finds_the_section_for_an_option_and_resets_on_close() {
 #[test]
 fn profile_type_opens_the_community_nickname_editor() {
     let mut rt = scene("settings-profile", (1440., 900.));
+    assert_eq!(rt.presented("profile-type-trigger").unwrap().0[3], 44.);
+    for key in ["profile-handle", "profile-status", "profile-meta"] {
+        assert!(rt.find(key).is_some(), "{key}");
+    }
+    assert!(rt.find("profile-dm").is_none());
+    assert!(rt.find("profile-edit").is_none());
     press(&mut rt, "profile-type-trigger");
     press(&mut rt, "profile-type-option-10");
     assert_eq!(rt.state.settings.open, Some(Tab::Community));

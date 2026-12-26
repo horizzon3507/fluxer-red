@@ -372,9 +372,15 @@ pub fn shortcut(s: &State, active: bool, k: &Kit) -> El {
                         .truncate(),
                 )
                 .child(
-                    text("Editar seu perfil")
-                        .font(k.ty.small_medium)
-                        .color(k.c.text_base),
+                    row()
+                        .items_center()
+                        .gap(4.)
+                        .child(rune::icon(&crate::profile::PENCIL, 12.).color(k.c.text_muted))
+                        .child(
+                            text("Editar seu perfil")
+                                .font(k.ty.small_medium)
+                                .color(k.c.text_base),
+                        ),
                 ),
         );
     if active {
@@ -391,16 +397,29 @@ pub fn shortcut(s: &State, active: bool, k: &Kit) -> El {
 
 pub fn message_preview(s: &State, k: &Kit) -> El {
     let (face, name) = identity(s, 40., k);
+    let now = Timestamp::now().to_zoned_datetime(s.zone.clone());
     let compact = s.prefs.now.density == crate::prefs::Density::Compact;
     let mut messages = col()
         .min_w(0.)
         .grow(1.)
         .gap(if compact { 1. } else { 6. })
         .child(
-            text(name)
-                .font(k.ty.body_medium)
-                .color(k.c.text_base)
-                .truncate(),
+            row()
+                .items_center()
+                .gap(6.)
+                .child(
+                    text(name)
+                        .font(k.ty.body_medium)
+                        .color(k.c.text_base)
+                        .min_w(0.)
+                        .truncate(),
+                )
+                .child(
+                    text(format!("Hoje às {:02}:{:02}", now.hour(), now.minute()))
+                        .font(k.ty.small)
+                        .color(k.c.text_faint)
+                        .shrink_by(0.),
+                ),
         );
     for words in [
         "É assim que as mensagens aparecem",
@@ -433,62 +452,7 @@ fn preview(s: &State, own: &Own, k: &Kit) -> El {
         "" => own.username.as_str(),
         name => name,
     };
-    let avatar = match &s.session {
-        Session::SignedIn { account, .. } => avatars::account_asset(&account.user),
-        _ => None,
-    };
-    let mut details = col()
-        .w_full()
-        .px(14.)
-        .pt(48.)
-        .pb(16.)
-        .gap(6.)
-        .child(
-            row()
-                .absolute(12., -44.)
-                .w_full()
-                .items_center()
-                .gap(8.)
-                .child(avatars::face(s, avatar, name, 80., k).child(
-                    status_dot(s.status().unwrap_or("online"), k).pin(
-                        None,
-                        None,
-                        Some(4.),
-                        Some(4.),
-                    ),
-                )),
-        )
-        .child(
-            text(name.to_owned())
-                .font(k.ty.body_medium)
-                .color(k.c.text_base)
-                .w_full()
-                .wrap(),
-        )
-        .child(hint(&own.username, k).color(k.c.text_muted));
-    if !form.custom.words().is_empty() {
-        details = details.child(hint(form.custom.words(), k));
-    }
-    if !form.pronouns.words().is_empty() {
-        details = details.child(hint(form.pronouns.words(), k));
-    }
-    if !form.bio.words().is_empty() {
-        details = details
-            .child(divider(k))
-            .child(hint(form.bio.words(), k).color(k.c.text_base));
-    }
-    col()
-        .key("settings-preview")
-        .fill(if k.dark {
-            k.c.bg_deep
-        } else {
-            Color::srgb(0xffffff)
-        })
-        .radius(8.)
-        .clip_rounded(8.)
-        .border(2., k.c.bg_accent)
-        .child(row().w_full().h(104.).fill(Color::srgb(0x6058c6)))
-        .child(details)
+    crate::profile::settings_preview(s, name, form.bio.words(), form.pronouns.words(), k)
 }
 
 pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
@@ -512,7 +476,8 @@ pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
                         .on_edit(edit)
                         .on_submit(|s: &mut State, _: &mut Tx| s.save_profile())
                         .build(k)
-                        .key(key),
+                        .key(key)
+                        .border(1., k.c.border_base),
                 )
                 .build(k)
         };
@@ -543,7 +508,8 @@ pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
                         .max_len(BIO_LIMIT)
                         .on_edit(|s: &mut State| &mut s.settings.form.bio.edit)
                         .build(k)
-                        .key("bio"),
+                        .key("bio")
+                        .border(1., k.c.border_base),
                 )
                 .build(k),
         )
@@ -565,7 +531,7 @@ pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
             row().w_full().center().child(
                 text("Prévia do perfil")
                     .font(k.ty.ui_medium)
-                    .color(k.c.text_base),
+                    .color(k.c.text_muted),
             ),
         )
         .child(preview(s, own, k));
@@ -605,7 +571,9 @@ pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
                     s.open_tab(super::Tab::Community);
                 }
             })
-            .build(k, layer);
+            .build(k, layer)
+            .h(44.)
+            .border(1., k.c.border_base);
         page = page
             .child(field("Tipo de perfil", selector, k))
             .child(col().py(18.).w_full().child(divider(k)));
@@ -645,7 +613,9 @@ pub fn community(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
         .on_choose(|s: &mut State, id, _| {
             s.choose_place(if id == DIRECT { "" } else { id });
         })
-        .build(k, layer);
+        .build(k, layer)
+        .h(44.)
+        .border(1., k.c.border_base);
     let mut page = col()
         .w_full()
         .gap(20.0)
@@ -680,7 +650,9 @@ pub fn community(s: &State, k: &Kit, layer: &mut Vec<El>) -> El {
                     .on_edit(|s: &mut State| &mut s.settings.form.nick.edit)
                     .on_submit(|s: &mut State, _: &mut Tx| s.save_nick())
                     .build(k)
-                    .key("nick"),
+                    .key("nick")
+                    .h(44.)
+                    .border(1., k.c.border_base),
             )
             .build(k),
     )
