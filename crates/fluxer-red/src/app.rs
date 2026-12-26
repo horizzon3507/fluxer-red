@@ -470,6 +470,16 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 crate::pins::sample_scene(s);
             }),
+            ("chat-gifs", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::expressions::sample(s, false);
+            }),
+            ("chat-stickers", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::expressions::sample(s, true);
+            }),
             ("chat-autocomplete", |s| {
                 in_channel(s);
                 crate::autocomplete::sample_scene(s);

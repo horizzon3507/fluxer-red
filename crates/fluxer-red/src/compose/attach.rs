@@ -175,6 +175,9 @@ pub fn button(k: &Kit) -> El {
         .label("Anexar arquivos")
         .on_press(|_: &mut State, tx: &mut Tx| State::choose_files(tx, false))
         .build(k)
+        .on_press_with(rune::Mods::SHIFT, |_: &mut State, tx: &mut Tx| {
+            State::choose_files(tx, true)
+        })
         .key("attach")
 }
 

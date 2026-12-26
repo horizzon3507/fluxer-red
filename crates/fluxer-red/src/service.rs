@@ -316,7 +316,19 @@ impl Service {
     pub fn asset(&self, asset: Asset) {
         let (work, files) = (self.work.clone(), self.files.clone());
         spawn("asset", move || {
-            let image = work.file(|server| server.asset(&asset)).and_then(decode);
+            let image = work.file(|server| server.asset(&asset)).and_then(|bytes| {
+                if matches!(asset, Asset::Gif(_) | Asset::Sticker { .. }) {
+                    let limits = ImageLimits::new()
+                        .with_max_pixels(1024 * 1024)
+                        .with_stream_animations_over(256 * 1024)
+                        .with_mips(false);
+                    let image = ImageCache::new(Arc::new(|| {})).load_with_limits(bytes, limits);
+                    image.wait().ok()?;
+                    Some(image)
+                } else {
+                    decode(bytes)
+                }
+            });
             files(FileNews::Asset { asset, image });
         });
     }

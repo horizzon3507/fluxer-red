@@ -777,22 +777,16 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
                 .radius(10.)
                 .fill(k.c.layer_01)
                 .border(1., k.c.border_muted)
-                .gap(12.0)
+                .gap(4.0)
                 .items_center()
                 .children(clip)
                 .child(col().grow(1.0).min_w(0.0).child(field))
-                .children(compose.edit.is_none().then(|| {
-                    crate::glyphs::button(&crate::glyphs::IMAGE_SQUARE, "Anexar imagens", k)
-                        .on_press(|_: &mut State, tx: &mut Tx| State::choose_files(tx, true))
-                        .build(k)
-                        .key("attach-image")
-                }))
                 .children(compose.edit.is_none().then(|| expressions::buttons(s, k)))
                 .child(
                     Menu::new("compose-emojis")
                         .open(s.desk.emoji_menu)
                         .trigger(
-                            crate::glyphs::button(&crate::glyphs::SMILEY, "Inserir emoji", k)
+                            crate::glyphs::button(&crate::glyphs::SMILEY_FILL, "Inserir emoji", k)
                                 .on_press(|s: &mut State| s.desk.emoji_menu = !s.desk.emoji_menu)
                                 .build(k)
                                 .key("insert-emoji"),

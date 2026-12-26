@@ -123,6 +123,7 @@ impl State {
     }
 
     pub fn on_asset(&mut self, asset: Asset, image: Option<Image>) {
+        self.desk.expressions.loaded(&asset);
         self.avatars.busy = self.avatars.busy.saturating_sub(1);
         if let Some(slot) = self.avatars.all.get_mut(&asset) {
             *slot = match image {
@@ -170,7 +171,7 @@ impl State {
         {
             push(asset);
         }
-        for asset in crate::compose::expressions::assets(self) {
+        for asset in self.desk.expressions.pending() {
             push(asset);
         }
         if let Some(card) = &self.profile

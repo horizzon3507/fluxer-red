@@ -948,3 +948,60 @@ fn the_reaction_row_opens_the_same_picker_as_the_menu() {
     press(&mut rt, "add-reaction-3");
     assert!(rt.find("reaction-search").is_some());
 }
+
+#[test]
+fn sticker_search_preserves_the_draft_and_sends_only_the_selection() {
+    let mut rt = start("chat-stickers");
+    key(&mut rt, Key::Escape, false);
+    write(&mut rt, "meu texto");
+    press(&mut rt, "insert-sticker");
+    press(&mut rt, "expression-search");
+    rt.paste("fogo");
+    settle(&mut rt);
+    assert!(rt.find("sticker-1f44b").is_none());
+    press(&mut rt, "sticker-1f525");
+    assert_eq!(field(&rt), "meu texto");
+    let draft = &compose(&rt).queue[0].draft;
+    assert_eq!(draft.sticker.as_ref().unwrap().id, "1f525");
+    assert!(draft.text.is_empty());
+    assert!(rt.find("expression-search").is_none());
+}
+
+#[test]
+fn switching_pickers_and_escape_do_not_send() {
+    let mut rt = start("chat");
+    press(&mut rt, "insert-gif");
+    press(&mut rt, "tab-Figurinhas");
+    assert!(rt.find("expression-search").is_some());
+    key(&mut rt, Key::Escape, false);
+    assert!(rt.find("expression-search").is_none());
+    assert!(sent(&rt).is_empty());
+}
+
+#[test]
+fn gif_search_ignores_old_results_and_queues_the_share_link() {
+    use fluxer_red_net::{Gif, GifAction};
+    let mut rt = start("chat");
+    write(&mut rt, "guardado");
+    press(&mut rt, "insert-gif");
+    let old = rt.state.desk.expressions.request();
+    press(&mut rt, "expression-search");
+    rt.paste("gato");
+    settle(&mut rt);
+    let current = rt.state.desk.expressions.request();
+    let result = |url: &str| {
+        Some(vec![Gif {
+            title: "Gato".into(),
+            preview: String::new(),
+            action: GifAction::Share(url.into()),
+        }])
+    };
+    rt.update(move |s, _| {
+        s.receive_gifs(current, result("https://klipy.com/gifs/cat"));
+        s.receive_gifs(old, result("https://klipy.com/gifs/dog"));
+    });
+    settle(&mut rt);
+    press(&mut rt, "gif-0");
+    assert_eq!(sent(&rt), ["https://klipy.com/gifs/cat"]);
+    assert_eq!(field(&rt), "guardado");
+}

@@ -23,15 +23,22 @@ pub struct Picker {
     tab: Option<Tab>,
     query: TextEdit,
     request: Arc<()>,
+    page: Option<GifPage>,
     results: Option<Result<Vec<Gif>, ()>>,
     selected: Option<Sticker>,
     guild: Option<String>,
+    pending: std::collections::HashSet<Asset>,
 }
 
 impl Picker {
     pub fn close(&mut self) {
         *self = Self::default();
     }
+    #[cfg(test)]
+    pub(super) fn request(&self) -> Arc<()> {
+        self.request.clone()
+    }
+
     fn gifs(&self) -> &[Gif] {
         self.results
             .as_ref()
@@ -63,18 +70,23 @@ fn stickers(s: &State) -> impl Iterator<Item = &Sticker> {
         .filter(move |v| v.name.to_lowercase().contains(&q))
 }
 
-pub fn assets(s: &State) -> Vec<Asset> {
-    let p = &s.desk.expressions;
-    match p.tab {
-        Some(Tab::Stickers) => stickers(s).take(96).map(sticker_asset).collect(),
-        Some(_) => p
-            .gifs()
-            .iter()
-            .filter(|g| !g.preview.is_empty())
-            .take(96)
-            .map(|g| Asset::Gif(g.preview.clone()))
-            .collect(),
-        None => vec![],
+fn preview(tile: El, asset: Asset) -> El {
+    tile.on_visible(move |s: &mut State, visible, _| {
+        if visible && s.avatars.version(Some(&asset)).0 == 0 {
+            s.desk.expressions.pending.insert(asset.clone());
+            s.show_avatars();
+        } else {
+            s.desk.expressions.pending.remove(&asset);
+        }
+    })
+}
+
+impl Picker {
+    pub fn pending(&self) -> impl Iterator<Item = Asset> + '_ {
+        self.pending.iter().cloned()
+    }
+    pub fn loaded(&mut self, asset: &Asset) {
+        self.pending.remove(asset);
     }
 }
 
@@ -116,7 +128,9 @@ impl State {
     fn fetch_gifs(&mut self, page: GifPage) {
         let p = &mut self.desk.expressions;
         p.request = Arc::new(());
+        p.page = Some(page.clone());
         p.results = None;
+        p.pending.clear();
         if let (Some(service), Session::SignedIn { account, .. }) = (&self.service, &self.session) {
             service.gifs(Arc::downgrade(&p.request), account.token.clone(), page);
         }
@@ -286,6 +300,17 @@ pub fn overlay(s: &State, k: &Kit, w: f32, h: f32, layer: &mut Vec<El>) {
         .key("expression-search")
         .grow(1.)
         .min_w(0.);
+    let back = matches!(p.page, Some(GifPage::Search(_) | GifPage::Trending));
+    let leading = if back {
+        button("Voltar às categorias", k)
+            .key("gif-back")
+            .w(24.)
+            .h(24.)
+            .child(icon(&glyphs::ARROW_LEFT, 18.).color(k.c.text_muted))
+            .on_press(|s: &mut State, tx: &mut Tx| s.switch_tab(Tab::Gifs, tx))
+    } else {
+        icon(&glyphs::MAGNIFYING_GLASS, 18.).color(k.c.text_faint)
+    };
     let search = row()
         .w_full()
         .h(44.)
@@ -295,7 +320,7 @@ pub fn overlay(s: &State, k: &Kit, w: f32, h: f32, layer: &mut Vec<El>) {
         .radius(6.)
         .fill(Color::srgb(if k.dark { 0x242129 } else { 0xd5d5d6 }))
         .border(1., k.c.border_base)
-        .child(icon(&glyphs::MAGNIFYING_GLASS, 18.).color(k.c.text_faint))
+        .child(leading)
         .child(field);
     let header = col()
         .padding(12.)
@@ -318,6 +343,8 @@ pub fn overlay(s: &State, k: &Kit, w: f32, h: f32, layer: &mut Vec<El>) {
         .max_width(width + 2.)
         .surface_fill(Color::srgb(if k.dark { 0x2a2730 } else { 0xfbfbfc }))
         .label("Expressões")
+        .non_blocking_dismiss(true)
+        .exclude_dismiss_keys(["insert-gif", "insert-favorite", "insert-sticker"])
         .close_on_escape(true)
         .open(true)
         .focus_return_key(FIELD)
@@ -337,6 +364,7 @@ fn visible_gifs(p: &Picker) -> Vec<&Gif> {
 fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
     let p = &s.desk.expressions;
     let mut grid = col()
+        .key(format!("gif-grid-{:?}", p.page))
         .w(width)
         .h(height)
         .padding(12.)
@@ -353,7 +381,11 @@ fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
         return grid.child(
             button(msg, k)
                 .child(text(msg).font(k.ty.ui).color(k.c.text_muted))
-                .on_press(|s: &mut State| s.expression_search()),
+                .on_press(|s: &mut State| {
+                    if let Some(page) = s.desk.expressions.page.clone() {
+                        s.fetch_gifs(page)
+                    }
+                }),
         );
     }
     let size = (width - 32.) / 2.;
@@ -365,8 +397,13 @@ fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
                 .w(size)
                 .h(size * 0.48)
                 .key(format!("gif-{}", i * 2 + j))
-                .fill(k.c.layer_01);
-            let img = s.avatars.get(&Asset::Gif(gif.preview.clone()));
+                .fill(k.c.layer_01)
+                .border(1., k.c.border_muted);
+            let asset = Asset::Gif(gif.preview.clone());
+            let img = s.avatars.get(&asset);
+            if !gif.preview.is_empty() {
+                tile = preview(tile, asset);
+            }
             if let Some(img) = img {
                 tile = tile.pixels_fit(img.pixels(), SurfaceFit::Fill);
             }
@@ -496,6 +533,7 @@ fn sticker_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
                     .h(size)
                     .key(format!("sticker-{}", v.id))
                     .child(sticker_image(s, v, size, k));
+                b = preview(b, sticker_asset(v));
                 if p.selected.as_ref() == Some(v) {
                     b = b.fill(k.c.layer_04);
                 }
@@ -530,4 +568,83 @@ fn sticker_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
         );
     }
     row().child(rail).child(col().child(grid).child(inspector))
+}
+
+pub fn sample(s: &mut State, stickers: bool) {
+    use crate::session::Link;
+    let Session::SignedIn {
+        link: Link::Live(d),
+        ..
+    } = &mut s.session
+    else {
+        return;
+    };
+    let g = &mut d.communities[0];
+    g.name = "Estúdio Aurora".into();
+    g.icon.clear();
+    macro_rules! fixture {
+        ($code:literal,$name:literal) => {
+            (
+                $code,
+                $name,
+                include_bytes!(concat!(
+                    "../../../fluxer-red-mock/assets/expressions/",
+                    $code,
+                    ".png"
+                ))
+                .as_slice(),
+            )
+        };
+    }
+    let cache = rune::image::ImageCache::new(Arc::new(|| {}));
+    for (id, name, bytes) in [
+        fixture!("1f44b", "Olá"),
+        fixture!("1f914", "Pensando"),
+        fixture!("1f525", "Fogo"),
+        fixture!("2b50", "Estrela"),
+        fixture!("1f680", "Foguete"),
+        fixture!("1f60e", "Legal"),
+        fixture!("1f62d", "Tristeza"),
+        fixture!("1f634", "Sono"),
+        fixture!("1f60d", "Amor"),
+        fixture!("1f389", "Festa"),
+        fixture!("1f44d", "Aplausos"),
+        fixture!("1f602", "Risadas"),
+    ] {
+        let sticker = Sticker {
+            id: id.into(),
+            name: name.into(),
+            format: 1,
+        };
+        let img = cache.load(bytes);
+        img.wait().unwrap();
+        s.avatars.put(sticker_asset(&sticker), img.clone());
+        s.avatars.put(Asset::Gif(id.into()), img);
+        g.stickers.push(sticker);
+    }
+    let p = &mut s.desk.expressions;
+    if stickers {
+        p.tab = Some(Tab::Stickers);
+        p.selected = g.stickers.first().cloned();
+    } else {
+        p.tab = Some(Tab::Gifs);
+        let mut tiles = vec![
+            Gif {
+                title: "Favoritos".into(),
+                preview: String::new(),
+                action: GifAction::Browse(GifPage::Favorites),
+            },
+            Gif {
+                title: "GIFs em alta".into(),
+                preview: "1f602".into(),
+                action: GifAction::Browse(GifPage::Trending),
+            },
+        ];
+        tiles.extend(g.stickers.iter().rev().map(|v| Gif {
+            title: v.name.clone(),
+            preview: v.id.clone(),
+            action: GifAction::Browse(GifPage::Search(v.name.clone())),
+        }));
+        p.results = Some(Ok(tiles));
+    }
 }
