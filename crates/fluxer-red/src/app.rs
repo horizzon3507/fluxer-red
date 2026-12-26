@@ -488,6 +488,11 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 crate::embeds::sample_scene(s);
             }),
+            ("chat-attachment-menu", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                compose::sample_attachment_menu(s);
+            }),
             ("chat-attaching", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));

@@ -200,13 +200,18 @@ fn why(trouble: &Trouble) -> String {
     }
 }
 
-pub fn button(k: &Kit) -> El {
-    IconButton::from_el(icon(&crate::glyphs::PLUS, 22.0).color(k.c.text_muted))
-        .variant(IconButtonVariant::Ghost)
-        .label("Anexar arquivos")
-        .on_press(|_: &mut State, tx: &mut Tx| State::choose_files(tx, false))
-        .build(k)
-        .key("attach")
+pub fn button(open: bool, k: &Kit) -> El {
+    rune_kit::Menu::new("attachments")
+        .open(open)
+        .trigger(
+            IconButton::from_el(icon(&crate::glyphs::PLUS, 22.0).color(k.c.text_muted))
+                .variant(IconButtonVariant::Ghost)
+                .label("Anexar arquivos")
+                .on_press(|s: &mut State| s.desk.attachment_menu = !s.desk.attachment_menu)
+                .build(k)
+                .key("attach"),
+        )
+        .build_trigger(k)
 }
 
 /// The files that go with the next message, and why others don't.
@@ -268,7 +273,7 @@ static FILE_TEXT_FILL: rune::Icon = rune::Icon {
     body: r#"<g fill="currentColor"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM160,176H96a8,8,0,0,1,0-16h64a8,8,0,0,1,0,16Zm0-32H96a8,8,0,0,1,0-16h64a8,8,0,0,1,0,16Zm-8-56V44l44,44Z"/></g>"#,
 };
 
-static FILE_FILL: rune::Icon = rune::Icon {
+pub(super) static FILE_FILL: rune::Icon = rune::Icon {
     name: "ph-file-fill",
     view: 256.,
     body: r#"<g fill="currentColor"><path d="M213.66,82.34l-56-56A8,8,0,0,0,152,24H56A16,16,0,0,0,40,40V216a16,16,0,0,0,16,16H200a16,16,0,0,0,16-16V88A8,8,0,0,0,213.66,82.34ZM152,88V44l44,44Z"/></g>"#,

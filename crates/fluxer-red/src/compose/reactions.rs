@@ -152,8 +152,8 @@ const CHOICES: &[(&str, &str, &str)] = &[
     ("🎧", "fone de ouvido", "musica audio headphones"),
 ];
 
-const COLUMNS: usize = 9;
-const SIZE: f32 = 38.0;
+const COLUMNS: usize = 11;
+const SIZE: f32 = 48.0;
 const PICKER: &str = "reactions";
 const SEARCH_FIELD: &str = "reaction-search";
 const REACTORS_PAGE: usize = 100;
@@ -745,7 +745,7 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
     let grid_w = SIZE * columns;
     let width = grid_w + 62.;
     let mut sections = col().w(grid_w).gap(8.).shrink_by(0.);
-    let mut rail = col().w(46.).items_center().py(8.).gap(8.).fill(k.c.bg_base);
+    let mut rail = col().w(46.).items_center().py(8.).gap(8.).fill(k.c.bg_deep);
     let jump = |key: &'static str, target: String, label: &'static str, glyph: El| {
         col()
             .key(format!("jump-{key}"))
@@ -861,7 +861,7 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
         .px(16.)
         .gap(8.)
         .items_center()
-        .fill(k.c.bg_base);
+        .fill(k.c.bg_deep);
     if let Some(entry) = s.desk.reactions.hovered.as_ref().or(first_entry.as_ref()) {
         let emoji = entry.emoji();
         let label = match entry {
@@ -881,7 +881,7 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
     }
     let body = col()
         .w(width)
-        .fill(k.c.bg_base)
+        .fill(k.c.layer_02)
         .child(
             row().w_full().padding(8.).child(
                 row()
@@ -902,9 +902,9 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
                         col()
                             .key("emoji-scroll")
                             .w_full()
-                            .h((cx.window_height() - 152.).clamp(96., 272.))
+                            .h((cx.window_height() - 152.).clamp(96., 570.))
                             .scroll(ScrollSpec::default())
-                            .fill(k.c.page)
+                            .fill(k.c.layer_02)
                             .px(8.)
                             .py(12.)
                             .child(sections),
@@ -960,7 +960,7 @@ fn server_choice(s: &State, message_id: &str, e: &ServerEmoji, k: &Kit) -> El {
 
 fn emoji_glyph(glyph: &str, k: &Kit) -> El {
     let mut font = k.ty.body;
-    font.size = 30.;
+    font.size = 32.;
     text(glyph.to_owned())
         .font(font.lh(36.))
         .max_w(SIZE)

@@ -45,6 +45,7 @@ pub struct Desk {
     /// The message with its actions open.
     menu: Option<String>,
     emoji_menu: bool,
+    attachment_menu: bool,
     deletion: Option<Deletion>,
     /// Optimistically applied edits awaiting server confirmation, keyed by `(channel, message_id)`.
     pending_edits: HashMap<(String, String), (String, PreviousEdit)>,
@@ -138,6 +139,7 @@ impl Desk {
     pub fn open(&mut self, channel: &str) {
         self.menu = None;
         self.emoji_menu = false;
+        self.attachment_menu = false;
         self.deletion = None;
         self.reactions.close();
         self.typing.forget_people();
@@ -765,7 +767,10 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
         })
         .build(k)
         .key(FIELD);
-    let clip = compose.edit.is_none().then(|| attach::button(k));
+    let clip = compose
+        .edit
+        .is_none()
+        .then(|| attach::button(s.desk.attachment_menu, k));
     Some(
         out.child(typing::view(s, k)).child(
             row()
@@ -958,6 +963,29 @@ pub fn actions(s: &State, message: &Message, k: &Kit) -> El {
 
 /// The open actions and the question before a message is deleted, over everything else.
 pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
+    if s.desk.attachment_menu && s.can_write() && s.compose_ref().is_some_and(|c| c.edit.is_none())
+    {
+        let mut menu = Menu::new("attachments")
+            .open(true)
+            .on_close(|s: &mut State| s.desk.attachment_menu = false);
+        for (label, key, glyph, images) in [
+            ("Enviar arquivo", "upload-file", &attach::FILE_FILL, false),
+            (
+                "Anexar imagens",
+                "upload-image",
+                &crate::glyphs::IMAGE_SQUARE,
+                true,
+            ),
+        ] {
+            menu = menu.item(MenuItem::new(label).key(key).icon(glyph).on_select_tx(
+                move |s: &mut State, tx: &mut Tx| {
+                    s.desk.attachment_menu = false;
+                    State::choose_files(tx, images);
+                },
+            ));
+        }
+        menu.build_overlay(k, layer);
+    }
     if s.desk.emoji_menu && s.can_write() {
         let mut menu = Menu::new("compose-emojis")
             .open(true)
@@ -1144,6 +1172,10 @@ impl State {
             });
         }
     }
+}
+
+pub fn sample_attachment_menu(s: &mut State) {
+    s.desk.attachment_menu = true;
 }
 
 /// Opens the action menu on one message, for scenes.

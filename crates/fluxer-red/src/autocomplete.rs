@@ -281,7 +281,7 @@ pub fn view(s: &State, k: &Kit) -> Option<El> {
             color: rune::Color::srgb(0).alpha(0.24),
             ..Default::default()
         })
-        .fill(k.c.bg_base)
+        .fill(k.c.bg_deep)
         .border(1.0, k.c.border_base)
         .child(
             text(match trigger.kind {

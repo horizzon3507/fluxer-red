@@ -947,9 +947,9 @@ fn removing_a_card_keeps_the_next_preview_with_its_file() {
 fn narrow_picker_wraps_before_the_window_edge() {
     let rt = start("chat-reacting");
     let (x, y) = rt.find("react-0").unwrap();
-    let (last, _) = rt.find("react-6").unwrap();
-    let (next, row) = rt.find("react-7").unwrap();
-    assert!(last > x && last + 19. <= 360.);
+    let (last, _) = rt.find("react-4").unwrap();
+    let (next, row) = rt.find("react-5").unwrap();
+    assert!(last > x && last + 24. <= 360.);
     assert_eq!(next, x);
     assert!(row > y);
 }
@@ -985,4 +985,13 @@ fn suggestions_share_space_with_attached_cards_at_minimum_height() {
     }
     key(&mut rt, Key::Escape, false);
     assert!(rt.find("chips").is_some());
+}
+
+#[test]
+fn plus_opens_file_and_image_actions_until_escape() {
+    let mut rt = start("chat");
+    press(&mut rt, "attach");
+    assert!(rt.find("upload-file").is_some() && rt.find("upload-image").is_some());
+    key(&mut rt, Key::Escape, false);
+    assert!(rt.find("upload-file").is_none());
 }
