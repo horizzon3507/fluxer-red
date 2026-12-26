@@ -373,7 +373,8 @@ pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
                     }
                     s.mark_read();
                 })
-                .child(list),
+                .child(col().grow(1.).min_h(0.).a11y_hidden())
+                .child(list.shrink_by(0.)),
         );
     if !chat.at_end {
         let id = format!("chat-{}", chat.channel);

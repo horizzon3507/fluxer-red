@@ -11,8 +11,7 @@ use rune::{Cx, El, ScrollSpec, Tx, col, memo, row, text};
 use rune_kit::{
     Kit,
     shell::{
-        PaneState, RowStatus, Sidebar, SidebarHeader, SidebarPeek, SidebarRow, SidebarToggle,
-        SplitView, Toolbar,
+        PaneState, RowStatus, Sidebar, SidebarPeek, SidebarRow, SidebarToggle, SplitView, Toolbar,
     },
 };
 
@@ -21,7 +20,7 @@ use crate::{
     app::State,
     avatars, chat, glyphs, login, people,
     profile::ProfileSeed,
-    session::{Account, Event},
+    session::Account,
     settings::{self, loudness, profile::status_dot},
     social,
 };
@@ -47,6 +46,7 @@ pub struct Home {
     /// The channel last open in each community, with direct messages under `None`.
     channels: HashMap<Option<String>, String>,
     pane: PaneState,
+    collapsed: std::collections::BTreeSet<String>,
 }
 
 impl Home {
@@ -54,6 +54,7 @@ impl Home {
         Self {
             community: None,
             channels: HashMap::new(),
+            collapsed: Default::default(),
             pane: PaneState::new(392.0).range(240.0, 420.0),
         }
     }
@@ -62,6 +63,7 @@ impl Home {
     pub fn forget(&mut self) {
         self.community = None;
         self.channels.clear();
+        self.collapsed.clear();
     }
 
     pub fn go_to(&mut self, community: Option<String>) {
@@ -170,30 +172,15 @@ pub fn view(
         ),
     );
     let mut trailing = Vec::new();
-    if let (Some(comm), Some(ch)) = (community, channel)
-        && comm.available
-        && can_open(ch)
-    {
-        let comm_name = comm.name.clone();
-        let ch_id = ch.id.clone();
-        trailing.push(
-            glyphs::button(&glyphs::USER_PLUS, "Convidar", k)
-                .on_press(move |s: &mut State| {
-                    s.open_share_invite(comm_name.clone(), ch_id.clone());
-                })
-                .build(k)
-                .key("community-invite"),
-        );
+    if let Some(channel) = channel.filter(|_| s.own.is_some() && !friends_open) {
+        let place = community.map_or("", |c| &c.id);
+        trailing.push(loudness::button(place, channel, k));
     }
     if channel.is_some() && !friends_open {
         trailing.push(crate::pins::button(s, k));
     }
     if s.chat.is_some() && !friends_open {
         trailing.push(crate::favorites::button(k));
-    }
-    if let Some(channel) = channel.filter(|_| s.own.is_some() && !friends_open) {
-        let place = community.map_or("", |c| &c.id);
-        trailing.push(loudness::button(place, channel, k));
     }
     if listed && !friends_open {
         trailing.push(people::button(s, narrow, k));
@@ -235,6 +222,9 @@ pub fn view(
             |s: &mut State| &mut s.people.pane,
             people::view(s, k),
         );
+    }
+    if sidebar.is_open() && width >= PAGE_MIN {
+        split = split.hide_sidebar_toggle();
     }
     split
         .sidebar(&sidebar, |s: &mut State| &mut s.home.pane, side)
@@ -311,7 +301,8 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
             .shrink_by(0.0)
             .center()
             .radius(TILE / 2.)
-            .border(1.0, k.c.border_base)
+            .border(1.5, k.c.border_base)
+            .border_dash(4., 4.)
             .role("listitem")
             .label("Usar convite de servidor")
             .help("Usar convite de servidor")
@@ -332,6 +323,24 @@ fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> 
             .gap(8.0)
             .py(8.0)
             .child(direct)
+            .child(
+                col()
+                    .key("rail-favorites")
+                    .w(TILE)
+                    .h(TILE)
+                    .shrink_by(0.)
+                    .center()
+                    .radius(TILE / 2.)
+                    .fill(k.c.layer_02)
+                    .hover_fill(k.c.layer_03)
+                    .role("listitem")
+                    .label("Mensagens favoritas")
+                    .help("Mensagens favoritas")
+                    .focusable(true)
+                    .focus_ring(2., 2., k.c.border_focus)
+                    .on_press(|s: &mut State, _: &mut Tx| s.load_favorites(None, None))
+                    .child(rune::icon(&glyphs::STAR, 26.).color(k.c.text_base)),
+            )
             .child(row().w(32.).h(1.).fill(k.c.border_base))
             .children(tiles)
             .child(join_invite)
@@ -449,13 +458,17 @@ fn channels(
     let mut h = DefaultHasher::new();
     s.prefs.now.hash(&mut h);
     k.dark.hash(&mut h);
-    community.map(|c| (&c.id, &c.name)).hash(&mut h);
+    community
+        .map(|c| (&c.id, &c.name, c.available))
+        .hash(&mut h);
     open.map(|c| c.id.as_str()).hash(&mut h);
     friends_open.hash(&mut h);
+    s.home.collapsed.hash(&mut h);
     incoming.hash(&mut h);
     online.hash(&mut h);
     for ch in list {
         ch.id.hash(&mut h);
+        ch.parent.hash(&mut h);
         ch.kind.hash(&mut h);
         ch.name.hash(&mut h);
         ch.url.hash(&mut h);
@@ -481,16 +494,25 @@ fn channels(
                     .w_full()
                     .h(48.)
                     .pl(8.)
-                    .pr(36.)
+                    .pr(8.)
                     .items_center()
                     .border_sides([0., 0., 1., 0.], k.c.border_muted)
                     .window_drag()
                     .child(
                         text(place_name(community))
+                            .grow(1.)
+                            .min_w(0.)
                             .font(k.ty.body_medium)
                             .color(k.c.text_base)
                             .truncate(),
-                    ),
+                    )
+                    .children(community.map(|comm| {
+                        let id = comm.id.clone();
+                        glyphs::button(&glyphs::CARET_DOWN, "Configurações da comunidade", k)
+                            .on_press(move |s: &mut State| s.open_loudness(&id, None))
+                            .build(k)
+                            .key("community-settings")
+                    })),
             );
         if community.is_none() {
             let mut friends = SidebarRow::new("Amigos")
@@ -506,10 +528,47 @@ fn channels(
         }
         for channel in list {
             let name = channel_name(channel, community.is_some());
+            let active = open.is_some_and(|ch| ch.id == channel.id);
+            if !active && s.home.collapsed.contains(&channel.parent) && !s.unread([channel]).0 {
+                continue;
+            }
             side = side.child(if channel.kind == CATEGORY {
-                SidebarHeader::new(name)
-                    .build(k)
-                    .key(format!("category-{}", channel.id))
+                let id = channel.id.clone();
+                let closed = s.home.collapsed.contains(&id);
+                row()
+                    .key(format!("category-{id}"))
+                    .w_full()
+                    .h(32.)
+                    .px(8.)
+                    .items_center()
+                    .role("button")
+                    .label(name.clone())
+                    .focusable(true)
+                    .focus_ring(2., -2., k.c.border_focus)
+                    .on_press(move |s: &mut State, _: &mut Tx| {
+                        if !s.home.collapsed.remove(&id) {
+                            s.home.collapsed.insert(id.clone());
+                        }
+                    })
+                    .child(
+                        text(name)
+                            .font(k.ty.ui_medium)
+                            .color(k.c.text_muted)
+                            .grow(1.)
+                            .min_w(0.)
+                            .truncate(),
+                    )
+                    .child(
+                        rune::icon(
+                            if closed {
+                                &glyphs::CARET_RIGHT
+                            } else {
+                                &glyphs::CARET_DOWN
+                            },
+                            16.,
+                        )
+                        .color(k.c.text_muted),
+                    )
             } else {
                 let (id, url) = (channel.id.clone(), channel.url.clone());
                 let place = community.map(|c| c.id.clone());
@@ -522,7 +581,7 @@ fn channels(
                 .height(k.text_size(if community.is_some() { 32. } else { 42. }))
                 .title_style(rune::TextStyle {
                     weight: 500.,
-                    ..k.ty.ui
+                    ..k.ty.body
                 })
                 .selected(!friends_open && open.is_some_and(|open| open.id == channel.id))
                 .on_select(move |s: &mut State, tx: &mut Tx| {
@@ -540,7 +599,29 @@ fn channels(
                         .flatten();
                     item = item.avatar(avatars::face(s, asset, &name, 24.0, k));
                 } else {
-                    item = item.icon(channel_icon(channel.kind));
+                    item = item.avatar(rune::icon(channel_icon(channel.kind), 20.).color(
+                        if active || s.unread([channel]).0 {
+                            k.c.text_base
+                        } else {
+                            k.c.text_faint
+                        },
+                    ));
+                }
+                if active
+                    && let Some(comm) = community
+                    && comm.available
+                    && can_open(channel)
+                {
+                    let name = comm.name.clone();
+                    let id = channel.id.clone();
+                    item = item.trailing(
+                        glyphs::button(&glyphs::USER_PLUS, "Convidar", k)
+                            .on_press(move |s: &mut State| {
+                                s.open_share_invite(name.clone(), id.clone())
+                            })
+                            .build(k)
+                            .key("community-invite"),
+                    );
                 }
                 let at = community.map_or("", |c| &c.id).to_owned();
                 if s.is_muted(&at, channel) {
@@ -553,7 +634,7 @@ fn channels(
                     item = item.status(RowStatus::Unread);
                 }
                 if unread {
-                    item = item.title_style(k.ty.ui_medium);
+                    item = item.title_style(k.ty.body_medium);
                 }
                 let item = item
                     .build(if unread { k } else { &channel_kit })
@@ -661,13 +742,7 @@ fn account_bar(
                             ),
                     ),
             )
-            .child(settings::button(k))
-            .child(
-                glyphs::button(&glyphs::SIGN_OUT, "Sair", k)
-                    .on_press(|s: &mut State, tx: &mut Tx| s.on(Event::SignOut, tx))
-                    .build(k)
-                    .key("sign-out"),
-            ),
+            .child(settings::button(k)),
     )
 }
 

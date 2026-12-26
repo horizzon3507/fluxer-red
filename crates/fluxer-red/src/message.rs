@@ -53,7 +53,21 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, today: Date,
     let day_label = (new_day)
         .then(|| time.as_ref().map(|t| day_name(t.date(), today)))
         .flatten();
-    let clock = time.as_ref().map(clock).unwrap_or_default();
+    let clock = time
+        .as_ref()
+        .map(|t| {
+            if !is_normal(message) {
+                return clock(t);
+            }
+            let date = t.date();
+            let day = if date == today || date.tomorrow().is_ok_and(|next| next == today) {
+                day_name(date, today)
+            } else {
+                format!("{:02}/{:02}/{}", date.day(), date.month(), date.year())
+            };
+            format!("{day} às {}", clock(t))
+        })
+        .unwrap_or_default();
     let version =
         row_version(s, message, goes_on, day_label.as_deref(), &clock) ^ u64::from(k.dark);
     memo(message.id.as_str(), version, || {
