@@ -194,14 +194,12 @@ pub fn view(
         trailing.push(crate::pins::button(s, k));
         trailing.extend(stars::header_button(s, ch, k));
     }
-    if s.chat.is_some() && !friends_open {
-        trailing.push(crate::favorites::button(k));
-    }
     if listed && !friends_open {
         trailing.push(people::button(s, narrow, k));
     }
     if s.chat.is_some() && !friends_open {
         trailing.push(crate::search::button(s, width > 620., k));
+        trailing.push(crate::favorites::button(k));
     }
     if !trailing.is_empty() {
         toolbar = toolbar.trailing(

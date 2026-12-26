@@ -480,6 +480,31 @@ pub fn spec() -> AppSpec<State> {
                 signed_in(s, "Marina", true, Link::Live(directory()));
                 s.home.stars.active = true;
             }),
+            ("chat-unreads", |s| {
+                let mut places = directory();
+                for (index, id) in [(0, "904"), (3, "903")] {
+                    let c = &mut places.communities[0].channels[index];
+                    c.unread = true;
+                    c.last = id.into();
+                }
+                places.communities[0].channels[3].mentions = 1;
+                signed_in(s, "Marina", true, Link::Live(places));
+                s.home.open(Some("10".into()), "102".into());
+                s.chat = Some(sample_chat(chat::samples()));
+                crate::favorites::sample_inbox(s, false, false);
+            }),
+            ("chat-mentions", |s| {
+                in_channel(s);
+                crate::favorites::sample_inbox(s, true, false);
+            }),
+            ("chat-empty-unreads", |s| {
+                in_channel(s);
+                crate::favorites::sample_inbox(s, false, true);
+            }),
+            ("chat-empty-mentions", |s| {
+                in_channel(s);
+                crate::favorites::sample_inbox(s, true, true);
+            }),
             ("chat-favorites-empty", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
@@ -1028,6 +1053,11 @@ mod tests {
         assert!(!rt.state.favorites.open);
         press(&mut rt, "rail-favorites");
         assert_eq!(open(&rt).as_deref(), Some("102"));
+        press(&mut rt, "favorites-button");
+        assert!(rt.state.favorites.open);
+        rt.update(|s, _| {
+            s.favorites.close();
+        });
         press(&mut rt, "unstar-channel");
         assert!(rt.find("favorites-welcome").is_some());
     }

@@ -80,6 +80,7 @@ impl State {
         self.alerts.focused
             && !self.people_cover()
             && !self.search.open
+            && !self.favorites.open
             && self.settings.open.is_none()
             && !friends_visible
             && self.chat.as_ref().is_some_and(|chat| {
