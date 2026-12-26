@@ -998,3 +998,10 @@ fn plus_opens_file_and_image_actions_until_escape() {
     key(&mut rt, Key::Escape, false);
     assert!(rt.find("upload-file").is_none());
 }
+
+#[test]
+fn the_reaction_row_opens_the_same_picker_as_the_menu() {
+    let mut rt = start("chat");
+    press(&mut rt, "add-reaction-3");
+    assert!(rt.find("reaction-search").is_some());
+}
