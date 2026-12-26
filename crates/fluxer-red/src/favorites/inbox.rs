@@ -372,15 +372,20 @@ fn heading(s: &State, k: &Kit, c: &Channel, jump: Option<&str>) -> El {
                 .truncate(),
         )
     }
+    let face = if let Some(g) = guild {
+        let mut muted = k.clone();
+        muted.c.bg_deep = k.c.border_base;
+        muted.c.text_base = k.c.text_muted;
+        avatars::face(s, asset, &g.name, 32., &muted)
+    } else {
+        avatars::face(s, asset, &title, 32., k)
+    };
     let mut source = row()
         .grow(1.)
         .min_w(0.)
         .items_center()
         .gap(10.)
-        .child(
-            avatars::face(s, asset, guild.map_or(&title, |g| &g.name), 32., k)
-                .radius(if guild.is_some() { 10. } else { 16. }),
-        )
+        .child(face)
         .child(labels);
     if let Some(jump) = jump {
         let (channel, id) = (c.id.clone(), jump.to_owned());
