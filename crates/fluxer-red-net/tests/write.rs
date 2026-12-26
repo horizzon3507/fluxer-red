@@ -358,7 +358,12 @@ fn mentions_are_independent_of_unread_and_support_filters_paging_and_dismissal()
         .inbox(
             &token,
             "1",
-            InboxRequest::Read(vec![first.clone(), third.clone()]),
+            InboxRequest::Read(
+                [first.clone(), third.clone()]
+                    .into_iter()
+                    .chain((1..101).map(|i| i.to_string()))
+                    .collect(),
+            ),
         )
         .unwrap();
     assert!(
