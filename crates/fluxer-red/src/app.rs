@@ -847,6 +847,7 @@ fn directory() -> Directory {
             Relationship {
                 id: "2".into(),
                 kind: Relationship::FRIEND,
+                status: "online".into(),
                 user: Person {
                     id: "2".into(),
                     name: "Bia".into(),
