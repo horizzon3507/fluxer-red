@@ -125,7 +125,21 @@ impl State {
 
     fn submit_discovery(&mut self) {
         let d = &mut self.discovery;
-        d.query.query = d.input.text.trim().to_owned();
+        let mut units = 0;
+        let query: String = d
+            .input
+            .text
+            .trim()
+            .chars()
+            .take_while(|ch| {
+                units += ch.len_utf16();
+                units <= 100
+            })
+            .collect();
+        if query != d.input.text {
+            d.input = TextEdit::new(query.clone());
+        }
+        d.query.query = query;
         self.discover(0);
     }
 
@@ -895,6 +909,14 @@ const CATEGORY_NAMES: [&str; 9] = [
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn search_does_not_split_a_surrogate_pair_at_the_api_limit() {
+        let mut s = State::new();
+        s.discovery.input = TextEdit::new(format!("{}𐐀", "a".repeat(99)));
+        s.submit_discovery();
+        assert_eq!(s.discovery.query.query, "a".repeat(99));
+        assert_eq!(s.discovery.input.text, s.discovery.query.query);
+    }
     #[test]
     fn clearing_a_draft_preserves_language() {
         let mut s = State::new();
