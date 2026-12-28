@@ -1199,12 +1199,63 @@ mod tests {
     }
 
     #[test]
-    fn inbox_opens_from_empty_favorites_without_a_chat() {
+    fn empty_favorites_omits_the_floating_inbox_button() {
         let mut rt = at_home();
         press(&mut rt, "rail-favorites");
         assert!(rt.state.chat.is_none());
-        press(&mut rt, "favorites-button");
-        assert!(rt.state.favorites.open);
+        assert!(rt.find("favorites-welcome").is_some());
+        assert!(rt.find("favorites-button").is_none());
+    }
+
+    #[test]
+    fn rail_and_sidebar_shortcuts_perform_real_actions() {
+        let mut rt = at_home();
+        press(&mut rt, "rail-download");
+        press(&mut rt, "rail-help");
+        press(&mut rt, "dm-premium");
+        assert_eq!(
+            rt.take_url_requests(),
+            [
+                "https://fluxer.com/download",
+                "https://fluxer.com/help",
+                "https://fluxer.com/plutonium",
+            ]
+        );
+
+        press(&mut rt, "community-10");
+        press(&mut rt, "channel-102");
+        assert!(!rt.state.people.pane.is_open());
+        press(&mut rt, "community-members");
+        assert!(rt.state.people.pane.is_open());
+        press(&mut rt, "community-members");
+        assert!(!rt.state.people.pane.is_open());
+
+        assert!(rt.state.settings.open.is_none());
+        press(&mut rt, "channel-settings");
+        assert!(rt.state.settings.open.is_some());
+    }
+
+    #[test]
+    fn personal_notes_channel_opens_from_dm_sidebar() {
+        let mut rt = at_home();
+        rt.update(|s, tx| {
+            let mut d = directory();
+            let mut notes = d.direct[0].clone();
+            notes.id = "900".into();
+            notes.name.clear();
+            notes.kind = 999;
+            notes.people.clear();
+            d.direct.push(notes);
+            let Session::SignedIn { attempt, .. } = &s.session else {
+                unreachable!()
+            };
+            s.on(Event::Answer(*attempt, Answer::Live(d)), tx);
+        });
+        for _ in 0..10 {
+            rt.frame(1. / 60.);
+        }
+        press(&mut rt, "channel-900");
+        assert_eq!(open(&rt).as_deref(), Some("900"));
     }
 
     #[test]
