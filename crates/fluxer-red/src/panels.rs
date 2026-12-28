@@ -54,6 +54,7 @@ impl Panel {
             Self::Pins => s.close_pins(),
             Self::Favorites => s.favorites.dismiss(),
         };
+        s.mark_read();
     }
 
     pub fn show(

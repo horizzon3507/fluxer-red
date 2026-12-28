@@ -273,3 +273,21 @@ fn a_clicked_notice_closes_the_settings() {
     });
     assert_eq!(rt.state.settings.open, None);
 }
+
+#[test]
+fn dismissing_search_or_inbox_marks_the_revealed_chat() {
+    for search in [true, false] {
+        let mut rt = reading("99", "98");
+        rt.update(move |s, _| {
+            s.search.open = search;
+            s.favorites.open = !search;
+        });
+        tell(&mut rt, page(&["98", "99"]));
+        rt.frame(0.1);
+        assert_eq!(marked(&rt), None);
+        rt.key(rune::KeyEvent::from(rune::Key::Escape));
+        rt.frame(0.2);
+        assert!(rt.state.sees("200"));
+        assert_eq!(marked(&rt), Some("99"));
+    }
+}

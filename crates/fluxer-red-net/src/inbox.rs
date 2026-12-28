@@ -17,6 +17,10 @@ pub enum InboxRequest {
         guild: Option<String>,
         before: Option<String>,
     },
+    Context {
+        channel: String,
+        message: String,
+    },
     Remove(String),
     Read(Vec<String>),
 }
@@ -84,6 +88,13 @@ impl Instance {
                 if let Some(cursor) = before {
                     url.push_str(&format!("&before={cursor}"));
                 }
+                let messages: Vec<Value> = self.http.json(Method::GET, &url, Some(token), None)?;
+                parse_search_hits(&messages, me)
+            }
+            InboxRequest::Context { channel, message } => {
+                let url = self.url(&format!(
+                    "/channels/{channel}/messages?around={message}&limit=11"
+                ));
                 let messages: Vec<Value> = self.http.json(Method::GET, &url, Some(token), None)?;
                 parse_search_hits(&messages, me)
             }

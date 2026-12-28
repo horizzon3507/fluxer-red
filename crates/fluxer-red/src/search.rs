@@ -290,6 +290,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     .key("search-scope")
                     .modal(true, |s: &mut State| {
                         s.search.close();
+                        s.mark_read();
                     })
                     .child(header)
                     .child(panel.grow(1.).min_h(0.)),

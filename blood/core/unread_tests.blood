@@ -225,3 +225,19 @@ test "leaving the last shared group drops a non-friend's cached presence" {
     let _ = event(mut g, "RELATIONSHIP_ADD", "{\"id\":\"3\",\"type\":1}")?
     assert g.reads.relationships[0].status == ""
 }
+
+test "forum and media posts respect the muted category even without a visible parent" {
+    for kind in ["15", "16"] {
+        let g = start(READ)?
+        let _ = event(mut g, "CHANNEL_CREATE", "{\"id\":\"120\",\"guild_id\":\"10\",\"type\":$kind,\"parent_id\":\"101\"}")?
+        let _ = event(mut g, "THREAD_CREATE", "{\"id\":\"121\",\"guild_id\":\"10\",\"type\":11,\"parent_id\":\"120\"}")?
+        let _ = event(mut g, "MESSAGE_ACK", "{\"channel_id\":\"121\",\"message_id\":\"800\",\"mention_count\":0}")?
+        let _ = say(mut g, "801", "121", "")?
+        let all = arranged(g.directory, g.reads)
+        let at = find_channel(all.communities[0].channels, "121") ?? 999
+        assert all.communities[0].channels[at].unread
+        let _ = event(mut g, "USER_GUILD_SETTINGS_UPDATE", "{\"guild_id\":\"10\",\"channel_overrides\":{\"101\":{\"muted\":true}},\"version\":2}")?
+        let muted = arranged(g.directory, g.reads)
+        assert !muted.communities[0].channels[at].unread
+    }
+}
