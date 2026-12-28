@@ -94,7 +94,8 @@ pub(super) fn panel(
         .child(body.child(page))
         .min_h((height - 8.).max(0.))
         .fill(background(k))
-        .radius(4.);
+        .radius(4.)
+        .clip_rounded(4.);
     col()
         .key("profile-card")
         .role("dialog")
@@ -102,6 +103,7 @@ pub(super) fn panel(
         .size(width, height)
         .padding(4.)
         .radius(8.)
+        .clip_rounded(8.)
         .fill(info.accent)
         .modal(true, State::close_profile)
         .child(

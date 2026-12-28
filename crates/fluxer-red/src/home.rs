@@ -230,7 +230,9 @@ pub fn view(
     }
     let mut toolbar = Toolbar::new().label(title.clone()).leading(heading);
     let mut trailing = Vec::new();
-    if let Some(channel) = channel.filter(|_| s.own.is_some() && !friends_open) {
+    if let Some(channel) =
+        channel.filter(|_| (s.own.is_some() || community.is_some()) && !friends_open)
+    {
         let place = community.map_or("", |c| &c.id);
         trailing.push(loudness::button(place, channel, k));
     }
@@ -290,7 +292,7 @@ pub fn view(
             chat
         }
     };
-    let page = if welcome || friends_open {
+    let page = if welcome {
         page.child(crate::favorites::button(s, k).pin(None, Some(8.), Some(8.), None))
     } else {
         page
@@ -457,7 +459,11 @@ fn tile(
     }
     let content = picture.unwrap_or_else(|| {
         if place.is_none() {
-            rune::icon(&glyphs::CHAT_CIRCLE, 26.).color(k.c.text_base)
+            rune::icon(&glyphs::CHAT_CIRCLE, 26.).color(if selected {
+                k.c.white
+            } else {
+                k.c.text_base
+            })
         } else {
             text(initials(name)).font(k.ty.body).color(if selected {
                 k.c.white
@@ -474,13 +480,13 @@ fn tile(
         .shrink_by(0.0)
         .center()
         .radius(if selected { 14. } else { TILE / 2. })
-        .fill(if selected && place.is_some() {
+        .fill(if selected {
             rune::Color::srgb(0x413cdd)
         } else {
             k.c.layer_02
         })
         .children(
-            (place.is_some() && (selected || unread || mentions > 0)).then(|| {
+            (selected || (place.is_some() && (unread || mentions > 0))).then(|| {
                 row()
                     .w(8.)
                     .h(indicator)
@@ -507,18 +513,14 @@ fn tile(
         .child(content);
     let mark = if mentions > 0 {
         row()
-            .h(22.0)
-            .min_w(22.0)
+            .h(26.0)
+            .min_w(26.0)
             .border(3., k.c.page)
-            .px(4.0)
+            .px(5.0)
             .center()
-            .radius(8.0)
+            .radius(9.0)
             .fill(crate::theme::badge_red())
-            .child(
-                text(count(mentions))
-                    .font(k.ty.small_medium)
-                    .color(k.c.white),
-            )
+            .child(text(count(mentions)).font(k.ty.ui_medium).color(k.c.white))
     } else {
         return tile;
     };
@@ -538,6 +540,35 @@ fn channel_icon(kind: u64) -> &'static rune::Icon {
         10..=12 => &glyphs::ARROW_BEND_DOWN_RIGHT,
         _ => &glyphs::HASH,
     }
+}
+
+fn shortcut_keycaps(k: &Kit) -> El {
+    let fill = if k.dark {
+        k.c.layer_02
+    } else {
+        rune::Color::srgb(0x2c2e33)
+    };
+    let keycap = |label: &'static str| {
+        row()
+            .h(20.)
+            .min_w(20.)
+            .px(5.)
+            .radius(4.)
+            .fill(fill)
+            .center()
+            .child(text(label).font(k.ty.small_medium).color(k.c.white))
+    };
+    let modifier = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl"
+    };
+    row()
+        .items_center()
+        .gap(4.)
+        .a11y_hidden()
+        .child(keycap(modifier))
+        .child(keycap("K"))
 }
 
 fn dm_heading(k: &Kit) -> El {
@@ -627,12 +658,12 @@ fn channels(
             .header(if community.is_none() {
                 row()
                     .key("place")
-                    .h(48.)
+                    .h(header_height)
                     .w_full()
                     .px(8.)
                     .items_center()
                     .gap(8.)
-                    .radius(6.)
+                    .border_sides([0., 0., 1., 0.], k.c.border_muted)
                     .label("Navegação rápida")
                     .role("button")
                     .focusable(true)
@@ -643,13 +674,13 @@ fn channels(
                     })
                     .child(
                         text("Navegação rápida")
-                            .font(k.ty.ui_medium)
-                            .color(k.c.text_base)
+                            .font(k.ty.ui_compact)
+                            .color(k.c.text_muted)
                             .grow(1.)
                             .min_w(0.)
                             .truncate(),
                     )
-                    .child(rune::icon(&glyphs::MAGNIFYING_GLASS, 16.).color(k.c.text_muted))
+                    .child(shortcut_keycaps(k))
             } else {
                 row()
                     .key("place")
@@ -678,12 +709,25 @@ fn channels(
             });
         if community.is_none() {
             side = side.child(row().key("friends-inset").h(8.));
+            let friends_icon = col()
+                .size(32., 32.)
+                .radius(16.)
+                .fill(if friends_open {
+                    rune::Color::srgb(0x413cdd)
+                } else {
+                    k.c.layer_02
+                })
+                .shrink_by(0.)
+                .center()
+                .child(
+                    rune::icon(&glyphs::USERS_THREE, 18.).color(if friends_open {
+                        k.c.white
+                    } else {
+                        k.c.icon_base
+                    }),
+                );
             let mut friends = SidebarRow::new("Amigos")
-                .avatar(
-                    rune::icon(&glyphs::USERS, 24.)
-                        .shrink_by(0.)
-                        .color(k.c.icon_base),
-                )
+                .avatar(friends_icon)
                 .height(40.)
                 .title_style(k.ty.body_medium)
                 .selected(friends_open)
@@ -691,7 +735,7 @@ fn channels(
             if incoming > 0 {
                 friends = friends.trailing(social::pending_badge(incoming, k));
             }
-            let mut line = friends.build(k).key("friends-row").pl(16.).gap(20.);
+            let mut line = friends.build(k).key("friends-row").pl(12.).gap(14.);
             if friends_open && !k.dark {
                 line = line.fill(k.c.layer_02);
             }

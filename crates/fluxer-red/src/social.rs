@@ -524,7 +524,7 @@ fn header(s: &State, directory: &Directory, k: &Kit, width: f32) -> El {
                 row()
                     .items_center()
                     .gap(8.)
-                    .child(icon(&crate::glyphs::USERS, 24.).color(k.c.text_muted))
+                    .child(icon(&crate::glyphs::USERS_THREE, 24.).color(k.c.text_base))
                     .child(
                         text("Meus amigos")
                             .font(k.ty.body_medium)
@@ -583,7 +583,7 @@ fn header(s: &State, directory: &Directory, k: &Kit, width: f32) -> El {
         }
         tabs = tabs.child(button);
     }
-    bar.child(tabs)
+    bar.child(tabs).child(crate::favorites::button(s, k))
 }
 
 pub fn pending_badge(n: u64, k: &Kit) -> El {
