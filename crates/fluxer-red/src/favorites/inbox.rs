@@ -170,7 +170,7 @@ impl State {
     }
 
     fn mention_targets(&self) -> (Vec<String>, HashMap<String, String>) {
-        let mut latest: HashMap<String, String> = HashMap::new();
+        let mut unread: Vec<(&SearchHit, &Channel)> = Vec::new();
         let mut ids = Vec::new();
         for h in &self.favorites.feed.hits {
             ids.push(h.message.id.clone());
@@ -180,11 +180,18 @@ impl State {
             else {
                 continue;
             };
-            // The feed can lag the gateway even without filters.
-            if c.mentions > 0 && (c.last.is_empty() || compare(&h.message.id, &c.last).is_lt()) {
-                continue;
+            if compare(&h.message.id, &c.seen).is_gt() {
+                unread.push((h, c));
             }
-            if !compare(&h.message.id, &c.seen).is_gt() {
+        }
+        let mut known: HashMap<&str, u64> = HashMap::new();
+        for (_, c) in &unread {
+            *known.entry(&c.id).or_default() += 1;
+        }
+        let mut latest: HashMap<String, String> = HashMap::new();
+        for (h, c) in unread {
+            // A channel ACK clears every badge, including mentions the feed lacks.
+            if known[c.id.as_str()] < c.mentions {
                 continue;
             }
             let last = latest.entry(c.id.clone()).or_insert_with(|| c.seen.clone());
@@ -902,8 +909,21 @@ mod tests {
         hit.message.id = "902".into();
         let (ids, targets) = s.mention_targets();
         assert!(ids.contains(&"902".to_string()));
-        assert!(!targets.contains_key("106"));
+        assert_eq!(targets["106"], "902", "ordinary chat after the mention");
         assert_eq!(targets["100"], "904");
+
+        if let crate::session::Session::SignedIn {
+            link: crate::session::Link::Live(places),
+            ..
+        } = &mut s.session
+        {
+            places.communities[0].channels[3].mentions = 2;
+        }
+        let (_, targets) = s.mention_targets();
+        assert!(
+            !targets.contains_key("106"),
+            "a newer mention the feed lacks"
+        );
     }
 
     #[test]
