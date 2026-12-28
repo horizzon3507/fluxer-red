@@ -207,7 +207,11 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
         );
     }
     let header = row()
-        .fill(k.c.page)
+        .fill(if k.dark {
+            k.c.page
+        } else {
+            rune::Color::srgb(0xebecef)
+        })
         .w_full()
         .h(60.)
         .px(16.)

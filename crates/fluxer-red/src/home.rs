@@ -216,16 +216,17 @@ pub fn view(
         && width >= 800.
         && let Some(ch) = channel.filter(|ch| !ch.topic.is_empty())
     {
-        heading = heading.child(
-            text(ch.topic.replace(['\r', '\n'], " "))
-                .key("topic")
-                .pl(4.)
-                .min_w(0.)
-                .max_w(width - 600.)
-                .font(k.ty.ui_compact)
-                .color(k.c.text_muted)
-                .truncate(),
-        );
+        heading = heading
+            .child(row().w(4.).h(4.).radius(2.).fill(k.c.layer_03))
+            .child(
+                text(ch.topic.replace(['\r', '\n'], " "))
+                    .key("topic")
+                    .min_w(0.)
+                    .max_w(width - 600.)
+                    .font(k.ty.ui_compact)
+                    .color(k.c.text_muted)
+                    .truncate(),
+            );
     }
     let mut toolbar = Toolbar::new().label(title.clone()).leading(heading);
     let mut trailing = Vec::new();
@@ -544,16 +545,20 @@ fn channel_icon(kind: u64) -> &'static rune::Icon {
 }
 
 fn shortcut_keycaps(k: &Kit) -> El {
+    let fill = if k.dark {
+        k.c.layer_02
+    } else {
+        rune::Color::srgb(0x2c2e33)
+    };
     let keycap = |label: &'static str| {
         row()
             .h(20.)
             .min_w(20.)
             .px(5.)
             .radius(4.)
-            .fill(k.c.layer_02)
-            .border(1., k.c.border_base)
+            .fill(fill)
             .center()
-            .child(text(label).font(k.ty.small_medium).color(k.c.text_muted))
+            .child(text(label).font(k.ty.small_medium).color(k.c.white))
     };
     let modifier = if cfg!(target_os = "macos") {
         "⌘"
@@ -655,12 +660,12 @@ fn channels(
             .header(if community.is_none() {
                 row()
                     .key("place")
-                    .h(48.)
+                    .h(header_height)
                     .w_full()
                     .px(8.)
                     .items_center()
                     .gap(8.)
-                    .radius(6.)
+                    .border_sides([0., 0., 1., 0.], k.c.border_muted)
                     .label("Navegação rápida")
                     .role("button")
                     .focusable(true)
@@ -671,8 +676,8 @@ fn channels(
                     })
                     .child(
                         text("Navegação rápida")
-                            .font(k.ty.ui_medium)
-                            .color(k.c.text_base)
+                            .font(k.ty.ui_compact)
+                            .color(k.c.text_muted)
                             .grow(1.)
                             .min_w(0.)
                             .truncate(),
@@ -706,21 +711,23 @@ fn channels(
             });
         if community.is_none() {
             side = side.child(row().key("friends-inset").h(8.));
-            let friends_icon = if friends_open {
-                col()
-                    .size(30., 30.)
-                    .radius(15.)
-                    .fill(rune::Color::srgb(0x413cdd))
-                    .shrink_by(0.)
-                    .center()
-                    .child(rune::icon(&glyphs::USERS, 18.).color(k.c.white))
-            } else {
-                col()
-                    .size(30., 30.)
-                    .shrink_by(0.)
-                    .center()
-                    .child(rune::icon(&glyphs::USERS, 22.).color(k.c.icon_base))
-            };
+            let friends_icon = col()
+                .size(32., 32.)
+                .radius(16.)
+                .fill(if friends_open {
+                    rune::Color::srgb(0x413cdd)
+                } else {
+                    k.c.layer_02
+                })
+                .shrink_by(0.)
+                .center()
+                .child(
+                    rune::icon(&glyphs::USERS_THREE, 18.).color(if friends_open {
+                        k.c.white
+                    } else {
+                        k.c.icon_base
+                    }),
+                );
             let mut friends = SidebarRow::new("Amigos")
                 .avatar(friends_icon)
                 .height(40.)
