@@ -170,34 +170,34 @@ impl State {
     }
 
     fn mention_targets(&self) -> (Vec<String>, HashMap<String, String>) {
-        let mut unread: Vec<(&SearchHit, &Channel)> = Vec::new();
+        let mut unread: Vec<(&SearchHit, &Channel, bool)> = Vec::new();
         let mut ids = Vec::new();
         for h in &self.favorites.feed.hits {
             ids.push(h.message.id.clone());
-            let Some((_, c)) = self
+            let Some((community, c)) = self
                 .directory()
                 .and_then(|d| chat::find_channel(d, &h.channel_id))
             else {
                 continue;
             };
             if compare(&h.message.id, &c.seen).is_gt() {
-                unread.push((h, c));
+                unread.push((h, c, community.is_some()));
             }
         }
         let mut known: HashMap<&str, u64> = HashMap::new();
-        for (_, c) in &unread {
+        for (_, c, _) in &unread {
             *known.entry(&c.id).or_default() += 1;
         }
         let filters = &self.favorites.feed.filters;
         let filtered = filters.exclude_everyone || filters.exclude_roles;
         let mut latest: HashMap<String, String> = HashMap::new();
-        for (h, c) in unread {
+        for (h, c, community) in unread {
             // A channel ACK clears every badge, including mentions the feed lacks.
-            // Filters and muted @everyone make the counts disagree, so only a mention
-            // at the channel's end is safe then.
+            // Community filters and muted @everyone make the counts disagree, so only
+            // a mention at the channel's end is safe then.
             let known = known[c.id.as_str()];
             let later = c.last.is_empty() || compare(&h.message.id, &c.last).is_lt();
-            if known < c.mentions || ((filtered || known > c.mentions) && later) {
+            if known < c.mentions || (((filtered && community) || known > c.mentions) && later) {
                 continue;
             }
             let last = latest.entry(c.id.clone()).or_insert_with(|| c.seen.clone());
@@ -944,6 +944,26 @@ mod tests {
             !targets.contains_key("106"),
             "a filtered mention may be newer"
         );
+
+        let dm = if let crate::session::Session::SignedIn {
+            link: crate::session::Link::Live(places),
+            ..
+        } = &mut s.session
+        {
+            let dm = &mut places.direct[0];
+            dm.mentions = 1;
+            dm.seen = "1".into();
+            dm.last = "905".into();
+            dm.id.clone()
+        } else {
+            unreachable!()
+        };
+        s.favorites.feed.hits.push(SearchHit {
+            channel_id: dm.clone(),
+            message: chat::sample("904", "Oi"),
+        });
+        let (_, targets) = s.mention_targets();
+        assert_eq!(targets[&dm], "904", "direct messages have no role pings");
     }
 
     #[test]
