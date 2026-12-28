@@ -408,9 +408,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
-    if key.is_command('k') && s.directory().is_some() && s.settings.open.is_none() {
+    if key.is_command('k')
+        && s.directory().is_some()
+        && s.settings.open.is_none()
+        && s.social.invite.is_none()
+        && s.social.share.is_none()
+    {
         s.favorites.close();
-        s.social.quick = Some(Default::default());
+        s.social.quick.get_or_insert_default();
         tx.focus_when_shown("quick-search", true);
         return true;
     }
