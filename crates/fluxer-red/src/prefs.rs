@@ -90,6 +90,43 @@ pub struct Prefs {
     pub hide_favorites: bool,
     /// Whether notifications have the text of the message.
     pub preview: bool,
+    /// Space in points between groups in the comfortable display, from the same stops as Fluxer.
+    pub group_spacing_cozy: u8,
+    /// Space in points between groups in the dense display, from the same stops as Fluxer.
+    pub group_spacing_compact: u8,
+    /// Whether dense messages show small avatars. They are hidden otherwise.
+    pub show_compact_avatars: bool,
+    /// Application zoom as a percentage.
+    pub zoom: u16,
+    /// Whether the interface uses the operating system's font instead of Fluxer Sans.
+    pub system_font: bool,
+}
+
+impl Prefs {
+    pub const SPACING_STOPS: [u8; 5] = [0, 4, 8, 16, 24];
+    pub const ZOOM_MIN: u16 = 50;
+    pub const ZOOM_MAX: u16 = 200;
+
+    pub fn group_spacing(&self, density: Density) -> u8 {
+        let value = match density {
+            Density::Cozy => self.group_spacing_cozy,
+            Density::Compact => self.group_spacing_compact,
+        };
+        value.min(*Self::SPACING_STOPS.iter().max().unwrap())
+    }
+
+    fn normalize(&mut self) {
+        self.zoom = self.zoom.clamp(Self::ZOOM_MIN, Self::ZOOM_MAX);
+        for value in [
+            &mut self.group_spacing_cozy,
+            &mut self.group_spacing_compact,
+        ] {
+            *value = Self::SPACING_STOPS
+                .into_iter()
+                .min_by_key(|stop| stop.abs_diff(*value))
+                .unwrap();
+        }
+    }
 }
 
 impl Default for Prefs {
@@ -102,6 +139,11 @@ impl Default for Prefs {
             notify: true,
             hide_favorites: false,
             preview: true,
+            group_spacing_cozy: 16,
+            group_spacing_compact: 0,
+            show_compact_avatars: false,
+            zoom: 100,
+            system_font: false,
         }
     }
 }
@@ -151,6 +193,8 @@ impl Store {
                 Prefs::default()
             }
         };
+        let mut now = now;
+        now.normalize();
         Self {
             now,
             file: Some(file),
@@ -220,6 +264,11 @@ mod tests {
             p.density = Density::Compact;
             p.notify = false;
             p.preview = false;
+            p.group_spacing_cozy = 8;
+            p.group_spacing_compact = 4;
+            p.show_compact_avatars = true;
+            p.zoom = 125;
+            p.system_font = true;
         });
         assert!(!store.unsaved);
         assert_eq!(Store::at(&dir).now, store.now);
@@ -231,9 +280,15 @@ mod tests {
         let dir = temporary("prefs-bad");
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("settings.json");
-        fs::write(&file, r#"{"theme":"sepia","font":"huge","new":1}"#).unwrap();
+        fs::write(
+            &file,
+            r#"{"theme":"sepia","font":"huge","zoom":300,"group_spacing_cozy":7,"new":1}"#,
+        )
+        .unwrap();
         let expected = Prefs {
             font: FontSize::Huge,
+            zoom: 200,
+            group_spacing_cozy: 8,
             ..Prefs::default()
         };
         assert_eq!(Store::at(&dir).now, expected);

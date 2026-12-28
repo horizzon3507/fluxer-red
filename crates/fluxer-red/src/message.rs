@@ -178,13 +178,18 @@ fn build(
         );
     }
 
-    // The room between messages, and between the parts of one.
-    let (above, inside) = match (s.prefs.now.density, goes_on) {
-        (Density::Cozy, false) => (24.0, 1.0),
+    // The room between message groups, and between the parts of one.
+    let density = s.prefs.now.density;
+    let group_spacing = f32::from(s.group_spacing(density));
+    let (above, inside) = match (density, goes_on) {
+        (Density::Cozy, false) => (group_spacing, 1.0),
         (Density::Cozy, true) => (6.0, 1.0),
-        (Density::Compact, false) => (6.0, 1.0),
+        (Density::Compact, false) => (group_spacing, 1.0),
         (Density::Compact, true) => (0.0, 1.0),
     };
+    let compact = density == Density::Compact;
+    let hide_avatar = compact && !s.prefs.now.show_compact_avatars;
+    let face = if compact { 16.0 } else { FACE };
     let mut words = col().grow(1.0).min_w(0.0).gap(inside);
     if let Some(reply) = &message.reply {
         words = words.child(answered(reply, k));
@@ -281,28 +286,33 @@ fn build(
                 .color(k.c.text_muted),
         );
     }
-    let side = if goes_on {
-        el().w(FACE).shrink_by(0.0)
-    } else {
+    let width = if hide_avatar { 0.0 } else { face };
+    let mut side = row()
+        .key(format!("author-side-{}", message.id))
+        .w(width)
+        .shrink_by(0.0);
+    if !hide_avatar && !goes_on {
         let face_seed = author_seed;
-        row()
-            .key(format!("profile-author-{}", message.id))
-            .size(FACE, FACE)
-            .role("button")
-            .label(format!("Perfil de {author}"))
-            .focusable(true)
-            .focus_ring(2., 2., k.c.border_focus)
-            .shrink_by(0.)
-            .child(avatars::face(s, author_asset, author, FACE, k))
-            .on_secondary_press({
-                let person = face_seed.clone();
-                move |s: &mut State, _, _| s.profile_menu(person.clone())
-            })
-            .on_press(move |s: &mut State, _: &mut Tx| s.open_profile(face_seed.clone()))
-    };
+        side = side.child(
+            row()
+                .key(format!("profile-author-{}", message.id))
+                .size(face, face)
+                .role("button")
+                .label(format!("Perfil de {author}"))
+                .focusable(true)
+                .focus_ring(2., 2., k.c.border_focus)
+                .shrink_by(0.)
+                .child(avatars::face(s, author_asset, author, face, k))
+                .on_secondary_press({
+                    let person = face_seed.clone();
+                    move |s: &mut State, _, _| s.profile_menu(person.clone())
+                })
+                .on_press(move |s: &mut State, _: &mut Tx| s.open_profile(face_seed.clone())),
+        );
+    }
     let mut line = row()
         .w_full()
-        .gap(12.0)
+        .gap(if hide_avatar { 0.0 } else { 12.0 })
         .px(16.0)
         .pt(above)
         .pb(if crate::chat::is_highlighted(s, &message.id) {

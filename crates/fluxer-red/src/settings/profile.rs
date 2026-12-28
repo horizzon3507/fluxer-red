@@ -397,9 +397,13 @@ pub fn shortcut(s: &State, active: bool, k: &Kit) -> El {
 
 pub fn message_preview(s: &State, k: &Kit) -> El {
     let now = Timestamp::now();
-    let compact = s.prefs.now.density == crate::prefs::Density::Compact;
+    let density = s.prefs.now.density;
+    let compact = density == crate::prefs::Density::Compact;
+    let hide_avatar = compact && !s.prefs.now.show_compact_avatars;
+    let face_size = if compact { 16. } else { 40. };
     let group = |when: Timestamp, lines: &[&str]| {
-        let (face, name) = identity(s, 40., k);
+        let (face, name) = identity(s, face_size, k);
+        let face = if hide_avatar { rune::el().w(0.) } else { face };
         let time = when.to_zoned_datetime(s.zone.clone());
         let mut messages = col()
             .min_w(0.)
@@ -435,7 +439,7 @@ pub fn message_preview(s: &State, k: &Kit) -> El {
         row()
             .w_full()
             .shrink_by(0.)
-            .gap(12.)
+            .gap(if hide_avatar { 0. } else { 12. })
             .items_start()
             .child(face)
             .child(messages)
@@ -446,7 +450,7 @@ pub fn message_preview(s: &State, k: &Kit) -> El {
         .h(176.)
         .px(20.)
         .pt(8.)
-        .gap(20.)
+        .gap(f32::from(s.group_spacing(density)))
         .radius(6.)
         .clip_rounded(6.)
         .border(1., k.c.border_base)

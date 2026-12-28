@@ -7,7 +7,7 @@ use rune::{
     Color, Cx, El, Icon, KeyEvent, ScrollSpec, TextEdit, TextStyle, Tx, col, icon, row, text,
 };
 use rune_kit::{
-    IconButton, IconButtonVariant, Kit, SegmentedControl, TextInput,
+    IconButton, IconButtonVariant, Kit, SegmentedControl, Slider, TextInput,
     headless::{Dialog, Switch},
 };
 
@@ -64,6 +64,8 @@ pub struct Settings {
     pub open: Option<Tab>,
     search: TextEdit,
     form: profile::Form,
+    zoom: Option<u16>,
+    group_spacing: Option<u8>,
 }
 
 impl State {
@@ -100,6 +102,22 @@ impl State {
         if !self.prefs.now.notify {
             self.alerts.clear_notices();
         }
+    }
+
+    /// Zoom while its slider moves, before the choice is written.
+    pub fn zoom_factor(&self) -> f32 {
+        let zoom = self.settings.zoom.unwrap_or(self.prefs.now.zoom);
+        zoom.clamp(Prefs::ZOOM_MIN, Prefs::ZOOM_MAX) as f32 / 100.0
+    }
+
+    /// Group spacing while its slider moves, before the choice is written.
+    pub fn group_spacing(&self, density: Density) -> u8 {
+        if density == self.prefs.now.density
+            && let Some(value) = self.settings.group_spacing
+        {
+            return value;
+        }
+        self.prefs.now.group_spacing(density)
     }
 }
 
@@ -363,7 +381,7 @@ fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
         (
             "Configurações do aplicativo",
             [
-                (Tab::Look, "tamanho da fonte do chat modo de exibição de mensagens espaço tema confortável denso"),
+                (Tab::Look, "tamanho da fonte do chat modo de exibição de mensagens espaçamento entre grupos zoom fonte do sistema ocultar avatares tema confortável denso"),
                 (Tab::Themes, "tema base escuro claro sistema"),
                 (
                     Tab::Notices,
@@ -572,6 +590,24 @@ fn look(s: &State, k: &Kit) -> El {
             ),
         )
         .child(divider(k))
+        .child(heading("Nível de zoom do app", k))
+        .child(slider_value(
+            "zoom-value",
+            zoom_slider(s.settings.zoom.unwrap_or(prefs.zoom), k),
+            format!("{}%", s.settings.zoom.unwrap_or(prefs.zoom)),
+            k,
+        ))
+        .child(divider(k))
+        .child(heading("Fonte do app", k))
+        .child(switch(
+            "system-font",
+            "Usar fonte do sistema",
+            "Usa a fonte da interface do seu dispositivo em vez da Fluxer Sans.",
+            prefs.system_font,
+            |s, tx| s.change_prefs(|p| p.system_font ^= true, tx),
+            k,
+        ))
+        .child(divider(k))
         .child(heading("Mensagens", k))
         .child(field(
             "Tamanho da fonte do chat",
@@ -592,6 +628,16 @@ fn look(s: &State, k: &Kit) -> El {
             k,
         ))
         .child(field(
+            "Espaçamento entre grupos de mensagens",
+            slider_value(
+                "spacing-value",
+                spacing_slider(s, k),
+                format!("{}px", s.group_spacing(prefs.density)),
+                k,
+            ),
+            k,
+        ))
+        .child(field(
             "Modo de exibição de mensagens",
             choice(
                 "density",
@@ -607,6 +653,18 @@ fn look(s: &State, k: &Kit) -> El {
             ),
             k,
         ))
+        .children(if prefs.density == Density::Compact {
+            vec![switch(
+                "hide-avatars",
+                "Ocultar avatares de usuários",
+                "",
+                !prefs.show_compact_avatars,
+                |s, tx| s.change_prefs(|p| p.show_compact_avatars ^= true, tx),
+                k,
+            )]
+        } else {
+            Vec::new()
+        })
         .child(switch(
             "show-send-button",
             "Mostrar botão de envio",
@@ -615,6 +673,80 @@ fn look(s: &State, k: &Kit) -> El {
             |s, tx| s.change_prefs(|p| p.show_send_button ^= true, tx),
             k,
         ))
+}
+
+fn slider_value(key: &str, control: El, value: String, k: &Kit) -> El {
+    row()
+        .w_full()
+        .items_center()
+        .gap(12.)
+        .child(control.grow(1.))
+        .child(
+            text(value)
+                .key(key)
+                .font(k.ty.small_medium)
+                .color(k.c.text_muted)
+                .w(44.)
+                .shrink_by(0.),
+        )
+}
+
+fn spacing_slider(s: &State, k: &Kit) -> El {
+    let prefs = s.prefs.now;
+    let compact = prefs.density == Density::Compact;
+    let spacing = s.group_spacing(prefs.density);
+    let index = Prefs::SPACING_STOPS
+        .iter()
+        .position(|stop| *stop == spacing)
+        .unwrap_or(0) as f32;
+    Slider::new("group-spacing", index)
+        .range(0.0..=(Prefs::SPACING_STOPS.len() - 1) as f32)
+        .step(1.0)
+        .keyboard_step(1.0)
+        .label("Espaçamento entre grupos de mensagens")
+        .hide_label()
+        .value_text(format!("{spacing} pixels"))
+        .fill()
+        .on_change_tx(move |s: &mut State, value, done, tx: &mut Tx| {
+            let value = Prefs::SPACING_STOPS[value.round() as usize];
+            if done {
+                s.settings.group_spacing = None;
+                s.change_prefs(
+                    |p| {
+                        if compact {
+                            p.group_spacing_compact = value;
+                        } else {
+                            p.group_spacing_cozy = value;
+                        }
+                    },
+                    tx,
+                );
+            } else {
+                s.settings.group_spacing = Some(value);
+            }
+        })
+        .build(k)
+}
+
+fn zoom_slider(zoom: u16, k: &Kit) -> El {
+    Slider::new("app-zoom", zoom as f32)
+        .range(Prefs::ZOOM_MIN as f32..=Prefs::ZOOM_MAX as f32)
+        .step(1.0)
+        .keyboard_step(10.0)
+        .label("Nível de zoom do app")
+        .hide_label()
+        .value_text(format!("{zoom} por cento"))
+        .fill()
+        .on_change_tx(|s: &mut State, value, done, tx: &mut Tx| {
+            let value = value.round() as u16;
+            if done {
+                s.settings.zoom = None;
+                s.change_prefs(|p| p.zoom = value, tx);
+            } else {
+                s.settings.zoom = Some(value);
+            }
+        })
+        .build(k)
 }
 
 fn notices(s: &State, k: &Kit) -> El {
@@ -672,6 +804,19 @@ fn switch(
         .shrink_by(0.)
         .fill(color)
         .child(knob);
+    let mut words = col().grow(1.0).min_w(0.0).gap(4.0).child(
+        text(name.to_owned())
+            .font(TextStyle {
+                weight: 500.,
+                ..k.ty.ui
+            })
+            .color(k.c.text_base)
+            .w_full()
+            .wrap(),
+    );
+    if !about.is_empty() {
+        words = words.child(hint(about, k).color(k.c.text_muted));
+    }
     let control = row()
         .key(key)
         .py(4.)
@@ -679,24 +824,7 @@ fn switch(
         .w_full()
         .items_center()
         .gap(16.0)
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(4.0)
-                .child(
-                    text(name.to_owned())
-                        .font(TextStyle {
-                            weight: 500.,
-                            ..k.ty.ui
-                        })
-                        .color(k.c.text_base)
-                        .w_full()
-                        .wrap(),
-                )
-                .child(hint(about, k).color(k.c.text_muted))
-                .a11y_hidden(),
-        )
+        .child(words.a11y_hidden())
         .child(track.a11y_hidden());
     Switch::new(on, control)
         .label(name)
