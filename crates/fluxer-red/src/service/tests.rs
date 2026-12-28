@@ -469,6 +469,7 @@ fn what_is_written_shows_in_the_open_channel_without_a_live_connection() {
         nonce: "a".into(),
         text: "Oi".into(),
         reply: None,
+        reply_mention: true,
         files: vec![],
     };
     let write = Write::Send(draft, Transfer::default());
@@ -756,6 +757,7 @@ fn invite_delivery_creates_a_dm_and_reports_the_recipient() {
             text: url,
             files: vec![],
             reply: None,
+            reply_mention: true,
         },
     );
     let (done, quit) = channel();

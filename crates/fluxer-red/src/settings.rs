@@ -63,7 +63,7 @@ impl Tab {
 pub struct Settings {
     pub open: Option<Tab>,
     search: TextEdit,
-    form: profile::Form,
+    pub(crate) form: profile::Form,
     zoom: Option<u16>,
     group_spacing: Option<u8>,
 }
@@ -94,6 +94,14 @@ impl State {
         self.dismiss_settings();
         // What came behind the window is seen only now.
         self.mark_read();
+    }
+
+    /// How replies to the account's messages mention it, kept by the server for every client.
+    pub fn pick_mention(&mut self, flags: u64) {
+        if self.own.as_ref().is_some_and(|own| own.mention == flags) {
+            return;
+        }
+        self.change(fluxer_red_net::Change::Mention(flags));
     }
 
     pub fn change_prefs(&mut self, change: impl FnOnce(&mut Prefs), tx: &mut Tx) {
@@ -748,6 +756,36 @@ fn zoom_slider(zoom: u16, k: &Kit) -> El {
         .build(k)
 }
 
+/// The mention preferences of the official client: how replies to the account's messages mention
+/// it. 1 and 2 ask the other client to warn before changing the choice; 5 and 6 don't.
+const MENTION_PREFS: [(u64, &str, &str); 5] = [
+    (
+        0,
+        "Sem preferência",
+        "Quem responde escolhe se vai @mencionar você.",
+    ),
+    (
+        5,
+        "Preferir @menção",
+        "As respostas @mencionam você por padrão. Outras pessoas podem desativar sem aviso.",
+    ),
+    (
+        1,
+        "Preferir @menção, com aviso",
+        "As respostas @mencionam você por padrão. Outras pessoas veem um cadeado no botão @ e precisam confirmar antes de desativar a menção.",
+    ),
+    (
+        6,
+        "Preferir não ser @mencionado",
+        "As respostas não @mencionam você por padrão. Outras pessoas podem ativar sem aviso.",
+    ),
+    (
+        2,
+        "Preferir não ser @mencionado, com aviso",
+        "As respostas não @mencionam você por padrão. Outras pessoas veem um cadeado no botão @ e precisam confirmar antes de ativar a menção.",
+    ),
+];
+
 fn notices(s: &State, k: &Kit) -> El {
     let prefs = s.prefs.now;
     let mut page = col().w_full().gap(20.0).child(switch(
@@ -759,20 +797,57 @@ fn notices(s: &State, k: &Kit) -> El {
         k,
     ));
     if prefs.notify {
-        page = page.child(switch(
-            "preview",
-            "Prévia da mensagem",
-            "Mostrar o conteúdo das mensagens nas notificações do computador.",
-            prefs.preview,
-            |s, tx| s.change_prefs(|p| p.preview ^= true, tx),
-            k,
-        ));
+        page = page
+            .child(switch(
+                "preview",
+                "Prévia da mensagem",
+                "Mostrar o conteúdo das mensagens nas notificações do computador.",
+                prefs.preview,
+                |s, tx| s.change_prefs(|p| p.preview ^= true, tx),
+                k,
+            ))
+            .child(switch(
+                "sound",
+                "Som das notificações",
+                "As notificações do computador tocam o som do sistema.",
+                prefs.sound,
+                |s, tx| s.change_prefs(|p| p.sound ^= true, tx),
+                k,
+            ));
+    }
+    page = page.child(switch(
+        "badge",
+        "Ativar indicador de mensagens não lidas",
+        "O ícone do app no dock ou na barra de tarefas conta as menções não lidas.",
+        prefs.badge,
+        |s, tx| s.change_prefs(|p| p.badge ^= true, tx),
+        k,
+    ));
+    let now = s.own.as_ref().map_or(0, |own| own.mention);
+    let mut radios = rune_kit::RadioGroup::new()
+        .key("mention-prefs")
+        .label("Preferência de menção")
+        .hide_label();
+    for (flags, name, about) in MENTION_PREFS {
+        radios = radios.item(
+            rune_kit::RadioItem::new(name, flags == now)
+                .key(format!("mention-pref-{flags}"))
+                .description(about)
+                .on_select(move |s: &mut State| s.pick_mention(flags)),
+        );
     }
     col()
         .w_full()
         .gap(16.)
         .child(heading("Geral", k))
         .child(page)
+        .child(divider(k))
+        .child(heading("Preferência de menção", k))
+        .child(hint(
+            "Decida se as respostas @mencionam você por padrão.",
+            k,
+        ))
+        .child(radios.build(k))
 }
 
 fn switch(

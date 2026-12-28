@@ -768,5 +768,6 @@ pub fn sample() -> Own {
             },
         )]
         .into(),
+        mention: 0,
     }
 }

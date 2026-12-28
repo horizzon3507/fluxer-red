@@ -61,7 +61,7 @@ fn the_next_change_waits_for_the_last_one() {
     let mut rt = community();
     press(&mut rt, "level-2");
     assert!(
-        matches!(sent(&rt), [Change::Volume { community, volume }]
+        matches!(sent(&rt), [Change::Volume { community, volume, .. }]
             if community == "10" && volume.level == 1 && !volume.muted),
         "{:?}",
         sent(&rt)
@@ -123,8 +123,10 @@ fn direct_messages_can_be_muted() {
     });
     settle(&mut rt);
     assert!(rt.find("nick").is_none());
-    assert!(matches!(sent(&rt), [Change::Volume { community, volume }]
-            if community.is_empty() && volume.muted && volume.until.is_empty()));
+    assert!(
+        matches!(sent(&rt), [Change::Volume { community, volume, .. }]
+            if community.is_empty() && volume.muted && volume.until.is_empty())
+    );
 }
 
 #[test]
@@ -153,4 +155,85 @@ fn nothing_changes_while_the_connection_is_down() {
     press(&mut rt, "level-2");
     rt.update(|s, _| s.mute(FOREVER));
     assert!(sent(&rt).is_empty());
+}
+
+#[test]
+fn suppressing_everyone_and_roles_keeps_the_rest() {
+    let mut rt = community();
+    press(&mut rt, "suppress-everyone");
+    assert!(
+        matches!(sent(&rt), [Change::Volume { community, no_everyone, no_roles, volume, .. }]
+            if community == "10" && *no_everyone && !no_roles && volume.level == Volume::INHERIT),
+        "{:?}",
+        sent(&rt)
+    );
+    let first = sent(&rt)[0].clone();
+    rt.update(|s, _| {
+        s.on_changed(&first, Ok(()));
+        let mut own = profile::sample();
+        let rules = own.rules.get_mut("10").unwrap();
+        rules.version = 2;
+        rules.no_everyone = true;
+        s.on_own(own);
+    });
+    settle(&mut rt);
+    press(&mut rt, "suppress-roles");
+    assert!(
+        matches!(sent(&rt), [Change::Volume { no_everyone, no_roles, .. }]
+            if *no_everyone && *no_roles),
+        "{:?}",
+        sent(&rt)
+    );
+}
+
+#[test]
+fn the_unread_badges_level_is_sent() {
+    let mut rt = community();
+    press(&mut rt, "badges-2");
+    assert!(
+        matches!(sent(&rt), [Change::Volume { volume, .. }] if volume.badges == 1),
+        "{:?}",
+        sent(&rt)
+    );
+}
+
+#[test]
+fn a_channel_badges_level_goes_in_its_override() {
+    let mut rt = community();
+    rt.update(|s, _| {
+        s.settings.form.loudness.channel = Some("102".into());
+    });
+    settle(&mut rt);
+    press(&mut rt, "badges-2");
+    assert!(
+        matches!(sent(&rt), [Change::Channels { channels, .. }] if channels["102"].badges == 1),
+        "{:?}",
+        sent(&rt)
+    );
+}
+
+#[test]
+fn removing_an_override_sends_the_channels_without_it() {
+    let mut rt = community();
+    rt.update(|s, _| {
+        s.settings.form.loudness.channel = Some("100".into());
+    });
+    settle(&mut rt);
+    assert!(rt.find("drop-override").is_some());
+    press(&mut rt, "drop-override");
+    assert!(
+        matches!(sent(&rt), [Change::Channels { channels, .. }] if !channels.contains_key("100")),
+        "{:?}",
+        sent(&rt)
+    );
+}
+
+#[test]
+fn a_channel_without_an_override_has_nothing_to_remove() {
+    let mut rt = community();
+    rt.update(|s, _| {
+        s.settings.form.loudness.channel = Some("102".into());
+    });
+    settle(&mut rt);
+    assert!(rt.find("drop-override").is_none());
 }

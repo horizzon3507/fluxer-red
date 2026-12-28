@@ -23,11 +23,17 @@ pub enum Change {
         community: String,
         nick: String,
     },
-    /// How loud a community is, or direct messages with an empty ID.
+    /// How loud a community is, or direct messages with an empty ID. The two `no` fields are
+    /// whether `@everyone`/`@here` and role mentions count as mentions of the account there.
     Volume {
         community: String,
         volume: Volume,
+        no_everyone: bool,
+        no_roles: bool,
     },
+    /// How the account wants replies to mention it: 0 for no preference, 1 or 5 for mention, 2 or 6
+    /// for no mention. 1 and 2 ask the other client to warn before changing it.
+    Mention(u64),
     /// The same for its channels. The server forgets the ones that aren't here.
     Channels {
         community: String,
@@ -60,14 +66,23 @@ impl Instance {
                 format!("/guilds/{community}/members/@me"),
                 json!({ "nick": filled(nick) }),
             ),
-            Change::Volume { community, volume } => (
+            Change::Volume {
+                community,
+                volume,
+                no_everyone,
+                no_roles,
+            } => (
                 rules_path(community),
                 json!({
                     "message_notifications": volume.level,
                     "muted": volume.muted,
                     "mute_config": mute(volume),
+                    "unread_badges": (volume.badges != Volume::INHERIT).then_some(volume.badges),
+                    "suppress_everyone": no_everyone,
+                    "suppress_roles": no_roles,
                 }),
             ),
+            Change::Mention(flags) => ("/users/@me".to_owned(), json!({ "mention_flags": flags })),
             Change::Channels {
                 community,
                 channels,

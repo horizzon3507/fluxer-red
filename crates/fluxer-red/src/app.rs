@@ -54,6 +54,10 @@ pub struct State {
     seq: Seq,
     /// Not there in tests and headless runs, which never use the network.
     pub service: Option<Service>,
+    /// The window the count of unread mentions shows on, in the dock or the taskbar.
+    pub window: Option<rune::WindowHandle>,
+    /// The count showing there now, so it is set only when it changes.
+    pub(crate) badged: Option<u64>,
 }
 
 impl State {
@@ -82,6 +86,8 @@ impl State {
             copied: CopyButtonState::new(),
             seq: Seq::new(),
             service: None,
+            window: None,
+            badged: None,
         }
     }
 
@@ -460,6 +466,7 @@ pub fn spec() -> AppSpec<State> {
         min_size: Some((360.0, 480.0)),
         on_key: Some(on_key),
         poll: Some(|s, clock, _| {
+            s.sync_badge();
             let typing = s.poll_typing(clock);
             let people = s.people.poll(clock);
             let highlight = s.poll_highlight(clock);
@@ -739,11 +746,13 @@ pub fn spec() -> AppSpec<State> {
                             id: "1".into(),
                             name: "Marina".into(),
                             avatar: "ava-marina".into(),
+                            mention: 0,
                         },
                         Person {
                             id: "2".into(),
                             name: "Bia".into(),
                             avatar: "ava-bia".into(),
+                            mention: 0,
                         },
                     ],
                 );
@@ -774,6 +783,7 @@ pub fn spec() -> AppSpec<State> {
             ("settings-notices", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
+                s.on_own(settings::profile::sample());
                 s.settings.open = Some(Tab::Notices);
             }),
             ("settings-profile", |s| {
@@ -787,6 +797,24 @@ pub fn spec() -> AppSpec<State> {
                 s.chat = Some(sample_chat(chat::samples()));
                 s.on_own(settings::profile::sample());
                 s.open_tab(Tab::Community);
+            }),
+            ("settings-community-override", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                s.on_own(settings::profile::sample());
+                s.open_tab(Tab::Community);
+                s.settings.form.loudness.channel = Some("100".into());
+            }),
+            ("chat-answer", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                let compose = s.compose().unwrap();
+                compose.answer = Some(crate::compose::Answer {
+                    id: "3".into(),
+                    name: "Bia".into(),
+                    mention: Some(true),
+                });
+                compose.text = rune::TextEdit::new("Valeu!");
             }),
             ("chat-compact", |s| {
                 in_channel(s);
@@ -934,6 +962,7 @@ fn directory() -> Directory {
                 id: (*uid).into(),
                 name: (*name).into(),
                 avatar: (*avatar).into(),
+                mention: 0,
             })
             .collect(),
         ..channel(id, kind, "", "")
@@ -1026,6 +1055,7 @@ fn directory() -> Directory {
                     id: "2".into(),
                     name: "Bia".into(),
                     avatar: "ava-bia".into(),
+                    mention: 0,
                 },
             },
             Relationship {
@@ -1036,6 +1066,7 @@ fn directory() -> Directory {
                     id: "3".into(),
                     name: "caio".into(),
                     avatar: String::new(),
+                    mention: 0,
                 },
             },
             Relationship {
@@ -1046,6 +1077,7 @@ fn directory() -> Directory {
                     id: "4".into(),
                     name: "Davi".into(),
                     avatar: String::new(),
+                    mention: 0,
                 },
             },
         ],

@@ -296,6 +296,7 @@ pub fn sample_inbox(s: &mut State, mentions: bool, empty: bool) {
             id: "1".into(),
             name: "Marina".into(),
             avatar: String::new(),
+            mention: 0,
         });
         message.blocks[0].runs.push(fluxer_red_net::Run {
             text: String::new(),

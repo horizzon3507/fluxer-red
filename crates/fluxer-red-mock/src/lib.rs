@@ -499,7 +499,7 @@ fn api(
 }
 
 fn user() -> Value {
-    json!({ "id": "1", "username": "marina", "global_name": "Marina", "avatar": "ava-marina" })
+    json!({ "id": "1", "username": "marina", "global_name": "Marina", "avatar": "ava-marina", "mention_reply_flags": 0 })
 }
 
 fn mock_user(id: &str) -> (u16, Value) {

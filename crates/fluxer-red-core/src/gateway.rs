@@ -122,6 +122,9 @@ pub struct Person {
     /// The avatar hash on the media CDN, or empty.
     #[serde(default)]
     pub avatar: String,
+    /// How the person wants replies to mention them, or 0 for no preference.
+    #[serde(default)]
+    pub mention: u64,
 }
 
 /// A relationship with another person: 1 friend, 2 blocked, 3 incoming request, 4 outgoing request.
@@ -219,12 +222,21 @@ pub struct Own {
     pub fixed: Vec<String>,
     /// How loud each place is, by community, with direct messages under an empty ID.
     pub rules: BTreeMap<String, Rules>,
+    /// How the account wants replies to mention it, or 0 for no preference.
+    #[serde(default)]
+    pub mention: u64,
 }
 
 /// The account's notification settings in a community, or for direct messages.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Rules {
     pub volume: Volume,
+    /// Whether `@everyone` and `@here` don't count as mentions of the account.
+    #[serde(default)]
+    pub no_everyone: bool,
+    /// Whether role mentions don't count as mentions of the account.
+    #[serde(default)]
+    pub no_roles: bool,
     /// Grows with each change.
     pub version: u64,
     /// By channel or category.

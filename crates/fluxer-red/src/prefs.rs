@@ -90,6 +90,10 @@ pub struct Prefs {
     pub hide_favorites: bool,
     /// Whether notifications have the text of the message.
     pub preview: bool,
+    /// Whether the icon in the dock or the taskbar counts what is unread.
+    pub badge: bool,
+    /// Whether notifications make a sound.
+    pub sound: bool,
     /// Space in points between groups in the comfortable display, from the same stops as Fluxer.
     pub group_spacing_cozy: u8,
     /// Space in points between groups in the dense display, from the same stops as Fluxer.
@@ -139,6 +143,8 @@ impl Default for Prefs {
             notify: true,
             hide_favorites: false,
             preview: true,
+            badge: true,
+            sound: true,
             group_spacing_cozy: 16,
             group_spacing_compact: 0,
             show_compact_avatars: false,
@@ -264,6 +270,8 @@ mod tests {
             p.density = Density::Compact;
             p.notify = false;
             p.preview = false;
+            p.badge = false;
+            p.sound = false;
             p.group_spacing_cozy = 8;
             p.group_spacing_compact = 4;
             p.show_compact_avatars = true;

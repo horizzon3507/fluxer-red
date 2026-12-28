@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use fluxer_red_net::{Change, Channel, Own, Rules, Volume};
 use jiff::{Timestamp, ToSpan};
-use rune::{El, Tx, col, icon};
+use rune::{El, Tx, col, icon, text};
 use rune_kit::{
     IconButton, IconButtonVariant, Kit, Select, SelectAppearance, SelectOption, SelectState,
 };
@@ -15,7 +15,7 @@ use crate::{
     session::{Link, Session},
 };
 
-use super::{Tab, choice, field, hint};
+use super::{Tab, choice, field, hint, switch};
 
 /// The ID of the option for the whole community. No channel has it.
 const WHOLE: &str = "whole";
@@ -36,10 +36,22 @@ const TIMES: [(i64, &str); 8] = [
 
 const LEVELS: [u64; 4] = [Volume::INHERIT, 0, 1, 2];
 
+/// The unread badge levels, in the order of the official client: the default first.
+const BADGE_LEVELS: [u64; 4] = [Volume::INHERIT, 0, 1, 2];
+
+fn badge_name(level: u64) -> &'static str {
+    match level {
+        0 => "Todas as mensagens",
+        1 => "Apenas menções",
+        2 => "Nada",
+        _ => "Padrão",
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Picker {
     /// The channel to change, or none for the whole community.
-    channel: Option<String>,
+    pub(crate) channel: Option<String>,
     channels: SelectState,
     mutes: SelectState,
     /// The place just changed and the version it had. The next change starts from the new version, or
@@ -137,7 +149,12 @@ impl State {
         }
         form.loudness.waiting = Some((community.clone(), rules.version));
         let change = match channel {
-            None => Change::Volume { community, volume },
+            None => Change::Volume {
+                community,
+                volume,
+                no_everyone: rules.no_everyone,
+                no_roles: rules.no_roles,
+            },
             Some(channel) => {
                 let mut channels = rules.channels;
                 channels.insert(channel, volume);
@@ -148,6 +165,66 @@ impl State {
             }
         };
         self.change(change);
+    }
+
+    /// Turns `@everyone`/`@here` or role mentions of the whole community on or off as mentions of
+    /// the account. Like the official client, these are only for a whole community.
+    fn suppress(&mut self, everyone: bool, roles: bool) {
+        let live = self.is_live();
+        let form = &mut self.settings.form;
+        let (Some(own), Some(community)) = (&self.own, form.place.clone()) else {
+            return;
+        };
+        if !live || form.loudness.waiting.is_some() {
+            return;
+        }
+        let rules = own.rules.get(&community).cloned().unwrap_or_default();
+        if rules.no_everyone == everyone && rules.no_roles == roles {
+            return;
+        }
+        form.loudness.waiting = Some((community.clone(), rules.version));
+        self.change(Change::Volume {
+            community,
+            volume: rules.volume,
+            no_everyone: everyone,
+            no_roles: roles,
+        });
+    }
+
+    fn suppress_now(&self) -> (bool, bool) {
+        let rules = self
+            .settings
+            .form
+            .place
+            .as_ref()
+            .and_then(|place| self.own.as_ref().and_then(|own| own.rules.get(place)));
+        rules.map_or((false, false), |rules| (rules.no_everyone, rules.no_roles))
+    }
+
+    /// Takes away the channel's own settings, so it follows the community again.
+    fn drop_override(&mut self) {
+        let live = self.is_live();
+        let form = &mut self.settings.form;
+        let (Some(own), Some(community)) = (&self.own, form.place.clone()) else {
+            return;
+        };
+        if !live || form.loudness.waiting.is_some() {
+            return;
+        }
+        let Some(channel) = form.loudness.channel.clone() else {
+            return;
+        };
+        let rules = own.rules.get(&community).cloned().unwrap_or_default();
+        if !rules.channels.contains_key(&channel) {
+            return;
+        }
+        form.loudness.waiting = Some((community.clone(), rules.version));
+        let mut channels = rules.channels;
+        channels.remove(&channel);
+        self.change(Change::Channels {
+            community,
+            channels,
+        });
     }
 
     fn mute(&mut self, choice: &str) {
@@ -165,6 +242,16 @@ impl State {
             }
         });
     }
+}
+
+fn toggle_everyone(s: &mut State, _: &mut Tx) {
+    let (everyone, roles) = s.suppress_now();
+    s.suppress(!everyone, roles);
+}
+
+fn toggle_roles(s: &mut State, _: &mut Tx) {
+    let (everyone, roles) = s.suppress_now();
+    s.suppress(everyone, !roles);
 }
 
 fn volume_of(rules: &Rules, channel: Option<&str>) -> Volume {
@@ -263,6 +350,55 @@ pub fn view(s: &State, own: &Own, place: &str, k: &Kit, layer: &mut Vec<El>) -> 
             ),
             k,
         ));
+        page = page.child(field(
+            "Indicadores de não lidas",
+            choice(
+                "badges",
+                "Indicadores de não lidas",
+                &BADGE_LEVELS,
+                volume.badges,
+                badge_name,
+                |s, level, _| s.change_volume(|volume| volume.badges = level),
+                k,
+            ),
+            k,
+        ));
+    }
+    if community.is_some() && channel.is_none() {
+        let (no_everyone, no_roles) = s.suppress_now();
+        page = page
+            .child(switch(
+                "suppress-everyone",
+                "Silenciar @everyone e @here",
+                "As menções a todos nesta comunidade não avisam você.",
+                no_everyone,
+                toggle_everyone,
+                k,
+            ))
+            .child(switch(
+                "suppress-roles",
+                "Silenciar todas as menções de cargo",
+                "As menções a cargos nesta comunidade não avisam você.",
+                no_roles,
+                toggle_roles,
+                k,
+            ));
+    }
+    if let Some(channel) = channel
+        && rules.channels.contains_key(&channel.id)
+    {
+        page = page.child(
+            rune_kit::headless::Button::new(
+                text("Remover exceção")
+                    .font(k.ty.ui_medium)
+                    .color(k.c.danger.fg)
+                    .key("drop-override")
+                    .focus_ring(2., -2., k.c.border_focus),
+            )
+            .label("Remover exceção")
+            .on_press(|s: &mut State, _: &mut Tx| s.drop_override())
+            .build(),
+        );
     }
     let mut words = String::from(if s.is_live() {
         ""

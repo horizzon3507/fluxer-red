@@ -320,7 +320,7 @@ fn a_change_from_another_client_does_not_lose_what_is_being_written() {
 
 #[test]
 fn a_nickname_is_for_the_chosen_community() {
-    let mut rt = scene("settings-community", (1080.0, 720.0));
+    let mut rt = scene("settings-community", (1080.0, 980.0));
     press(&mut rt, "nick");
     rt.key(KeyEvent::from(Key::End));
     write(&mut rt, "zinha");
@@ -446,4 +446,29 @@ fn notification_click_clears_the_settings_filter() {
     write(&mut rt, "Apelido");
     rt.update(|s, tx| s.open_notice("200", tx));
     assert!(rt.state.settings.search.text.is_empty());
+}
+
+#[test]
+fn the_mention_preference_goes_to_the_server() {
+    let mut rt = scene("settings-notices", (1080.0, 900.0));
+    press(&mut rt, "mention-pref-6");
+    assert_eq!(
+        rt.state.settings.form.sent(),
+        &[Change::Mention(6)],
+        "the choice is sent"
+    );
+    rt.update(|s, _| {
+        s.on_changed(&Change::Mention(6), Ok(()));
+        let mut own = profile::sample();
+        own.mention = 6;
+        s.on_own(own);
+    });
+    settle(&mut rt);
+    press(&mut rt, "mention-pref-6");
+    assert!(
+        rt.state.settings.form.sent().is_empty(),
+        "already the choice"
+    );
+    press(&mut rt, "mention-pref-0");
+    assert_eq!(rt.state.settings.form.sent(), &[Change::Mention(0)]);
 }

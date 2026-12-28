@@ -15,6 +15,7 @@ fn draft(nonce: &str, text: &str, reply: Option<&str>) -> Draft {
         nonce: nonce.into(),
         text: text.into(),
         reply: reply.map(str::to_owned),
+        reply_mention: true,
         files: vec![],
     }
 }

@@ -58,6 +58,16 @@ pub(crate) fn patch(path: &[&str], body: &Value, state: &mut State) -> (u16, Val
                 return invalid();
             }
             merge(&mut gateway.user, body);
+            // The server answers the `mention_flags` of a PATCH as `mention_reply_flags` in the
+            // user object.
+            if let Some(flags) = body.get("mention_flags") {
+                gateway.user["mention_reply_flags"] = flags.clone();
+                gateway
+                    .user
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("mention_flags");
+            }
             let user = gateway.user.clone();
             gateway.dispatch("USER_UPDATE", &user);
             (200, user)

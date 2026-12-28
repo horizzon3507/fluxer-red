@@ -25,7 +25,7 @@ pub use typing::sample as sample_typing;
 
 use crate::{
     app::State,
-    chat::{Chat, Loaded},
+    chat::{Chat, Loaded, find_channel},
     message,
     service::Write,
     session::Session,
@@ -66,7 +66,7 @@ pub struct Compose {
     reading: usize,
     trouble: Option<Trouble>,
     /// The message the next one answers.
-    answer: Option<Answer>,
+    pub(crate) answer: Option<Answer>,
     edit: Option<Edit>,
     rejected_stickers: VecDeque<(Outgoing, Refusal)>,
     /// Sent one at a time, so they arrive in order.
@@ -77,9 +77,12 @@ pub struct Compose {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Answer {
-    id: String,
-    name: String,
+pub(crate) struct Answer {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    /// Whether it mentions the one answered, or none where answers never do: of the account's own
+    /// messages and in direct messages.
+    pub(crate) mention: Option<bool>,
 }
 
 struct Edit {
@@ -272,9 +275,19 @@ impl State {
         let Some(message) = self.message(id) else {
             return;
         };
+        let mine = self.is_mine(message);
+        let in_community = self
+            .chat
+            .as_ref()
+            .and_then(|chat| find_channel(self.directory()?, &chat.channel))
+            .is_some_and(|(community, _)| community.is_some());
+        // 2 and 6 ask for no mention, 6 without a warning before turning it on. The warning
+        // itself isn't there yet: the choice is only the default.
+        let mention = (!mine && in_community).then_some(!matches!(message.author.mention, 2 | 6));
         let answer = Answer {
             id: message.id.clone(),
             name: message::display_name(&message.author).to_owned(),
+            mention,
         };
         if let Some(compose) = self.compose() {
             compose.end_edit();
@@ -393,6 +406,7 @@ impl State {
                 nonce: Timestamp::now().as_nanosecond().to_string(),
                 text: words,
                 reply: answer.as_ref().map(|a| a.id.clone()),
+                reply_mention: answer.as_ref().and_then(|a| a.mention).unwrap_or(false),
                 files,
             },
             answer,
@@ -781,7 +795,7 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
             Phase::Idle => {}
         }
     } else if let Some(answer) = &compose.answer {
-        out = out.child(purpose(&format!("Respondendo a {}", answer.name), k));
+        out = out.child(answer_bar(answer, k));
     }
     let action = if compose.edit.is_some() {
         "Salvar"
@@ -882,6 +896,47 @@ fn purpose(words: &str, k: &Kit) -> El {
                 .build(k)
                 .key("step-back"),
         )
+}
+
+/// The bar of a reply: who it answers, whether it mentions them, and a way out.
+fn answer_bar(answer: &Answer, k: &Kit) -> El {
+    let mut bar = row().key("purpose").w_full().items_center().gap(8.0).child(
+        text(format!("Respondendo a {}", answer.name))
+            .font(k.ty.ui)
+            .color(k.c.text_muted)
+            .grow(1.0)
+            .min_w(0.0)
+            .truncate(),
+    );
+    if let Some(mention) = answer.mention {
+        let state = if mention { "Ativado" } else { "Desativado" };
+        bar = bar.child(
+            Button::new(format!("@ {state}"))
+                .variant(ButtonVariant::Ghost)
+                .help("Mencionar a pessoa a quem você está respondendo")
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    if let Some(compose) = s.compose()
+                        && let Some(answer) = &mut compose.answer
+                        && let Some(mention) = &mut answer.mention
+                    {
+                        *mention = !*mention;
+                    }
+                    tx.focus(FIELD, false);
+                })
+                .build(k)
+                .key("answer-mention"),
+        );
+    }
+    bar.child(
+        Button::new("Cancelar")
+            .variant(ButtonVariant::Ghost)
+            .on_press(|s: &mut State, tx: &mut Tx| {
+                s.step_back();
+                tx.focus(FIELD, false);
+            })
+            .build(k)
+            .key("step-back"),
+    )
 }
 
 fn status(words: &str, k: &Kit) -> El {
@@ -1200,6 +1255,7 @@ pub fn sample_menu(s: &mut State, id: &str) {
 pub fn sample(s: &mut State) {
     if let Some(compose) = s.compose() {
         compose.answer = Some(Answer {
+            mention: Some(true),
             id: "3".into(),
             name: "Caio".into(),
         });
@@ -1210,6 +1266,7 @@ pub fn sample(s: &mut State) {
                 nonce: nonce.into(),
                 text: words.into(),
                 reply: None,
+                reply_mention: true,
                 files: vec![],
             },
             answer: None,
@@ -1244,6 +1301,7 @@ pub fn sample_files(s: &mut State) {
                 nonce: "a".into(),
                 text: String::new(),
                 reply: None,
+                reply_mention: true,
                 files: vec![file("bolo.jpg", 2048)],
             },
             answer: None,
