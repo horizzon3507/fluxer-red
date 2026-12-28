@@ -136,3 +136,32 @@ fn clicking_a_reply_jumps_and_highlights_the_original_message() {
     rt.frame(1.0 / 60.0);
     assert!(crate::chat::is_highlighted(&rt.state, "2"));
 }
+
+#[test]
+fn a_still_media_embed_also_loads_its_own_thumbnail() {
+    let media = |url: &str| fluxer_red_net::EmbedMedia {
+        url: url.into(),
+        width: 120,
+        height: 120,
+    };
+    let mut embed = fluxer_red_net::Embed {
+        image: Some(media("https://example.org/foto.png")),
+        thumbnail: Some(media("https://example.org/miniatura.png")),
+        ..Default::default()
+    };
+    let mut wants = Vec::new();
+    embed_wants(&embed, &mut wants);
+    let urls: Vec<&str> = wants.iter().map(|(_, url, _)| url.as_str()).collect();
+    assert_eq!(
+        urls,
+        [
+            "https://example.org/foto.png",
+            "https://example.org/miniatura.png"
+        ]
+    );
+
+    embed.image = None;
+    wants.clear();
+    embed_wants(&embed, &mut wants);
+    assert_eq!(wants.len(), 1);
+}

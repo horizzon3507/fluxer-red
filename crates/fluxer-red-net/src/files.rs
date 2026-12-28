@@ -37,12 +37,23 @@ impl fmt::Debug for Attachment {
 impl Instance {
     /// The image at the address of a message's file, still and at most `width` pixels wide.
     pub fn image(&self, token: &Secret, url: &str, width: u32) -> Result<Vec<u8>, NetError> {
+        self.picture(token, url, width, false)
+    }
+
+    pub fn picture(
+        &self,
+        token: &Secret,
+        url: &str,
+        width: u32,
+        animated: bool,
+    ) -> Result<Vec<u8>, NetError> {
         let url = self.signed_again(token, url)?;
         let ours = self.serves(&url);
         // Only the instance's own media proxy understands resize query params; external URLs
         // (such as signed embed images) must keep their exact query string intact.
         let address = if ours {
-            with(&url, &format!("width={width}&format=webp"))
+            let motion = if animated { "&animated=true" } else { "" };
+            with(&url, &format!("width={width}&format=webp{motion}"))
         } else {
             url
         };

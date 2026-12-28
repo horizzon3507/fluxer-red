@@ -214,6 +214,9 @@ pub fn button(open: bool, k: &Kit) -> El {
                     }
                 })
                 .build(k)
+                .on_press_with(rune::Mods::SHIFT, |_: &mut State, tx: &mut Tx| {
+                    State::choose_files(tx, true)
+                })
                 .key("attach"),
         )
         .build_trigger(k)

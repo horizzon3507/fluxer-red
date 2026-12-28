@@ -463,6 +463,8 @@ fn focused(rt: &Runtime<State>) -> Option<String> {
 #[test]
 fn a_reaction_is_chosen_with_the_keyboard() {
     let mut rt = start("chat");
+    rt.set_viewport((360., 720.), 2.);
+    settle(&mut rt);
     rt.update(|s, _| {
         if let crate::session::Session::SignedIn {
             link: crate::session::Link::Live(dir),
@@ -676,8 +678,8 @@ fn the_author_can_still_edit_their_own_message_in_a_readonly_channel() {
     assert!(rt.find(FIELD).is_some());
     assert!(rt.find("attach").is_none());
     press(&mut rt, "insert-emoji");
-    press(&mut rt, "insert-alegria");
-    assert!(field(&rt).contains("😂"));
+    press(&mut rt, "react-0");
+    assert!(field(&rt).contains("😀"));
     press(&mut rt, "step-back");
     assert!(rt.find(FIELD).is_none());
     assert!(rt.find("read-only").is_some());
@@ -1003,8 +1005,9 @@ fn the_message_menu_opens_the_reaction_filters_and_escape_dismisses_them() {
 fn composer_emoji_inserts_into_the_draft() {
     let mut rt = start("chat");
     press(&mut rt, "insert-emoji");
-    press(&mut rt, "insert-alegria");
-    assert_eq!(field(&rt), "😂");
+    assert!(rt.find("twemoji-react-0").is_some());
+    press(&mut rt, "react-0");
+    assert_eq!(field(&rt), "😀");
     assert!(rt.find("send").is_none());
     rt.set_touch_controls(true);
     settle(&mut rt);
@@ -1111,6 +1114,69 @@ fn broadcast_mentions_require_channel_permission() {
 }
 
 #[test]
+fn sticker_search_preserves_the_draft_and_sends_only_the_selection() {
+    let mut rt = start("chat-stickers");
+    key(&mut rt, Key::Escape, false);
+    write(&mut rt, "meu texto");
+    press(&mut rt, "insert-sticker");
+    press(&mut rt, "expression-search");
+    rt.paste("fogo");
+    settle(&mut rt);
+    assert!(rt.find("sticker-1f44b").is_none());
+    press(&mut rt, "sticker-1f525");
+    assert_eq!(field(&rt), "meu texto");
+    let draft = &compose(&rt).queue[0].draft;
+    assert_eq!(draft.sticker.as_ref().unwrap().id, "1f525");
+    assert!(draft.text.is_empty());
+    assert!(rt.find("expression-search").is_none());
+}
+
+#[test]
+fn switching_pickers_and_escape_do_not_send() {
+    let mut rt = start("chat");
+    write(&mut rt, "rascunho");
+    press(&mut rt, "insert-emoji");
+    assert!(rt.find("reaction-search").is_some());
+    press(&mut rt, "insert-sticker");
+    assert!(rt.find("reaction-search").is_none());
+    assert_eq!(field(&rt), "rascunho");
+    press(&mut rt, "tab-GIFs");
+    press(&mut rt, "tab-Figurinhas");
+    assert!(rt.find("expression-search").is_some());
+    key(&mut rt, Key::Escape, false);
+    assert!(rt.find("expression-search").is_none());
+    assert!(sent(&rt).is_empty());
+}
+
+#[test]
+fn gif_search_ignores_old_results_and_queues_the_share_link() {
+    use fluxer_red_net::{Gif, GifAction};
+    let mut rt = start("chat");
+    write(&mut rt, "guardado");
+    press(&mut rt, "insert-gif");
+    let old = rt.state.desk.expressions.request();
+    press(&mut rt, "expression-search");
+    rt.paste("gato");
+    settle(&mut rt);
+    let current = rt.state.desk.expressions.request();
+    let result = |url: &str| {
+        Some(vec![Gif {
+            title: "Gato".into(),
+            preview: String::new(),
+            action: GifAction::Share(url.into()),
+        }])
+    };
+    rt.update(move |s, _| {
+        s.receive_gifs(current, result("https://klipy.com/gifs/cat"));
+        s.receive_gifs(old, result("https://klipy.com/gifs/dog"));
+    });
+    settle(&mut rt);
+    press(&mut rt, "gif-0");
+    assert_eq!(sent(&rt), ["https://klipy.com/gifs/cat"]);
+    assert_eq!(field(&rt), "guardado");
+}
+
+#[test]
 #[ignore = "run alone with --release --ignored --nocapture to measure opening the picker"]
 fn picker_open_time() {
     let mut rt = start_sized("chat", (1440., 900.));
@@ -1150,4 +1216,64 @@ fn author_tag_matches_without_members_sidebar() {
     write(&mut rt, "@beatriz#31");
     let (_, candidates) = crate::autocomplete::candidates(&rt.state).unwrap();
     assert_eq!(candidates[0].label, "Bia");
+}
+
+#[test]
+fn a_refused_sticker_does_not_hold_later_messages() {
+    let mut rt = start("chat-stickers");
+    press(&mut rt, "sticker-1f525");
+    write(&mut rt, "próxima");
+    key(&mut rt, Key::Enter, false);
+    assert_eq!(sent(&rt), ["", "próxima"]);
+    finish(
+        &mut rt,
+        Err(NetError::Api {
+            status: 403,
+            code: "MISSING_PERMISSIONS".into(),
+            retry_after: None,
+        }),
+    );
+    assert!(rt.find("sticker-refused").is_some());
+    assert_eq!(sent(&rt), ["próxima"]);
+    finish(&mut rt, Ok(()));
+    assert!(sent(&rt).is_empty());
+    press(&mut rt, "dismiss-sticker-error");
+    assert!(rt.find("sticker-refused").is_none());
+}
+
+#[test]
+fn direct_messages_do_not_offer_community_stickers() {
+    let mut rt = start("chat-stickers");
+    assert!(rt.find("sticker-1f525").is_some());
+    rt.update(|s, _| s.home.go_to(None));
+    settle(&mut rt);
+    assert!(rt.find("sticker-1f525").is_none());
+}
+
+#[test]
+fn slowmode_keeps_the_sticker_for_manual_retry_without_holding_the_queue() {
+    let mut rt = start("chat-stickers");
+    press(&mut rt, "sticker-1f525");
+    let nonce = compose(&rt).queue[0].draft.nonce.clone();
+    write(&mut rt, "seguinte");
+    key(&mut rt, Key::Enter, false);
+    finish(
+        &mut rt,
+        Err(NetError::Api {
+            status: 400,
+            code: "SLOWMODE_RATE_LIMITED".into(),
+            retry_after: Some(std::time::Duration::from_secs(3)),
+        }),
+    );
+    assert_eq!(compose(&rt).rejected_stickers[0].1, Refusal::Wait(3));
+    assert_eq!(sent(&rt), ["seguinte"]);
+    finish(&mut rt, Err(offline()));
+    press(&mut rt, "retry-sticker");
+    assert!(rt.find("sticker-refused").is_some());
+    assert_eq!(sent(&rt), ["seguinte"]);
+    press(&mut rt, "send-again");
+    finish(&mut rt, Ok(()));
+    press(&mut rt, "retry-sticker");
+    assert_eq!(compose(&rt).queue[0].draft.nonce, nonce);
+    assert_eq!(compose(&rt).first, Phase::Busy);
 }

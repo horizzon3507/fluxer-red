@@ -86,6 +86,7 @@ pub enum FileNews {
     },
     Inbox(u64, Option<Vec<fluxer_red_net::SearchHit>>),
     Favorites(u64, Option<fluxer_red_net::SavedPage>),
+    Gifs(Arc<()>, Option<Vec<fluxer_red_net::Gif>>),
     Discovery(
         u64,
         Option<Vec<fluxer_red_net::discovery::Category>>,
@@ -318,9 +319,19 @@ impl Service {
     pub fn picture(&self, token: Secret, id: String, url: String, width: u32) {
         let (work, files) = (self.work.clone(), self.files.clone());
         spawn("picture", move || {
+            let embed = id
+                .strip_prefix("full:")
+                .unwrap_or(&id)
+                .starts_with("embed:");
             let image = work
-                .file(|server| server.image(&token, &url, width))
-                .and_then(decode);
+                .file(|server| server.picture(&token, &url, width, embed))
+                .and_then(|bytes| {
+                    if embed {
+                        decode_motion(bytes, 4096 * 4096)
+                    } else {
+                        decode(bytes)
+                    }
+                });
             files(FileNews::Picture { id, image });
         });
     }
@@ -329,7 +340,13 @@ impl Service {
     pub fn asset(&self, asset: Asset) {
         let (work, files) = (self.work.clone(), self.files.clone());
         spawn("asset", move || {
-            let image = work.file(|server| server.asset(&asset)).and_then(decode);
+            let image = work.file(|server| server.asset(&asset)).and_then(|bytes| {
+                if matches!(asset, Asset::Gif(_) | Asset::Sticker { .. }) {
+                    decode_motion(bytes, 1024 * 1024)
+                } else {
+                    decode(bytes)
+                }
+            });
             files(FileNews::Asset { asset, image });
         });
     }
@@ -617,6 +634,20 @@ impl Service {
                 instance.saved_messages(&token, &me, before.as_deref())
             });
             files(FileNews::Favorites(request, result));
+        });
+    }
+
+    pub fn gifs(&self, request: std::sync::Weak<()>, token: Secret, page: fluxer_red_net::GifPage) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("gifs", move || {
+            if matches!(page, fluxer_red_net::GifPage::Search(_)) {
+                thread::sleep(Duration::from_millis(250));
+            }
+            let Some(request) = request.upgrade() else {
+                return;
+            };
+            let result = work.file(|server| server.gifs(&token, &page));
+            files(FileNews::Gifs(request, result));
         });
     }
 
@@ -1133,6 +1164,16 @@ fn read_file(path: &Path) -> Result<Attachment, Trouble> {
             Err(Trouble::Unreadable(name))
         }
     }
+}
+
+fn decode_motion(bytes: Vec<u8>, max_pixels: u64) -> Option<Image> {
+    let limits = ImageLimits::new()
+        .with_max_pixels(max_pixels)
+        .with_stream_animations_over(256 * 1024)
+        .with_mips(false);
+    let image = ImageCache::new(Arc::new(|| {})).load_with_limits(bytes, limits);
+    image.wait().ok()?;
+    Some(image)
 }
 
 fn decode(bytes: Vec<u8>) -> Option<Image> {

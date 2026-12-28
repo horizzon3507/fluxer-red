@@ -288,6 +288,7 @@ mod tests {
                 channels: vec![],
                 colors: Default::default(),
                 emojis: vec![],
+                stickers: vec![],
             }],
             direct: vec![],
             relationships: vec![],

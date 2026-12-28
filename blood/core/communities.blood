@@ -33,6 +33,7 @@ pub struct Community {
     pub mfa_level: u64
     /// Custom emojis belonging to this community.
     pub emojis: Vec<GuildEmoji>
+    pub stickers: Vec<Sticker>
 }
 
 /// A custom emoji belonging to a community.
@@ -46,6 +47,15 @@ priv struct WireGuildEmoji {
     priv animated: Option<bool>
     priv available: Option<bool>
 }
+
+@derive(std.Json)
+priv struct StickersUpdate {
+    priv guild_id: str
+    priv stickers: Vec<WireSticker>
+}
+
+@derive(std.Json)
+priv struct StickersUpdateFrame { priv d: StickersUpdate }
 
 @derive(std.Json)
 priv struct EmojisUpdate {
@@ -132,6 +142,7 @@ priv struct Guild {
     priv members: Option<Vec<Member>>
     priv roles: Option<Vec<WireRole>>
     priv emojis: Option<Vec<WireGuildEmoji>>
+    priv stickers: Option<Vec<WireSticker>>
     priv member_count: Option<u64>
     priv joined_at: Option<str>
     priv unavailable: Option<bool>
@@ -238,6 +249,13 @@ pub fn update_communities(mut list: Vec<Community>, event: str, frame: str, me: 
                 any = true
             }
             return any
+        }
+        false
+    } else if event == "GUILD_STICKERS_UPDATE" {
+        let change = std.json.decode<StickersUpdateFrame>(frame)?.d
+        if find(list, change.guild_id) is Some(at) {
+            list[at].stickers = read_stickers(.Some(change.stickers), .None)
+            return true
         }
         false
     } else if event == "GUILD_EMOJIS_UPDATE" {
@@ -371,6 +389,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
     let timed_out = ""
     let mfa_level: u64 = 0
     let emojis: Vec<GuildEmoji> = Vec.new()
+    let stickers: Vec<Sticker> = Vec.new()
     if at is Some(i) {
         roles = list[i].roles.clone()
         joined = list[i].joined.clone()
@@ -382,6 +401,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         timed_out = list[i].timed_out.clone()
         mfa_level = list[i].mfa_level
         emojis = list[i].emojis.clone()
+        stickers = list[i].stickers.clone()
     }
     if guild.owner_id is Some(id) { owner = id.clone() }
     if guild.mfa_level is Some(mfa) { mfa_level = mfa }
@@ -402,6 +422,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         for role in sent { titles.push(read_role(role)) }
     }
     if guild.emojis is Some(sent) { emojis = read_emojis(sent) }
+    if guild.stickers is Some(_) { stickers = read_stickers(guild.stickers, .None) }
     if guild.joined_at is Some(since) { joined = since.clone() }
     if guild.member_count is Some(count) { large = count > LARGE }
     if guild.properties is Some(properties) {
@@ -426,6 +447,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         timed_out: timed_out
         mfa_level: mfa_level
         emojis: move emojis
+        stickers: move stickers
     }
     if at is Some(i) { list[i] = move community } else { list.push(move community) }
 }

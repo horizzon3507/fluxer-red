@@ -465,6 +465,7 @@ fn what_is_written_shows_in_the_open_channel_without_a_live_connection() {
         .open_room(Attempt(1), "103".into(), token.clone(), "1".into());
     assert!(matches!(bench.room().1, RoomNews::Page(page) if page.messages.is_empty()));
     let draft = Draft {
+        sticker: None,
         nonce: "a".into(),
         text: "Oi".into(),
         reply: None,
@@ -750,6 +751,7 @@ fn invite_delivery_creates_a_dm_and_reports_the_recipient() {
         42,
         "2".into(),
         Draft {
+            sticker: None,
             nonce: "123".into(),
             text: url,
             files: vec![],
@@ -762,4 +764,12 @@ fn invite_delivery_creates_a_dm_and_reports_the_recipient() {
     assert!(
         matches!(bench.files.try_recv().unwrap(),FileNews::InviteSent{request:42,recipient,ok:true,..} if recipient=="2")
     );
+}
+
+#[test]
+fn inline_gif_retains_both_frames() {
+    let bytes = include_bytes!("formats/motion.gif");
+    let image = decode_motion(bytes.to_vec(), 4096 * 4096).unwrap();
+    assert!(image.is_animated());
+    assert_eq!(image.frame_count(), 2);
 }

@@ -21,6 +21,7 @@ pub struct Instance {
 /// A media asset served from the instance's media CDN.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Asset {
+    Gif(String),
     CommunityBanner {
         community: String,
         hash: String,
@@ -142,6 +143,9 @@ impl Instance {
 
     /// The CDN address of a media asset, or `None` when none can be built.
     pub fn asset_url(&self, asset: &Asset) -> Option<String> {
+        if let Asset::Gif(url) = asset {
+            return url.starts_with("https://").then(|| url.clone());
+        }
         let base = self.media.as_deref()?;
         match asset {
             Asset::CommunityBanner { community, hash }
@@ -187,7 +191,8 @@ impl Instance {
             }
             Asset::Sticker { id, format } if !id.is_empty() => {
                 let ext = match format {
-                    1 | 2 => "png",
+                    1 => "png",
+                    2 => "webp?size=320&animated=true",
                     4 => "gif",
                     _ => return None,
                 };
@@ -325,6 +330,13 @@ mod tests {
                 animated: false,
             }),
             None
+        );
+        assert_eq!(
+            instance.asset_url(&Asset::Sticker {
+                id: "89".into(),
+                format: 2
+            }),
+            Some("https://fluxerusercontent.com/stickers/89.webp?size=320&animated=true".into())
         );
         assert_eq!(
             instance.asset_url(&Asset::Sticker {

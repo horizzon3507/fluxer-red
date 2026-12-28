@@ -5,6 +5,7 @@ pub mod discovery;
 mod favorite_channels;
 mod files;
 mod gateway;
+mod gifs;
 mod handoff;
 mod http;
 mod inbox;
@@ -28,6 +29,7 @@ pub use fluxer_red_core::{
     Relationship, Reply, Rules, Run, RunKind, ServerEmoji, Sticker, Volume,
 };
 pub use gateway::{End, News, Pace, Watch};
+pub use gifs::{Gif, GifAction, GifPage};
 pub use handoff::{Handoff, HandoffStatus};
 pub use http::NetError;
 pub use inbox::{InboxRequest, MENTION_LIMIT, MentionFilters};

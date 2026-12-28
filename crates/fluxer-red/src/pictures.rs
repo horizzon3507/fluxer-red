@@ -125,30 +125,7 @@ impl State {
                 }
             }
             for embed in &m.embeds {
-                if let Some(media) = &embed.image
-                    && !media.url.is_empty()
-                {
-                    let [w, _] = crate::embeds::fit_media(media, 400.0, 260.0);
-                    let width = if media.width > 0 {
-                        (w * SHARPNESS).min(media.width as f32).ceil() as u32
-                    } else {
-                        (w * SHARPNESS).ceil() as u32
-                    };
-                    wants.push((
-                        crate::embeds::media_key(&media.url),
-                        media.url.clone(),
-                        width,
-                    ));
-                }
-                if let Some(thumb) = &embed.thumbnail
-                    && !thumb.url.is_empty()
-                {
-                    wants.push((
-                        crate::embeds::media_key(&thumb.url),
-                        thumb.url.clone(),
-                        (72.0 * SHARPNESS) as u32,
-                    ));
-                }
+                embed_wants(embed, &mut wants);
             }
         }
         let mut near_ids: Vec<String> = wants.iter().map(|(id, _, _)| id.clone()).collect();
@@ -213,6 +190,7 @@ impl State {
                 after,
                 people,
             } => self.on_reactors(&channel, &message, &emoji, after.as_deref(), people),
+            FileNews::Gifs(request, result) => self.receive_gifs(request, result),
             FileNews::Discovery(request, categories, result) => {
                 if self.home.exploring && self.discovery.receive(request, categories, result) {
                     self.show_avatars();
@@ -630,6 +608,35 @@ pub fn sample(s: &mut State) -> Message {
     all.insert("ready".into(), Picture::Ready(1, image));
     all.insert("failed".into(), Picture::Failed);
     message
+}
+
+fn embed_wants(embed: &fluxer_red_net::Embed, wants: &mut Vec<(String, String, u32)>) {
+    let main = crate::embeds::standalone(embed).or(embed.image.as_ref());
+    if let Some(media) = main
+        && !media.url.is_empty()
+    {
+        let [w, _] = crate::embeds::fit_media(media, 400.0, 260.0);
+        let width = if media.width > 0 {
+            (w * SHARPNESS).min(media.width as f32).ceil() as u32
+        } else {
+            (w * SHARPNESS).ceil() as u32
+        };
+        wants.push((
+            crate::embeds::media_key(&media.url),
+            media.url.clone(),
+            width,
+        ));
+    }
+    if let Some(thumb) = &embed.thumbnail
+        && !thumb.url.is_empty()
+        && main.is_none_or(|media| media.url != thumb.url)
+    {
+        wants.push((
+            crate::embeds::media_key(&thumb.url),
+            thumb.url.clone(),
+            (72.0 * SHARPNESS) as u32,
+        ));
+    }
 }
 
 #[cfg(test)]

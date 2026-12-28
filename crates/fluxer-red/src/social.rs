@@ -385,6 +385,7 @@ impl State {
         {
             *state = Delivery::Sending;
             let draft = fluxer_red_net::Draft {
+                sticker: None,
                 nonce: nonce.clone(),
                 text: url.clone(),
                 reply: None,
