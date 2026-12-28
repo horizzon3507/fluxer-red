@@ -216,21 +216,22 @@ pub fn view(
         && width >= 800.
         && let Some(ch) = channel.filter(|ch| !ch.topic.is_empty())
     {
-        heading = heading
-            .child(row().w(4.).h(4.).radius(2.).fill(k.c.layer_03))
-            .child(
-                text(ch.topic.replace(['\r', '\n'], " "))
-                    .key("topic")
-                    .min_w(0.)
-                    .max_w(width - 600.)
-                    .font(k.ty.ui_compact)
-                    .color(k.c.text_muted)
-                    .truncate(),
-            );
+        heading = heading.child(
+            text(ch.topic.replace(['\r', '\n'], " "))
+                .key("topic")
+                .pl(4.)
+                .min_w(0.)
+                .max_w(width - 600.)
+                .font(k.ty.ui_compact)
+                .color(k.c.text_muted)
+                .truncate(),
+        );
     }
     let mut toolbar = Toolbar::new().label(title.clone()).leading(heading);
     let mut trailing = Vec::new();
-    if let Some(channel) = channel.filter(|_| s.own.is_some() && !friends_open) {
+    if let Some(channel) =
+        channel.filter(|_| (s.own.is_some() || community.is_some()) && !friends_open)
+    {
         let place = community.map_or("", |c| &c.id);
         trailing.push(loudness::button(place, channel, k));
     }
@@ -290,7 +291,7 @@ pub fn view(
             chat
         }
     };
-    let page = if welcome || friends_open {
+    let page = if welcome {
         page.child(crate::favorites::button(s, k).pin(None, Some(8.), Some(8.), None))
     } else {
         page
@@ -457,7 +458,11 @@ fn tile(
     }
     let content = picture.unwrap_or_else(|| {
         if place.is_none() {
-            rune::icon(&glyphs::CHAT_CIRCLE, 26.).color(k.c.text_base)
+            rune::icon(&glyphs::CHAT_CIRCLE, 26.).color(if selected {
+                k.c.white
+            } else {
+                k.c.text_base
+            })
         } else {
             text(initials(name)).font(k.ty.body).color(if selected {
                 k.c.white
@@ -474,22 +479,20 @@ fn tile(
         .shrink_by(0.0)
         .center()
         .radius(if selected { 14. } else { TILE / 2. })
-        .fill(if selected && place.is_some() {
+        .fill(if selected {
             rune::Color::srgb(0x413cdd)
         } else {
             k.c.layer_02
         })
-        .children(
-            (place.is_some() && (selected || unread || mentions > 0)).then(|| {
-                row()
-                    .w(8.)
-                    .h(indicator)
-                    .radius(4.)
-                    .absolute(-18., (TILE - indicator) / 2.)
-                    .fill(k.c.text_base)
-                    .a11y_hidden()
-            }),
-        )
+        .children((selected || unread || mentions > 0).then(|| {
+            row()
+                .w(8.)
+                .h(indicator)
+                .radius(4.)
+                .absolute(-18., (TILE - indicator) / 2.)
+                .fill(k.c.text_base)
+                .a11y_hidden()
+        }))
         .opacity(if available { 1.0 } else { 0.5 })
         .role("listitem")
         .a11y_selected(selected)
@@ -538,6 +541,31 @@ fn channel_icon(kind: u64) -> &'static rune::Icon {
         10..=12 => &glyphs::ARROW_BEND_DOWN_RIGHT,
         _ => &glyphs::HASH,
     }
+}
+
+fn shortcut_keycaps(k: &Kit) -> El {
+    let keycap = |label: &'static str| {
+        row()
+            .h(20.)
+            .min_w(20.)
+            .px(5.)
+            .radius(4.)
+            .fill(k.c.layer_02)
+            .border(1., k.c.border_base)
+            .center()
+            .child(text(label).font(k.ty.small_medium).color(k.c.text_muted))
+    };
+    let modifier = if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl"
+    };
+    row()
+        .items_center()
+        .gap(4.)
+        .a11y_hidden()
+        .child(keycap(modifier))
+        .child(keycap("K"))
 }
 
 fn dm_heading(k: &Kit) -> El {
@@ -649,7 +677,7 @@ fn channels(
                             .min_w(0.)
                             .truncate(),
                     )
-                    .child(rune::icon(&glyphs::MAGNIFYING_GLASS, 16.).color(k.c.text_muted))
+                    .child(shortcut_keycaps(k))
             } else {
                 row()
                     .key("place")
@@ -678,12 +706,23 @@ fn channels(
             });
         if community.is_none() {
             side = side.child(row().key("friends-inset").h(8.));
+            let friends_icon = if friends_open {
+                col()
+                    .size(30., 30.)
+                    .radius(15.)
+                    .fill(rune::Color::srgb(0x413cdd))
+                    .shrink_by(0.)
+                    .center()
+                    .child(rune::icon(&glyphs::USERS, 18.).color(k.c.white))
+            } else {
+                col()
+                    .size(30., 30.)
+                    .shrink_by(0.)
+                    .center()
+                    .child(rune::icon(&glyphs::USERS, 22.).color(k.c.icon_base))
+            };
             let mut friends = SidebarRow::new("Amigos")
-                .avatar(
-                    rune::icon(&glyphs::USERS, 24.)
-                        .shrink_by(0.)
-                        .color(k.c.icon_base),
-                )
+                .avatar(friends_icon)
                 .height(40.)
                 .title_style(k.ty.body_medium)
                 .selected(friends_open)
@@ -691,7 +730,7 @@ fn channels(
             if incoming > 0 {
                 friends = friends.trailing(social::pending_badge(incoming, k));
             }
-            let mut line = friends.build(k).key("friends-row").pl(16.).gap(20.);
+            let mut line = friends.build(k).key("friends-row").pl(12.).gap(14.);
             if friends_open && !k.dark {
                 line = line.fill(k.c.layer_02);
             }

@@ -207,7 +207,7 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
         );
     }
     let header = row()
-        .fill(if k.dark { k.c.page } else { k.c.layer_02 })
+        .fill(k.c.page)
         .w_full()
         .h(60.)
         .px(16.)

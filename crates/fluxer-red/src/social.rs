@@ -583,7 +583,7 @@ fn header(s: &State, directory: &Directory, k: &Kit, width: f32) -> El {
         }
         tabs = tabs.child(button);
     }
-    bar.child(tabs)
+    bar.child(tabs).child(crate::favorites::button(s, k))
 }
 
 pub fn pending_badge(n: u64, k: &Kit) -> El {
