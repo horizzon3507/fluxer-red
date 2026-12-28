@@ -4,7 +4,7 @@
 pkgname=fluxer-red-git
 pkgver=0.1.0
 pkgrel=1
-_blood=0.0.22
+_blood=0.0.25
 pkgdesc="Unofficial desktop client for Fluxer"
 arch=('x86_64')
 url="https://github.com/horizzon3507/fluxer-red"
@@ -22,7 +22,7 @@ options=('!debug' '!lto')
 source=("git+$url.git"
         "https://github.com/anomalyco/blood/releases/download/v$_blood/blood-$_blood-linux-x86_64.tar.gz")
 sha256sums=('SKIP'
-            'f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b')
+            '0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84')
 
 pkgver() {
     cd fluxer-red
