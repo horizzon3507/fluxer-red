@@ -179,8 +179,8 @@ priv fn put_profile(mut own: Own, user: WireOwn) {
     own.avatar = (user.avatar ?? "").clone()
     own.bio = (user.bio ?? "").clone()
     own.pronouns = (user.pronouns ?? "").clone()
-    let mention = user.mention_reply_flags ?? user.mention_flags ?? 0
-    if user.mention_reply_flags is Some(_) || user.mention_flags is Some(_) { own.mention = mention }
+    // The user object always comes whole: no mention field is no preference.
+    own.mention = user.mention_reply_flags ?? user.mention_flags ?? 0
 }
 
 priv fn put_settings(mut own: Own, settings: WireSettings) {

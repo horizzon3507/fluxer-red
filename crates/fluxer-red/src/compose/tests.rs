@@ -1336,3 +1336,32 @@ fn a_own_message_answer_has_no_mention_toggle() {
     assert_eq!(compose(&rt).answer.as_ref().unwrap().mention, None);
     assert!(rt.find("answer-mention").is_none());
 }
+
+#[test]
+fn a_sticker_answer_mentions_only_with_the_toggle_on() {
+    let mut rt = start_sized("chat", (1080., 720.));
+    rt.update(|s, _| crate::compose::expressions::sample(s, true));
+    settle(&mut rt);
+    key(&mut rt, Key::Escape, false);
+    press(&mut rt, "more-3");
+    press(&mut rt, "answer");
+    press(&mut rt, "insert-sticker");
+    press(&mut rt, "sticker-1f525");
+    let draft = &compose(&rt).queue[0].draft;
+    assert_eq!(draft.reply.as_deref(), Some("3"));
+    assert!(draft.reply_mention, "on by default");
+
+    let mut rt = start_sized("chat", (1080., 720.));
+    rt.update(|s, _| crate::compose::expressions::sample(s, true));
+    settle(&mut rt);
+    key(&mut rt, Key::Escape, false);
+    press(&mut rt, "more-3");
+    press(&mut rt, "answer");
+    press(&mut rt, "answer-mention");
+    press(&mut rt, "insert-sticker");
+    press(&mut rt, "sticker-1f525");
+    assert!(
+        !compose(&rt).queue[0].draft.reply_mention,
+        "off after the toggle"
+    );
+}

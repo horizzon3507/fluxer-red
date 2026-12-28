@@ -92,6 +92,8 @@ test "the mention preference comes with the account" {
     assert g.own.mention == 6
     assert hear_own(mut g, "USER_UPDATE", "{\"id\":\"1\",\"mention_flags\":1}")? == .Directory
     assert g.own.mention == 1
+    assert hear_own(mut g, "USER_UPDATE", "{\"id\":\"1\",\"username\":\"marina\"}")? == .Directory
+    assert g.own.mention == 0
 }
 
 test "suppressed mentions come with how loud a place is" {
