@@ -21,6 +21,7 @@ fn channel(id: &str, last: &str, seen: &str) -> Channel {
         seen: seen.into(),
         unread: compare(last, seen).is_gt(),
         mentions: 0,
+        unread_mentions: 0,
         can_write: true,
         can_mention_everyone: false,
         can_delete: false,
@@ -98,6 +99,22 @@ fn nothing_is_told_when_nothing_is_new() {
         s.alerts.reopen("200");
         assert_eq!(s.take_read(), None);
     });
+}
+
+#[test]
+fn an_unread_mention_is_acknowledged_even_without_a_list_indicator() {
+    let mut rt = reading("99", "99");
+    rt.update(|s, _| {
+        live(
+            s,
+            vec![Channel {
+                unread_mentions: 1,
+                ..channel("200", "99", "99")
+            }],
+        );
+    });
+    tell(&mut rt, page(&["99"]));
+    assert_eq!(marked(&rt), Some("99"));
 }
 
 #[test]
@@ -301,10 +318,12 @@ fn the_badge_counts_unread_mentions_only_with_the_choice_on() {
             vec![
                 Channel {
                     mentions: 2,
+                    unread_mentions: 2,
                     ..channel("200", "99", "98")
                 },
                 Channel {
                     mentions: 3,
+                    unread_mentions: 3,
                     ..channel("201", "99", "98")
                 },
             ],

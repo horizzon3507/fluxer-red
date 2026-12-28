@@ -154,6 +154,24 @@ test "lists follow the badges the account chose" {
     assert shown(g) == "false 0 false 0"
 }
 
+priv fn community_channel(g: Gateway, id: str) -> Channel {
+    let channels = arranged(g.directory, g.reads).communities[0].channels
+    let channel = channels[find_channel(channels, id) ?? 0].clone()
+    assert channel.id == id
+    channel
+}
+
+test "hidden mentions still update the unread total" {
+    let g = start(READ)?
+    let _ = event(mut g, "USER_GUILD_SETTINGS_UPDATE", "{\"guild_id\":\"10\",\"suppress_everyone\":true,\"channel_overrides\":{\"100\":{\"unread_badges\":2,\"muted\":true}}}")?
+    assert say(mut g, "801", "100", ",\"mention_everyone\":true")? == .Event
+    assert say(mut g, "802", "100", ",\"mentions\":[{\"id\":\"1\"}]")? == .Directory
+    let one = community_channel(g, "100")
+    assert !one.unread && one.mentions == 0 && one.unread_mentions == 1
+    assert event(mut g, "MESSAGE_ACK", "{\"channel_id\":\"100\",\"message_id\":\"802\",\"mention_count\":0}")? == .Directory
+    assert community_channel(g, "100").unread_mentions == 0
+}
+
 test "a direct message is for the account even with only mentions" {
     let g = start(READ)?
     let _ = event(mut g, "USER_GUILD_SETTINGS_UPDATE", "{\"guild_id\":null,\"channel_overrides\":{\"200\":{\"message_notifications\":1}}}")?

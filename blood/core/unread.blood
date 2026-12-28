@@ -482,6 +482,7 @@ priv fn mark_one(mut channel: Channel, category: str, guild: str, joined: str, r
     let mark = reads.marks.lookup(channel.id) ?? Mark { seen: "", mentions: 0 }
     channel.seen = mark.seen.clone()
     let badges = if guild == "" { ALL } else { badges_of(rules, category, channel.parent, channel.id) }
+    channel.unread_mentions = mark.mentions
     channel.mentions = if badges == NOTHING { 0 } else { mark.mentions }
     channel.unread = !hidden
         && badges == ALL
@@ -504,18 +505,18 @@ priv fn is_new(channel: Channel, mark: Mark, guild: str, joined: str) -> bool {
     }
 }
 
-/// How many unread mentions a channel has and whether it shows as unread.
-pub fn standing(directory: Directory, reads: Reads, frame: str) -> (bool, u64) fails { std.json.Bad } {
+/// Whether a channel shows as unread, its visible mentions and its total unread mentions.
+pub fn standing(directory: Directory, reads: Reads, frame: str) -> (bool, u64, u64) fails { std.json.Bad } {
     let id = std.json.decode<NewMessageFrame>(frame)?.d.channel_id.clone()
     for community in directory.communities {
         if find_channel(community.channels, id) is Some(at) {
             let one = community.channels[at].clone()
             let category = thread_category(community.channels, one)
             mark_one(mut one, category, community.id, community.joined, reads)
-            return (one.unread, one.mentions)
+            return (one.unread, one.mentions, one.unread_mentions)
         }
     }
-    (false, 0)
+    (false, 0, 0)
 }
 
 /// The moment this many milliseconds after 1970 starts.

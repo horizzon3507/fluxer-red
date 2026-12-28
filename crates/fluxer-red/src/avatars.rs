@@ -736,6 +736,7 @@ mod tests {
                     seen: String::new(),
                     unread: false,
                     mentions: 0,
+                    unread_mentions: 0,
                     can_write: true,
                     can_mention_everyone: false,
                     can_delete: false,

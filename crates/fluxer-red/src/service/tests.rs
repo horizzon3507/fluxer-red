@@ -311,6 +311,60 @@ fn friend_presence_reaches_the_ui_on_ready_and_on_changes() {
 }
 
 #[test]
+fn hidden_channel_indicators_do_not_hide_unread_mentions_from_the_app_badge() {
+    use crate::{
+        app::State,
+        chat::find_channel,
+        session::{Event, Link, Session},
+    };
+    use rune::machine::Seq;
+
+    let mut state = State::new();
+    assert_eq!(state.badge_count(), 0);
+    let mut bench = Bench::new();
+    bench.login_until_code();
+    bench.mock.settle_login("completed");
+    let Answer::SignedIn(account) = bench.next() else {
+        panic!("expected a signed-in account");
+    };
+    let attempt = Attempt(1);
+    bench.service.follow(attempt, account.token.clone());
+    state.session = Session::SignedIn {
+        attempt,
+        account,
+        link: Link::Connecting,
+    };
+    let mut seq = Seq::new();
+    let mut update = |state: &mut State, badge, displayed| {
+        let answer = bench.next();
+        assert!(matches!(answer, Answer::Live(_)));
+        state.session.step(&mut seq, Event::Answer(attempt, answer));
+        let (_, channel) = find_channel(state.directory().unwrap(), "102").unwrap();
+        assert_eq!(state.badge_count(), badge);
+        assert_eq!(state.unread([channel]), displayed);
+    };
+    update(&mut state, 0, (false, 0));
+    assert_eq!(bench.next(), Answer::RefreshFavorites);
+
+    let mention = |id: &str| {
+        bench.mock.dispatch(
+            "MESSAGE_CREATE",
+            json!({"id":id,"channel_id":"102","author":{"id":"2"},"mentions":[{"id":"1"}]}),
+        );
+    };
+    mention("1121");
+    update(&mut state, 1, (true, 1));
+    bench.mock.set_notifications(
+        json!({"guild_id":"10","channel_overrides":{"102":{"unread_badges":2}}}),
+    );
+    update(&mut state, 1, (false, 0));
+    mention("1122");
+    update(&mut state, 2, (false, 0));
+    bench.service.mark_read("102".into(), "1122".into());
+    update(&mut state, 0, (false, 0));
+}
+
+#[test]
 fn accepting_group_dm_friends_uses_their_last_presence_without_another_update() {
     let mut bench = Bench::new();
     bench.mock.set_ready_friends(

@@ -23,8 +23,10 @@ pub struct Channel {
     pub seen: str
     /// Something here is new to the account and not muted.
     pub unread: bool
-    /// How many unread messages are for the account.
+    /// How many unread mentions the channel list shows.
     pub mentions: u64
+    /// Unread mentions regardless of the channel list indicator.
+    pub unread_mentions: u64
     /// Role and member overwrites, kept only in the gateway state.
     pub overwrites: Vec<Overwrite>
     /// Whether the account can send messages here. Only a directory from `arranged` has this.
@@ -148,6 +150,7 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
         seen: ""
         unread: false
         mentions: 0
+        unread_mentions: 0
         overwrites: move overwrites
         can_write: false
         can_mention_everyone: false
