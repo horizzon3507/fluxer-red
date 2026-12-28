@@ -372,3 +372,21 @@ fn mentions_are_independent_of_unread_and_support_filters_paging_and_dismissal()
             .all(|id| id != &first && id != &third)
     );
 }
+
+#[test]
+fn thread_context_centers_on_the_requested_mention() {
+    let (mock, server, token) = open();
+    let ids: Vec<_> = (0..20).map(|_| mock.say("999", "Mensagem")).collect();
+    let hits = server
+        .inbox(
+            &token,
+            "1",
+            fluxer_red_net::InboxRequest::Context {
+                channel: "999".into(),
+                message: ids[6].clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(hits.len(), 11);
+    assert_eq!(hits[5].message.id, ids[6]);
+}

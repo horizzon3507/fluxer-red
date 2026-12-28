@@ -459,10 +459,10 @@ priv fn silent(volume: Volume, now: u64) -> bool {
 }
 
 /// Fills in what is unread in channels of the community `guild`, or in direct messages if it is empty.
-pub fn mark_channels(mut channels: Vec<Channel>, guild: str, joined: str, reads: Reads) {
-    for i in 0..channels.len() {
-        let category = thread_category(channels, channels[i])
-        mark_one(mut channels[i], category, guild, joined, reads)
+pub fn mark_channels(mut channels: Vec<Channel>, original: Vec<Channel>, guild: str, joined: str, reads: Reads) {
+    for channel in mut channels {
+        let category = thread_category(original, channel)
+        mark_one(mut channel, category, guild, joined, reads)
     }
 }
 

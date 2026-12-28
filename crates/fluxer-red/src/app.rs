@@ -423,6 +423,7 @@ fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
     if key.key == rune::Key::Escape
         && (s.favorites.dismiss() || s.search.close() || s.close_lightbox() || s.close_pins())
     {
+        s.mark_read();
         return true;
     }
     let hit = is_sidebar_toggle(key);

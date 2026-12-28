@@ -29,6 +29,7 @@ pub(super) struct Feed {
     hits: Vec<SearchHit>,
     before: Option<String>,
     removing: Vec<String>,
+    context: Option<(String, Vec<SearchHit>)>,
 }
 
 impl Feed {
@@ -109,6 +110,10 @@ impl State {
 
     fn ask_inbox(&mut self, query: InboxRequest) {
         let f = &mut self.favorites;
+        f.feed.context = match &query {
+            InboxRequest::Context { message, .. } => Some((message.clone(), vec![])),
+            _ => None,
+        };
         f.request += 1;
         f.loading = true;
         f.error = None;
@@ -130,6 +135,16 @@ impl State {
         }
         f.loading = false;
         let feed = &mut f.feed;
+        if let Some((id, messages)) = &mut feed.context {
+            if let Some(mut hits) = hits.filter(|hits| hits.iter().any(|h| h.message.id == *id)) {
+                hits.sort_by(|a, b| compare(&a.message.id, &b.message.id));
+                *messages = hits;
+            } else {
+                feed.context = None;
+                f.error = Some("Não foi possível abrir a conversa.");
+            }
+            return;
+        }
         let removed = std::mem::take(&mut feed.removing);
         let Some(mut hits) = hits else {
             f.error = Some("Não foi possível atualizar a caixa de entrada.");
@@ -155,25 +170,34 @@ impl State {
     }
 
     fn mention_targets(&self) -> (Vec<String>, HashMap<String, String>) {
-        let mut latest: HashMap<String, String> = HashMap::new();
+        let mut unread: Vec<(&SearchHit, &Channel, bool)> = Vec::new();
         let mut ids = Vec::new();
         for h in &self.favorites.feed.hits {
-            let Some((_, c)) = self
+            ids.push(h.message.id.clone());
+            let Some((community, c)) = self
                 .directory()
                 .and_then(|d| chat::find_channel(d, &h.channel_id))
             else {
                 continue;
             };
-            ids.push(h.message.id.clone());
-            // A channel ACK clears every badge, including newer mentions hidden by filters.
-            let filters = &self.favorites.feed.filters;
-            if (filters.exclude_everyone || filters.exclude_roles)
-                && c.mentions > 0
-                && (c.last.is_empty() || compare(&h.message.id, &c.last).is_lt())
-            {
-                continue;
+            if compare(&h.message.id, &c.seen).is_gt() {
+                unread.push((h, c, community.is_some()));
             }
-            if !compare(&h.message.id, &c.seen).is_gt() {
+        }
+        let mut known: HashMap<&str, u64> = HashMap::new();
+        for (_, c, _) in &unread {
+            *known.entry(&c.id).or_default() += 1;
+        }
+        let filters = &self.favorites.feed.filters;
+        let filtered = filters.exclude_everyone || filters.exclude_roles;
+        let mut latest: HashMap<String, String> = HashMap::new();
+        for (h, c, community) in unread {
+            // A channel ACK clears every badge, including mentions the feed lacks.
+            // Community filters and muted @everyone make the counts disagree, so only
+            // a mention at the channel's end is safe then.
+            let known = known[c.id.as_str()];
+            let later = c.last.is_empty() || compare(&h.message.id, &c.last).is_lt();
+            if known < c.mentions || (((filtered && community) || known > c.mentions) && later) {
                 continue;
             }
             let last = latest.entry(c.id.clone()).or_insert_with(|| c.seen.clone());
@@ -527,20 +551,87 @@ fn heading(s: &State, k: &Kit, c: &Channel, jump: Option<&str>) -> El {
                 .radius(6.),
         );
     } else if let Some(id) = jump {
-        let id = id.to_owned();
-        header = header.child(source).child(
-            action(k, &CLOSE, "Remover menção", 28.)
-                .disabled(s.favorites.loading)
-                .on_press(move |s: &mut State| {
-                    s.favorites.feed.removing = vec![id.clone()];
-                    s.ask_inbox(InboxRequest::Remove(id.clone()))
-                })
-                .build(k)
-                .fill(k.c.layer_01)
-                .radius(6.),
-        );
+        header = header.child(source).child(remove_mention(s, k, id));
     }
     header
+}
+
+fn remove_mention(s: &State, k: &Kit, id: &str) -> El {
+    let key = format!("remove-mention-{id}");
+    let id = id.to_owned();
+    action(k, &CLOSE, "Remover menção", 28.)
+        .disabled(s.favorites.loading)
+        .on_press(move |s: &mut State| {
+            s.favorites.feed.removing = vec![id.clone()];
+            s.ask_inbox(InboxRequest::Remove(id.clone()))
+        })
+        .build(k)
+        .key(key)
+        .fill(k.c.layer_01)
+        .radius(6.)
+}
+
+// Archived threads may not be in READY. Request read-only context instead of
+// guessing channel membership or write permissions.
+fn missing_channel(s: &State, k: &Kit, hit: &SearchHit) -> El {
+    let f = &s.favorites;
+    let id = &hit.message.id;
+    let context = f.feed.context.as_ref().filter(|(target, _)| target == id);
+    let mut group = col().w_full().pb(16.).child(
+        row()
+            .h(61.)
+            .items_center()
+            .child(
+                text(format!("Canal {}", hit.channel_id))
+                    .font(k.ty.body_medium)
+                    .color(k.c.text_base)
+                    .grow(1.),
+            )
+            .child(remove_mention(s, k, id)),
+    );
+    let channel = hit.channel_id.clone();
+    let message = id.clone();
+    let toggle = Button::new(if context.is_some() {
+        "Recolher"
+    } else {
+        "Ver contexto"
+    })
+    .variant(ButtonVariant::Ghost)
+    .disabled(f.loading)
+    .on_press(move |s: &mut State| {
+        if s.favorites
+            .feed
+            .context
+            .take()
+            .is_none_or(|(target, _)| target != message)
+        {
+            s.ask_inbox(InboxRequest::Context {
+                channel: channel.clone(),
+                message: message.clone(),
+            });
+        }
+    })
+    .build(k)
+    .key(format!("inbox-jump-{id}"));
+    let mut toggle = Some(toggle);
+    let messages = context
+        .map(|(_, hits)| hits.as_slice())
+        .filter(|hits| !hits.is_empty())
+        .unwrap_or(std::slice::from_ref(hit));
+    for h in messages {
+        let target = h.message.id == *id;
+        let action = if target {
+            toggle.take().unwrap_or_else(row)
+        } else {
+            row()
+        };
+        let mut card = Panel::Favorites.message_row(s, k, &h.message, action);
+        if target {
+            card = card.fill(k.c.layer_01).radius(8.);
+        }
+        group = group.child(card);
+    }
+    group
 }
 
 fn card(s: &State, k: &Kit, hit: &SearchHit) -> El {
@@ -597,11 +688,11 @@ pub(super) fn content(s: &State, k: &Kit) -> El {
         }
     } else {
         for hit in &feed.hits {
+            empty = false;
             if let Some((_, c)) = s
                 .directory()
                 .and_then(|d| chat::find_channel(d, &hit.channel_id))
             {
-                empty = false;
                 body = body.child(
                     col()
                         .w_full()
@@ -614,6 +705,8 @@ pub(super) fn content(s: &State, k: &Kit) -> El {
                                 .radius(8.),
                         ),
                 );
+            } else {
+                body = body.child(missing_channel(s, k, hit));
             }
         }
     }
@@ -778,10 +871,40 @@ mod tests {
     }
 
     #[test]
-    fn filtered_read_does_not_clear_a_newer_badge() {
+    fn missing_thread_supports_context_and_dismissal_without_channel_ack() {
+        let mut rt = scene("chat-mentions");
+        rt.update(|s, _| s.favorites.feed.hits[0].channel_id = "999".into());
+        rt.frame(0.1);
+        let (ids, targets) = rt.state.mention_targets();
+        assert_eq!(ids, ["904"]);
+        assert!(targets.is_empty());
+        click(&mut rt, "inbox-jump-904", 0.2);
+        let mut hits = rt.state.favorites.feed.hits.clone();
+        hits.push(SearchHit {
+            channel_id: "999".into(),
+            message: chat::sample("903", "Antes"),
+        });
+        rt.update(move |s, _| s.receive_inbox(s.favorites.request, Some(hits)));
+        rt.frame(0.3);
+        assert_eq!(
+            rt.state.favorites.feed.context.as_ref().unwrap().1[0]
+                .message
+                .id,
+            "903"
+        );
+        assert_eq!(rt.state.favorites.feed.hits.len(), 1);
+        click(&mut rt, "remove-mention-904", 0.4);
+        assert_eq!(rt.state.favorites.feed.removing, ["904"]);
+        rt.state
+            .receive_inbox(rt.state.favorites.request, Some(vec![]));
+        assert!(rt.state.favorites.feed.hits.is_empty());
+    }
+
+    #[test]
+    fn bulk_read_does_not_clear_a_newer_badge() {
         let mut rt = scene("chat-unreads");
         let s = &mut rt.state;
-        s.favorites.feed.filters.exclude_roles = true;
+
         let hit = s
             .favorites
             .feed
@@ -792,8 +915,55 @@ mod tests {
         hit.message.id = "902".into();
         let (ids, targets) = s.mention_targets();
         assert!(ids.contains(&"902".to_string()));
-        assert!(!targets.contains_key("106"));
+        assert_eq!(targets["106"], "902", "ordinary chat after the mention");
         assert_eq!(targets["100"], "904");
+
+        if let crate::session::Session::SignedIn {
+            link: crate::session::Link::Live(places),
+            ..
+        } = &mut s.session
+        {
+            places.communities[0].channels[3].mentions = 2;
+        }
+        let (_, targets) = s.mention_targets();
+        assert!(
+            !targets.contains_key("106"),
+            "a newer mention the feed lacks"
+        );
+
+        if let crate::session::Session::SignedIn {
+            link: crate::session::Link::Live(places),
+            ..
+        } = &mut s.session
+        {
+            places.communities[0].channels[3].mentions = 1;
+        }
+        s.favorites.feed.filters.exclude_roles = true;
+        let (_, targets) = s.mention_targets();
+        assert!(
+            !targets.contains_key("106"),
+            "a filtered mention may be newer"
+        );
+
+        let dm = if let crate::session::Session::SignedIn {
+            link: crate::session::Link::Live(places),
+            ..
+        } = &mut s.session
+        {
+            let dm = &mut places.direct[0];
+            dm.mentions = 1;
+            dm.seen = "1".into();
+            dm.last = "905".into();
+            dm.id.clone()
+        } else {
+            unreachable!()
+        };
+        s.favorites.feed.hits.push(SearchHit {
+            channel_id: dm.clone(),
+            message: chat::sample("904", "Oi"),
+        });
+        let (_, targets) = s.mention_targets();
+        assert_eq!(targets[&dm], "904", "direct messages have no role pings");
     }
 
     #[test]

@@ -521,12 +521,30 @@ pub(crate) fn api(
             let before = number("before").unwrap_or(u64::MAX);
             let id = |m: &Value| m["id"].as_str().unwrap().parse::<u64>().unwrap();
             let list = state.messages.channels.get(channel);
+            let limit = number("limit").unwrap_or(50) as usize;
+            if let Some(around) = number("around") {
+                let messages = list.map(Vec::as_slice).unwrap_or_default();
+                let Some(at) = messages.iter().position(|m| id(m) == around) else {
+                    return (200, json!([]));
+                };
+                let start = at.saturating_sub(limit / 2);
+                return (
+                    200,
+                    json!(
+                        messages[start..]
+                            .iter()
+                            .take(limit)
+                            .rev()
+                            .collect::<Vec<_>>()
+                    ),
+                );
+            }
             let page: Vec<&Value> = list
                 .into_iter()
                 .flatten()
                 .rev()
                 .filter(|m| id(m) < before)
-                .take(number("limit").unwrap_or(50) as usize)
+                .take(limit)
                 .collect();
             (200, json!(page))
         }

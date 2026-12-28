@@ -187,12 +187,12 @@ pub fn arranged(directory: Directory, reads: Reads) -> Directory {
         // Only the member list and permission calculation need them.
         c.titles = Vec.new()
         c.member_roles = std.Map.new()
-        mark_channels(mut c.channels, c.id, c.joined, reads)
+        mark_channels(mut c.channels, directory.communities[i].channels, c.id, c.joined, reads)
         communities.push(move c)
     }
     let direct = arrange_direct(directory.direct)
     set_direct_permissions(mut direct)
-    mark_channels(mut direct, "", "", reads)
+    mark_channels(mut direct, directory.direct, "", "", reads)
     Directory {
         communities: move communities
         direct: move direct
