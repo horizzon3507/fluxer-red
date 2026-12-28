@@ -407,7 +407,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     login::view(s, &k, cx.window_width(), cx.window_height())
 }
 
-fn on_key(s: &mut State, key: &KeyEvent, _: &mut Tx) -> bool {
+fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
+    if key.is_command('k') && s.directory().is_some() && s.settings.open.is_none() {
+        s.favorites.close();
+        s.social.quick = Some(Default::default());
+        tx.focus_when_shown("quick-search", true);
+        return true;
+    }
     if key.is_command('f') && s.chat.is_some() && s.settings.open.is_none() {
         s.favorites.close();
         s.search.open = true;
