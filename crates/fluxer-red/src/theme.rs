@@ -28,6 +28,8 @@ pub fn register_fonts() {
     });
 }
 
+pub const SYSTEM_FONT: &str = "System Font, Segoe UI, system-ui, sans-serif";
+
 pub fn kit(dark: bool, scale: f32, system_font: bool) -> Kit {
     let mut k = Kit::neutral(dark);
     let pair = |night, day| Color::srgb(if dark { night } else { day });
@@ -58,7 +60,7 @@ pub fn kit(dark: bool, scale: f32, system_font: bool) -> Kit {
     c.danger.icon = pair(0xf34242, 0xca2121);
 
     let family = if system_font {
-        Family::Sans
+        Family::Named(SYSTEM_FONT)
     } else {
         Family::Named("Fluxer Sans")
     };
@@ -93,7 +95,10 @@ mod tests {
             assert_eq!(k.ty.body.family, Family::Named("Fluxer Sans"));
             assert_eq!(k.ty.body.size, 16.);
             assert_eq!(kit(dark, 1.5, false).ty.body.size, 24.);
-            assert_eq!(kit(dark, 1., true).ty.body.family, Family::Sans);
+            assert_eq!(
+                kit(dark, 1., true).ty.body.family,
+                Family::Named(SYSTEM_FONT)
+            );
         }
     }
 }
