@@ -188,10 +188,16 @@ impl State {
         for (_, c) in &unread {
             *known.entry(&c.id).or_default() += 1;
         }
+        let filters = &self.favorites.feed.filters;
+        let filtered = filters.exclude_everyone || filters.exclude_roles;
         let mut latest: HashMap<String, String> = HashMap::new();
         for (h, c) in unread {
             // A channel ACK clears every badge, including mentions the feed lacks.
-            if known[c.id.as_str()] < c.mentions {
+            // Filters and muted @everyone make the counts disagree, so only a mention
+            // at the channel's end is safe then.
+            let known = known[c.id.as_str()];
+            let later = c.last.is_empty() || compare(&h.message.id, &c.last).is_lt();
+            if known < c.mentions || ((filtered || known > c.mentions) && later) {
                 continue;
             }
             let last = latest.entry(c.id.clone()).or_insert_with(|| c.seen.clone());
@@ -923,6 +929,20 @@ mod tests {
         assert!(
             !targets.contains_key("106"),
             "a newer mention the feed lacks"
+        );
+
+        if let crate::session::Session::SignedIn {
+            link: crate::session::Link::Live(places),
+            ..
+        } = &mut s.session
+        {
+            places.communities[0].channels[3].mentions = 1;
+        }
+        s.favorites.feed.filters.exclude_roles = true;
+        let (_, targets) = s.mention_targets();
+        assert!(
+            !targets.contains_key("106"),
+            "a filtered mention may be newer"
         );
     }
 
