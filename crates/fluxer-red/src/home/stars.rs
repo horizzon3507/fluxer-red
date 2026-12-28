@@ -182,6 +182,7 @@ impl State {
 
     fn open_stars(&mut self, tx: &mut Tx) {
         self.social.friends_open = false;
+        self.home.exploring = false;
         self.home.stars.active = true;
         self.follow_home(tx);
         if self.home.stars.failed {

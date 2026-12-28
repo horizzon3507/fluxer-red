@@ -215,6 +215,12 @@ impl State {
                 people,
             } => self.on_reactors(&channel, &message, &emoji, after.as_deref(), people),
             FileNews::Gifs(request, result) => self.receive_gifs(request, result),
+            FileNews::Discovery(request, categories, result) => {
+                if self.home.exploring && self.discovery.receive(request, categories, result) {
+                    self.show_avatars();
+                }
+            }
+            FileNews::DiscoveryJoin(request, id, ok) => self.discovery_joined(request, id, ok, tx),
             FileNews::Search(request, result) => self.search.receive(request, result),
             FileNews::Inbox(request, result) => self.receive_inbox(request, result),
             FileNews::Favorites(request, result) => self.favorites.receive(request, result),

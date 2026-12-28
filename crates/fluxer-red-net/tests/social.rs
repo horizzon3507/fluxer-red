@@ -56,3 +56,29 @@ fn server_invites_can_be_previewed_accepted_and_created() {
     let err = server.preview_invite(&token, "invalido").unwrap_err();
     assert!(matches!(err, NetError::Api { status: 404, .. }));
 }
+
+#[test]
+fn discovery_filters_public_communities_and_joins_only_a_valid_id() {
+    use fluxer_red_net::discovery::DiscoveryQuery;
+    let mock = Mock::start();
+    let token = Secret::new(mock.sign_in());
+    let server = Instance::discover(mock.address()).unwrap();
+    assert!(server.discovery_enabled);
+    assert_eq!(server.discover_categories(&token).unwrap()[0].id, 0);
+    let mut q = DiscoveryQuery {
+        query: "pixel arcade".into(),
+        category: Some(0),
+        language: Some("en-US".into()),
+        offset: 0,
+    };
+    let page = server.discover_communities(&token, &q).unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.guilds[0].name, "Pixel Arcade");
+    q.language = Some("pt-BR".into());
+    assert_eq!(server.discover_communities(&token, &q).unwrap().total, 0);
+    assert!(matches!(
+        server.join_discovered(&token, "../42"),
+        Err(NetError::BadAnswer(_))
+    ));
+    server.join_discovered(&token, &page.guilds[0].id).unwrap();
+}

@@ -369,7 +369,7 @@ pub fn overlay(s: &State, k: &Kit, w: f32, h: f32, layer: &mut Vec<El>) {
                 .key("gif-back")
                 .w(24.)
                 .h(24.)
-                .child(icon(&glyphs::ARROW_LEFT, 18.).color(k.c.text_muted))
+                .child(icon(&glyphs::ARROW_LEFT_REGULAR, 18.).color(k.c.text_muted))
                 .on_press(|s: &mut State, tx: &mut Tx| s.switch_tab(Tab::Gifs, tx))
         } else {
             icon(&glyphs::MAGNIFYING_GLASS, 18.).color(k.c.text_faint)

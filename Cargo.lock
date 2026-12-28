@@ -284,6 +284,7 @@ dependencies = [
  "base64",
  "fluxer-red-core",
  "fluxer-red-mock",
+ "form_urlencoded",
  "prost",
  "serde",
  "serde_json",
