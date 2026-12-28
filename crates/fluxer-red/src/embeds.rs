@@ -561,7 +561,26 @@ pub fn sample_scene(s: &mut State) {
         media_key("https://cdn.fluxer.local/release.png"),
         crate::avatars::sample_image([0xE0, 0x6C, 0x75], [0x61, 0xAF, 0xEF]),
     );
-    s.chat = Some(crate::app::sample_chat(vec![m1, m2]));
+    let gif = "https://example.org/ola.gif";
+    let mut m3 = crate::chat::sample_of("1", "Marina", "803", gif);
+    m3.embeds = vec![Embed {
+        url: gif.into(),
+        thumbnail: Some(EmbedMedia {
+            url: gif.into(),
+            width: 120,
+            height: 120,
+        }),
+        ..Default::default()
+    }];
+    #[cfg(any(test, feature = "tooling"))]
+    {
+        let image = rune::image::ImageCache::new(std::sync::Arc::new(|| {}))
+            .load(include_bytes!("../assets/ola.gif").as_slice());
+        if image.wait().is_ok() {
+            s.pictures.put(media_key(gif), image);
+        }
+    }
+    s.chat = Some(crate::app::sample_chat(vec![m1, m2, m3]));
 }
 
 #[cfg(test)]
