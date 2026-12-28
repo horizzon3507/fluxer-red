@@ -183,12 +183,19 @@ fn spacing_zoom_and_compact_avatars_change_the_messages() {
     });
     settle(&mut rt);
     assert!(
-        rt.find("profile-author-3").is_none(),
+        rt.find("profile-avatar-3").is_none(),
         "compact hides avatars by default"
     );
+    assert!(
+        rt.find("profile-author-3").is_some(),
+        "the hidden avatar keeps its profile anchor"
+    );
+    press(&mut rt, "author");
+    assert!(rt.find("profile-body").is_some());
+    rt.update(|s, _| s.close_profile());
     rt.update(|s, tx| s.change_prefs(|p| p.show_compact_avatars = true, tx));
     settle(&mut rt);
-    let avatar = rt.presented("profile-author-3").unwrap().0;
+    let avatar = rt.presented("profile-avatar-3").unwrap().0;
     assert!(
         (avatar[2] - 16.0).abs() < 0.1,
         "compact avatar size {avatar:?}"

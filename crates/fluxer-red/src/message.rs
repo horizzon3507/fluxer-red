@@ -288,14 +288,14 @@ fn build(
     }
     let width = if hide_avatar { 0.0 } else { face };
     let mut side = row()
-        .key(format!("author-side-{}", message.id))
+        .key(format!("profile-author-{}", message.id))
         .w(width)
         .shrink_by(0.0);
     if !hide_avatar && !goes_on {
         let face_seed = author_seed;
         side = side.child(
             row()
-                .key(format!("profile-author-{}", message.id))
+                .key(format!("profile-avatar-{}", message.id))
                 .size(face, face)
                 .role("button")
                 .label(format!("Perfil de {author}"))
