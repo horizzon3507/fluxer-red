@@ -104,9 +104,8 @@ impl State {
         }
     }
 
-    /// Zoom while its slider moves, before the choice is written.
     pub fn zoom_factor(&self) -> f32 {
-        let zoom = self.settings.zoom.unwrap_or(self.prefs.now.zoom);
+        let zoom = self.prefs.now.zoom;
         zoom.clamp(Prefs::ZOOM_MIN, Prefs::ZOOM_MAX) as f32 / 100.0
     }
 

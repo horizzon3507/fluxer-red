@@ -159,6 +159,21 @@ fn appearance_sliders_and_switches_apply_from_the_window() {
 }
 
 #[test]
+fn zoom_pointer_drag_scales_the_window_only_on_release() {
+    let mut rt = scene("settings", (1080.0, 720.0));
+    let (x, y) = rt.find("app-zoom").expect("app-zoom is drawn");
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 24.0, y);
+    settle(&mut rt);
+    assert!(rt.state.settings.zoom.is_some());
+    assert_eq!(rt.zoom(), 1.0, "the moving slider must not move itself");
+    rt.pointer_up(x + 24.0, y);
+    settle(&mut rt);
+    assert!(rt.state.settings.zoom.is_none());
+    assert_ne!(rt.zoom(), 1.0);
+}
+
+#[test]
 fn spacing_zoom_and_compact_avatars_change_the_messages() {
     let mut rt = scene("chat", (1080.0, 720.0));
     let height = |rt: &Runtime<State>| rt.presented("3").unwrap().0[3];
