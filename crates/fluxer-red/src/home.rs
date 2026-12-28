@@ -485,15 +485,17 @@ fn tile(
         } else {
             k.c.layer_02
         })
-        .children((selected || unread || mentions > 0).then(|| {
-            row()
-                .w(8.)
-                .h(indicator)
-                .radius(4.)
-                .absolute(-18., (TILE - indicator) / 2.)
-                .fill(k.c.text_base)
-                .a11y_hidden()
-        }))
+        .children(
+            (selected || (place.is_some() && (unread || mentions > 0))).then(|| {
+                row()
+                    .w(8.)
+                    .h(indicator)
+                    .radius(4.)
+                    .absolute(-18., (TILE - indicator) / 2.)
+                    .fill(k.c.text_base)
+                    .a11y_hidden()
+            }),
+        )
         .opacity(if available { 1.0 } else { 0.5 })
         .role("listitem")
         .a11y_selected(selected)
@@ -511,18 +513,14 @@ fn tile(
         .child(content);
     let mark = if mentions > 0 {
         row()
-            .h(22.0)
-            .min_w(22.0)
+            .h(26.0)
+            .min_w(26.0)
             .border(3., k.c.page)
-            .px(4.0)
+            .px(5.0)
             .center()
-            .radius(8.0)
+            .radius(9.0)
             .fill(crate::theme::badge_red())
-            .child(
-                text(count(mentions))
-                    .font(k.ty.small_medium)
-                    .color(k.c.white),
-            )
+            .child(text(count(mentions)).font(k.ty.ui_medium).color(k.c.white))
     } else {
         return tile;
     };
