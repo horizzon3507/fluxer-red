@@ -9,11 +9,15 @@ use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, TextInput};
 
 use crate::{app::State, avatars, glyphs, profile::ProfileSeed, session::Session};
 
+#[path = "members_moderation.rs"]
+mod moderation;
+
 const SEARCH: &str = "Pesquisar por nome de usuário ou ID";
 const JOIN_METHOD: &str = "Método de entrada";
 const MAX_QUERY_UTF16_UNITS: usize = 100;
 const MAX_ROLE_FILTERS: usize = 10;
-const MIN_TABLE_WIDTH: f32 = 662.;
+const MIN_TABLE_WIDTH: f32 = 646.;
+const CELL_PADDING: f32 = 6.;
 const SIZES: [u32; 4] = [12, 25, 50, 100];
 const DATE_RANGES: [(&str, Option<i64>); 8] = [
     ("Todos", None),
@@ -100,6 +104,7 @@ pub struct MembersPage {
     size: u32,
     phase: Phase,
     menu: Option<Pick>,
+    moderation: moderation::State,
     scene_now: Option<i64>,
 }
 
@@ -122,6 +127,7 @@ impl Default for MembersPage {
             size: 25,
             phase: Phase::Loading,
             menu: None,
+            moderation: moderation::State::default(),
             scene_now: None,
         }
     }
@@ -234,13 +240,13 @@ impl State {
         self.members_page.menu = None;
         self.members_page.retries = 0;
         self.members_page.wake = None;
-        self.send_members(tx);
+        self.send_members(false, tx);
     }
 
-    fn send_members(&mut self, tx: &mut Tx) {
+    fn send_members(&mut self, keep_rows: bool, tx: &mut Tx) {
         let page = &mut self.members_page;
         page.request = page.request.wrapping_add(1);
-        if !matches!(page.phase, Phase::Indexing) {
+        if !keep_rows && !matches!(page.phase, Phase::Indexing) {
             page.phase = Phase::Loading;
         }
         tx.instant();
@@ -277,7 +283,7 @@ impl State {
             return false;
         }
         self.members_page.wake = None;
-        self.send_members(tx);
+        self.send_members(false, tx);
         true
     }
 
@@ -351,9 +357,13 @@ fn menu_trigger(s: &State, pick: Pick, button: El, k: &Kit) -> El {
         .trigger(
             button
                 .key(pick.key())
-                .on_press(move |s: &mut State, _: &mut Tx| {
+                .on_press(move |s: &mut State, tx: &mut Tx| {
                     let menu = &mut s.members_page.menu;
                     *menu = (menu.as_ref() != Some(&pick)).then(|| pick.clone());
+                    s.members_page.moderation.roles_open = false;
+                    if let Some(Pick::Actions(id)) = menu.clone() {
+                        s.check_member_timeout(&id, tx);
+                    }
                 }),
         )
         .build_trigger(k)
@@ -448,7 +458,8 @@ fn toolbar(s: &State, width: f32, k: &Kit) -> El {
 
 struct Columns {
     name: f32,
-    date: f32,
+    joined: f32,
+    created: f32,
     invite: f32,
     roles: f32,
     actions: f32,
@@ -458,11 +469,12 @@ impl Columns {
     fn new(width: f32) -> Self {
         let extra = width - MIN_TABLE_WIDTH;
         Self {
-            name: 153. + extra * 0.445,
-            date: 110. + extra * 0.08,
-            invite: 141. + extra * 0.06,
-            roles: 104. + extra * 0.21,
-            actions: 44. + extra * 0.125,
+            name: 140. + extra * 0.445,
+            joined: 108. + extra * 0.08,
+            created: 116. + extra * 0.08,
+            invite: 124. + extra * 0.06,
+            roles: 118. + extra * 0.21,
+            actions: 40. + extra * 0.125,
         }
     }
 }
@@ -471,7 +483,7 @@ fn cell(width: f32, content: El) -> El {
     row()
         .w(width)
         .shrink_by(0.)
-        .px(14.)
+        .px(CELL_PADDING)
         .items_center()
         .min_w(0.)
         .clip_x()
@@ -483,13 +495,14 @@ fn header(s: &State, c: &Community, widths: &Columns, k: &Kit) -> El {
         ink(
             name,
             TextStyle {
+                size: k.ty.small.size * 0.9,
                 weight: 600.,
                 ..k.ty.small
             },
             k.c.text_faint,
         )
     };
-    let filter = |name, pick, active| {
+    let filter = |name, pick: Pick, active| {
         let color = if active {
             k.c.border_focus
         } else {
@@ -500,7 +513,12 @@ fn header(s: &State, c: &Community, widths: &Columns, k: &Kit) -> El {
             .gap(4.)
             .items_center()
             .child(label(name))
-            .child(icon(&FUNNEL, 13.).color(color).shrink_by(0.));
+            .child(
+                icon(&FUNNEL, 13.)
+                    .key(format!("{}-funnel", pick.key()))
+                    .color(color)
+                    .shrink_by(0.),
+            );
         menu_trigger(
             s,
             pick,
@@ -528,11 +546,11 @@ fn header(s: &State, c: &Community, widths: &Columns, k: &Kit) -> El {
         .border_sides([0., 0., 1., 0.], k.c.border_muted)
         .child(cell(widths.name, label("Nome")))
         .child(cell(
-            widths.date,
+            widths.joined,
             filter("Membro desde", Pick::Joined, p.joined != 0),
         ))
         .child(cell(
-            widths.date,
+            widths.created,
             filter("Entrou no Fluxer", Pick::Created, p.created != 0),
         ))
         .child(cell(
@@ -694,6 +712,14 @@ fn role_badge_fill(role: &Role, k: &Kit) -> Color {
     Color::srgb_u8(channel(0), channel(1), channel(2))
 }
 
+fn member_tag(member: &SearchableMember) -> String {
+    if member.discriminator.is_empty() {
+        format!("@{}", member.username)
+    } else {
+        format!("{}#{}", member.username, member.discriminator)
+    }
+}
+
 fn member_row(
     s: &State,
     c: &Community,
@@ -722,27 +748,30 @@ fn member_row(
                 .key("members-owner"),
         );
     }
-    let tag = if member.discriminator.is_empty() {
-        format!("@{}", member.username)
-    } else {
-        format!("{}#{}", member.username, member.discriminator)
-    };
-    let name_cell = row()
-        .gap(8.)
-        .min_w(0.)
-        .items_center()
-        .child(avatars::member_face(
-            s,
-            profile.avatar.clone(),
-            &member.user_id,
-            32.,
-        ))
-        .child(
-            col()
-                .min_w(0.)
-                .child(name)
-                .child(ink(tag, k.ty.small, k.c.text_faint)),
+    if moderation::timed_out(c, &member.user_id) {
+        name = name.child(
+            ink("Suspenso temporariamente", k.ty.small, k.c.danger.fg)
+                .key(format!("member-timeout-{}", member.user_id)),
         );
+    }
+    let tag = member_tag(member);
+    let name_cell =
+        row()
+            .w_full()
+            .gap(8.)
+            .min_w(0.)
+            .items_center()
+            .child(avatars::member_face(
+                s,
+                profile.avatar.clone(),
+                &member.user_id,
+                32.,
+            ))
+            .child(col().min_w(0.).shrink().child(name).child(ink(
+                tag,
+                k.ty.small,
+                k.c.text_faint,
+            )));
     let mut role_cell = row().w_full().gap(4.).items_center().min_w(0.);
     let mut roles = member_roles(c, member);
     if let Some(role) = roles.next() {
@@ -764,14 +793,19 @@ fn member_row(
                 menu_trigger(
                     s,
                     Pick::RowRoles(member.user_id.clone()),
-                    pill(ink(format!("+{extra}"), k.ty.small, k.c.text_base), k)
-                        .px(6.)
-                        .radius(4.)
-                        .hover_fill(k.c.layer_03)
-                        .role("button")
-                        .label("Ver todos os cargos")
-                        .focusable(true)
-                        .focus_ring(2., 0., k.c.border_focus),
+                    pill(
+                        text(format!("+{extra}"))
+                            .font(k.ty.small)
+                            .color(k.c.text_base),
+                        k,
+                    )
+                    .px(6.)
+                    .radius(4.)
+                    .hover_fill(k.c.layer_03)
+                    .role("button")
+                    .label("Ver todos os cargos")
+                    .focusable(true)
+                    .focus_ring(2., 0., k.c.border_focus),
                     k,
                 )
                 .shrink_by(0.),
@@ -786,7 +820,9 @@ fn member_row(
     let join = if join == "—" {
         ink(join, k.ty.ui, k.c.text_muted)
     } else {
-        pill(ink(join.clone(), k.ty.small_medium, k.c.text_muted), k).label(join)
+        pill(ink(join.clone(), k.ty.small_medium, k.c.text_muted), k)
+            .max_w(widths.invite - 2. * CELL_PADDING)
+            .label(join)
     };
     let actions = row()
         .size(28., 28.)
@@ -815,7 +851,7 @@ fn member_row(
         .on_press(move |s: &mut State, _: &mut Tx| s.open_profile(profile.clone()))
         .child(cell(widths.name, name_cell))
         .child(cell(
-            widths.date,
+            widths.joined,
             ink(
                 relative_date(member.joined_at, now),
                 compact_text(k),
@@ -823,7 +859,7 @@ fn member_row(
             ),
         ))
         .child(cell(
-            widths.date,
+            widths.created,
             ink(
                 account_date(&member.user_id, now),
                 compact_text(k),
@@ -1007,16 +1043,17 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         return;
     }
     let p = &s.members_page;
-    let Some((pick, c)) = p
-        .menu
-        .as_ref()
-        .zip(s.directory().and_then(|d| s.home.community(d)))
-    else {
+    let Some(c) = s.directory().and_then(|d| s.home.community(d)) else {
         return;
     };
-    let mut menu = Menu::new(pick.key())
-        .open(true)
-        .on_close(|s: &mut State| s.members_page.menu = None);
+    moderation::overlay(s, k, layer);
+    let Some(pick) = &p.menu else {
+        return;
+    };
+    let mut menu = Menu::new(pick.key()).open(true).on_close(|s: &mut State| {
+        s.members_page.menu = None;
+        s.members_page.moderation.roles_open = false;
+    });
     match pick {
         Pick::Sort => {
             for (oldest, label) in [
@@ -1123,19 +1160,25 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     menu = menu.item(MenuItem::new(role.name.clone()).lead(dot(role, k)));
                 }
             } else {
+                menu = moderation::action_menu(menu, k);
                 let profile = seed(s, c, member);
                 let id = id.clone();
-                menu = menu
-                    .item(
-                        MenuItem::new("Ver perfil")
-                            .key("members-action-profile")
-                            .on_select(move |s: &mut State| s.open_profile(profile.clone())),
+                menu = menu.item(
+                    moderation::action_item("Ver perfil", &glyphs::USER, false, false, k)
+                        .key("members-action-profile")
+                        .on_select(move |s: &mut State| s.open_profile(profile.clone())),
+                );
+                menu = moderation::menu(s, c, member, menu, k).separator().item(
+                    moderation::action_item(
+                        "Copiar ID de usuário",
+                        &glyphs::SNOWFLAKE,
+                        false,
+                        false,
+                        k,
                     )
-                    .item(
-                        MenuItem::new("Copiar ID do usuário")
-                            .key("members-action-copy")
-                            .on_select_tx(move |_: &mut State, tx| tx.copy(id.clone())),
-                    );
+                    .key("members-action-copy")
+                    .on_select_tx(move |_: &mut State, tx| tx.copy(id.clone())),
+                );
             }
         }
     }
@@ -1157,6 +1200,13 @@ pub fn sample(s: &mut State) {
     c.owner = "1".into();
     c.can_view_members_page = true;
     c.can_view_invites = true;
+    c.can_change_nickname = true;
+    c.can_manage_nicknames = true;
+    c.can_manage_roles = true;
+    c.can_moderate_members = true;
+    c.can_kick_members = true;
+    c.can_ban_members = true;
+    c.account_roles = vec!["90".into(), "91".into(), "92".into()];
     c.roles = [
         ("90", "Direção", 0xc084fc, 3),
         ("91", "Design", 0x56abe9, 2),
@@ -1168,6 +1218,8 @@ pub fn sample(s: &mut State) {
         name: name.into(),
         color,
         position,
+        permissions: if id == "90" { 8 } else { 0 },
+        managed: false,
     })
     .collect();
     let examples: [(_, _, _, _, _, &[&str]); 8] = [
@@ -1259,7 +1311,7 @@ mod tests {
 
     use super::*;
 
-    fn scene() -> Runtime<State> {
+    pub(super) fn scene() -> Runtime<State> {
         scene_at((1280., 720.))
     }
 
@@ -1275,6 +1327,36 @@ mod tests {
         let mut rt = Runtime::new(s, crate::app::view, size, Env::new(true, 1.));
         rt.frame(0.);
         rt
+    }
+
+    #[test]
+    fn members_table_keeps_controls_inside_their_columns_at_capture_width() {
+        let rt = scene_at((1080., 720.));
+        let rect = |key: &str| {
+            let ([x, _, width, _], _) = rt.presented(key).unwrap();
+            (x, x + width)
+        };
+        let (left, right) = rect("members-table");
+        let widths = Columns::new((right - left - 2.).max(MIN_TABLE_WIDTH));
+        let roles_end = rect("members-table-header").0
+            + widths.name
+            + widths.joined
+            + widths.created
+            + widths.invite
+            + widths.roles;
+        let (_, badge_right) = rect("member-roles-1");
+        assert!(badge_right <= roles_end - CELL_PADDING);
+        let (_, actions_right) = rect("member-actions-1");
+        assert!(right - actions_right >= 6.);
+        for (key, width) in [
+            ("members-joined", widths.joined),
+            ("members-created", widths.created),
+            ("members-invite", widths.invite),
+        ] {
+            let (filter_left, _) = rect(key);
+            let (_, funnel_right) = rect(&format!("{key}-funnel"));
+            assert!(funnel_right <= filter_left + width - CELL_PADDING * 2.);
+        }
     }
 
     #[test]
@@ -1299,7 +1381,7 @@ mod tests {
         }
     }
 
-    fn click(rt: &mut Runtime<State>, name: &str) {
+    pub(super) fn click(rt: &mut Runtime<State>, name: &str) {
         let (x, y) = rt
             .find(name)
             .unwrap_or_else(|| panic!("{name} is not drawn"));
@@ -1486,6 +1568,26 @@ mod tests {
         click(&mut rt, "members-size-12");
         assert_eq!(rt.state.members_page.params(0).offset, Some(0));
         assert_eq!(rt.state.members_page.params(0).limit, Some(12));
+    }
+
+    #[test]
+    fn member_moderation_scene_supports_timeout_and_removal() {
+        let mut rt = scene();
+        click(&mut rt, "member-actions-2");
+        for action in ["nick", "roles", "timeout", "kick", "ban", "copy"] {
+            assert!(
+                rt.find(&format!("members-action-{action}")).is_some(),
+                "{action}"
+            );
+        }
+        click(&mut rt, "members-action-timeout");
+        click(&mut rt, "members-moderation-submit");
+        assert!(rt.find("member-timeout-2").is_some());
+        click(&mut rt, "member-actions-2");
+        assert!(rt.find("members-action-timeout").is_none());
+        click(&mut rt, "members-action-remove-timeout");
+        click(&mut rt, "members-moderation-submit");
+        assert!(rt.find("member-timeout-2").is_none());
     }
 
     #[test]

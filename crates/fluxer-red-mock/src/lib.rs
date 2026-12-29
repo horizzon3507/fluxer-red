@@ -6,6 +6,7 @@ mod files;
 mod gateway;
 mod members_search;
 mod messages;
+mod moderation;
 
 use std::{
     collections::HashSet,
@@ -38,6 +39,7 @@ struct State {
     refuses_discovery: bool,
     concurrent_preferences: Option<String>,
     gateway: gateway::State,
+    moderation: moderation::State,
     messages: messages::State,
 }
 
@@ -324,6 +326,9 @@ fn api(
                 (Method::Get, ["users", "@me"]) => (200, state.gateway.user.clone()),
                 (Method::Get, ["users", "@me", "settings"]) => {
                     (200, state.gateway.user_settings.clone())
+                }
+                (_, ["guilds", guild, "members" | "bans", ..]) => {
+                    moderation::api(method, guild, &rest[2..], body, state)
                 }
                 (Method::Patch, ["users" | "guilds", ..]) => account::patch(rest, body, state),
                 (Method::Post, ["guilds", guild, "members-search"]) => {

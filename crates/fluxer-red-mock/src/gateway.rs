@@ -81,8 +81,8 @@ impl Default for State {
         let everyone = "101440";
         // The same and CHANGE_NICKNAME (1 << 26)
         let named = "274945117248"; // Also SEND_MESSAGES_IN_THREADS
-        // MANAGE_MESSAGES (8192) | MANAGE_GUILD (32)
-        let moderator = "8224";
+        // MANAGE_MESSAGES | MANAGE_GUILD | MANAGE_NICKNAMES | MANAGE_ROLES | MODERATE_MEMBERS | KICK_MEMBERS | BAN_MEMBERS
+        let moderator = (8192u64 | 32 | (1 << 27) | (1 << 28) | (1 << 40) | 2 | 4).to_string();
         Self {
             url: String::new(),
             sessions: HashMap::new(),
@@ -103,6 +103,8 @@ impl Default for State {
                     "members": [
                         { "user": { "id": "1", "username": "marina", "global_name": "Marina", "avatar": "ava-marina" }, "roles": ["90"] },
                         { "user": { "id": "2", "username": "bia", "global_name": "Bia", "avatar": "ava-bia" }, "roles": ["91"], "nick": "Bia (Design)" },
+                        { "user": crate::mock_user("3").1, "roles": [] },
+                        { "user": crate::mock_user("4").1, "roles": [] },
                     ],
                     "threads": [channel("106", 11, "Revisão do projeto", Some("102"), 0)],
                     "channels": [
@@ -266,7 +268,7 @@ impl State {
     pub fn own_member(&mut self, community: &str) -> Option<&mut Value> {
         let guild = self.guilds.iter_mut().find(|g| g["id"] == community)?;
         let mut members = guild["members"].as_array_mut()?.iter_mut();
-        members.find(|member| member["user"]["id"] == "1")
+        members.find(|member| member["user"]["id"] == self.user["id"])
     }
 
     pub fn dispatch(&mut self, event: &str, body: &Value) {
@@ -346,8 +348,18 @@ impl State {
     }
 
     pub fn set_member(&mut self, id: &str, name: &str, status: &str) {
+        if let Some(guild) = self.guilds.iter_mut().find(|guild| guild["id"] == "10")
+            && let Some(members) = guild["members"].as_array_mut()
+            && !members.iter().any(|member| member["user"]["id"] == id)
+        {
+            members.push(json!({ "user": {"id": id, "username": name}, "roles": [] }));
+        }
         self.members.retain(|(old, ..)| old != id);
         self.members.push((id.into(), name.into(), status.into()));
+        self.refresh_member_lists();
+    }
+
+    pub(crate) fn refresh_member_lists(&mut self) {
         let update = self
             .sessions
             .values()
@@ -366,6 +378,11 @@ impl State {
 
     fn list(&self, channel: &str, ranges: &[(usize, usize)]) -> Value {
         let (mut groups, mut rows) = (Vec::new(), Vec::new());
+        let guild_members = self
+            .guilds
+            .iter()
+            .find(|guild| guild["id"] == "10")
+            .and_then(|guild| guild["members"].as_array());
         for group in ["90", "online", "offline"] {
             let place = |id: &str, status: &str| match (id, status) {
                 (_, "offline") => "offline",
@@ -385,20 +402,13 @@ impl State {
             groups.push(head.clone());
             rows.push(json!({ "group": head }));
             rows.extend(people.iter().map(|(id, name, status)| {
-                let avatar = match id.as_str() {
-                    "1" => Some("ava-marina"),
-                    "2" => Some("ava-bia"),
-                    _ => None,
-                };
-                let roles: &[&str] = match id.as_str() {
-                    "1" => &["90"],
-                    "2" => &["91"],
-                    _ => &[],
-                };
+                let member = guild_members
+                    .and_then(|members| members.iter().find(|member| member["user"]["id"] == *id))
+                    .unwrap_or(&Value::Null);
                 json!({ "member": {
-                    "user": { "id": id, "username": name, "avatar": avatar },
-                    "nick": null,
-                    "roles": roles,
+                    "user": { "id": id, "username": name, "avatar": member["user"]["avatar"] },
+                    "nick": member["nick"],
+                    "roles": member["roles"],
                     "presence": { "status": status, "mobile": false, "afk": false },
                 } })
             }));

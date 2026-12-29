@@ -28,12 +28,21 @@ pub struct Community {
     pub titles: Vec<Title>
     /// Each known member's role IDs, kept only in the gateway state.
     pub member_roles: std.Map<str, Vec<str>>
+    /// Known member timeout end times, as RFC 3339 strings.
+    pub member_timeouts: std.Map<str, str>
     /// Each known member's display role color (`0xRRGGBB`). Only a directory from `arranged` has this.
     pub colors: std.Map<str, u64>
     /// The community owner's user ID, or empty.
     pub owner: str
     pub can_view_members_page: bool
     pub can_view_invites: bool
+    pub can_change_nickname: bool
+    pub can_manage_nicknames: bool
+    pub can_manage_roles: bool
+    pub can_moderate_members: bool
+    pub can_kick_members: bool
+    pub can_ban_members: bool
+    pub everyone_permissions: u64
     /// When the account's timeout ends, as RFC 3339, or empty.
     pub timed_out: str
     /// 1 when the community requires MFA for moderation actions.
@@ -48,7 +57,14 @@ pub struct Community {
 pub struct GuildEmoji { pub id: str, pub name: str, pub animated: bool }
 
 @derive(std.Json)
-pub struct Role { pub id: str, pub name: str, pub color: u64, pub position: i64 }
+pub struct Role {
+    pub id: str
+    pub name: str
+    pub color: u64
+    pub position: i64
+    pub permissions: u64
+    pub managed: bool
+}
 
 @derive(std.Json)
 priv struct WireGuildEmoji {
@@ -78,7 +94,7 @@ priv struct EmojisUpdateFrame { priv d: EmojisUpdate }
 
 /// A role, with its name, permission bitfield, display color and position.
 @derive(std.Json)
-pub struct Title { pub id: str, pub name: str, pub permissions: u64, pub color: u64, pub position: i64 }
+pub struct Title { pub id: str, pub name: str, pub permissions: u64, pub color: u64, pub position: i64, pub managed: bool }
 
 @derive(std.Json)
 priv struct WireRole {
@@ -87,6 +103,7 @@ priv struct WireRole {
     priv permissions: Option<str>
     priv color: Option<u64>
     priv position: Option<i64>
+    priv managed: Option<bool>
 }
 
 @derive(std.Json)
@@ -135,6 +152,12 @@ priv struct MemberUpdate {
 
 @derive(std.Json)
 priv struct MemberUpdateFrame { priv d: MemberUpdate }
+
+@derive(std.Json)
+priv struct MemberRemove { priv guild_id: str, priv user: WireUser }
+
+@derive(std.Json)
+priv struct MemberRemoveFrame { priv d: MemberRemove }
 
 /// The server treats a community with more members than this as large.
 priv const LARGE: u64 = 250
@@ -211,6 +234,15 @@ pub fn arranged(directory: Directory, reads: Reads) -> Directory {
         c.can_view_members_page = (perms & MEMBERS_PAGE_PERMISSIONS) != 0 &&
             (mfa_ok || (perms & MEMBERS_PAGE_MFA_PERMISSIONS) == 0)
         c.can_view_invites = (perms & MANAGE_GUILD) != 0 && mfa_ok
+        c.can_change_nickname = (perms & CHANGE_NICKNAME) != 0 && !is_timed_out(c.timed_out, reads.now)
+        c.can_manage_nicknames = (perms & MANAGE_NICKNAMES) != 0
+        c.can_manage_roles = (perms & MANAGE_ROLES) != 0 && mfa_ok
+        c.can_moderate_members = (perms & MODERATE_MEMBERS) != 0 && mfa_ok
+        c.can_kick_members = (perms & KICK_MEMBERS) != 0 && mfa_ok
+        c.can_ban_members = (perms & BAN_MEMBERS) != 0 && mfa_ok
+        for title in c.titles {
+            if title.id == c.id { c.everyone_permissions = title.permissions }
+        }
         // Only the member list and permission calculation need them.
         c.titles = Vec.new()
         c.member_roles = std.Map.new()
@@ -251,7 +283,7 @@ pub fn update_communities(mut list: Vec<Community>, event: str, frame: str, me: 
             take_out(mut list, gone.d.id)
         }
         true
-    } else if event == "GUILD_MEMBER_UPDATE" {
+    } else if event == "GUILD_MEMBER_UPDATE" || event == "GUILD_MEMBER_ADD" {
         let changed = std.json.decode<MemberUpdateFrame>(frame)?
         if find(list, changed.d.guild_id) is Some(at) {
             let any = false
@@ -260,11 +292,29 @@ pub fn update_communities(mut list: Vec<Community>, event: str, frame: str, me: 
                 if changed.d.user.id == me { list[at].account_roles = roles.clone() }
                 any = true
             }
+            let until = (changed.d.communication_disabled_until ?? "").clone()
+            let previous = list[at].member_timeouts.lookup_str(changed.d.user.id) ?? ""
+            if until != previous {
+                if until == "" {
+                    let _ = list[at].member_timeouts.take_or_default(changed.d.user.id)
+                } else {
+                    list[at].member_timeouts.insert(changed.d.user.id.clone(), until.clone())
+                }
+                any = true
+            }
             if changed.d.user.id == me {
-                list[at].timed_out = (changed.d.communication_disabled_until ?? "").clone()
+                list[at].timed_out = until
                 any = true
             }
             return any
+        }
+        false
+    } else if event == "GUILD_MEMBER_REMOVE" {
+        let removed = std.json.decode<MemberRemoveFrame>(frame)?.d
+        if find(list, removed.guild_id) is Some(at) {
+            let _ = list[at].member_roles.take_or_default(removed.user.id)
+            let _ = list[at].member_timeouts.take_or_default(removed.user.id)
+            return true
         }
         false
     } else if event == "GUILD_STICKERS_UPDATE" {
@@ -315,6 +365,7 @@ priv fn read_role(wire: WireRole) -> Title {
         permissions: parse_bits(wire.permissions ?? "")
         color: wire.color ?? 0
         position: wire.position ?? 0
+        managed: wire.managed ?? false
     }
 }
 
@@ -323,7 +374,8 @@ priv fn display_roles(titles: Vec<Title>, guild: str) -> Vec<Role> {
     for title in titles {
         if title.id != guild {
             roles.push(Role {
-                id: title.id.clone(), name: title.name.clone(), color: title.color, position: title.position
+                id: title.id.clone(), name: title.name.clone(), color: title.color, position: title.position,
+                permissions: title.permissions, managed: title.managed
             })
         }
     }
@@ -416,6 +468,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
     let large = false
     let titles: Vec<Title> = Vec.new()
     let member_roles: std.Map<str, Vec<str>> = std.Map.new()
+    let member_timeouts: std.Map<str, str> = std.Map.new()
     let owner = ""
     let timed_out = ""
     let mfa_level: u64 = 0
@@ -428,6 +481,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         large = list[i].large
         titles = list[i].titles.clone()
         member_roles = list[i].member_roles.clone()
+        member_timeouts = list[i].member_timeouts.clone()
         owner = list[i].owner.clone()
         timed_out = list[i].timed_out.clone()
         mfa_level = list[i].mfa_level
@@ -441,9 +495,15 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
             if member.user is Some(user) {
                 let their_roles = (member.roles ?? Vec.new()).clone()
                 member_roles.insert(user.id.clone(), their_roles.clone())
+                let until = (member.communication_disabled_until ?? "").clone()
+                if until != "" {
+                    member_timeouts.insert(user.id.clone(), until.clone())
+                } else {
+                    let _ = member_timeouts.take_or_default(user.id)
+                }
                 if user.id == me {
                     roles = move their_roles
-                    timed_out = (member.communication_disabled_until ?? "").clone()
+                    timed_out = until
                 }
             }
         }
@@ -474,10 +534,18 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         large: large
         titles: move titles
         member_roles: move member_roles
+        member_timeouts: move member_timeouts
         colors: std.Map.new()
         owner: owner
         can_view_members_page: false
         can_view_invites: false
+        can_change_nickname: false
+        can_manage_nicknames: false
+        can_manage_roles: false
+        can_moderate_members: false
+        can_kick_members: false
+        can_ban_members: false
+        everyone_permissions: 0
         timed_out: timed_out
         mfa_level: mfa_level
         emojis: move emojis

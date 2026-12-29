@@ -38,8 +38,6 @@ pub struct CustomStatus {
     pub until: str
 }
 
-priv const CHANGE_NICKNAME: u64 = 67108864
-
 @derive(std.Json)
 priv struct WireOwn {
     priv id: str

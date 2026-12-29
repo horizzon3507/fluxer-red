@@ -233,6 +233,16 @@ impl State {
         }
     }
 
+    pub(crate) fn directory_mut(&mut self) -> Option<&mut Directory> {
+        match &mut self.session {
+            Session::SignedIn {
+                link: Link::Live(directory) | Link::Lost(directory),
+                ..
+            } => Some(directory),
+            _ => None,
+        }
+    }
+
     /// Opens the messages of the channel on the screen, or closes them if there is none.
     pub fn follow_home(&mut self, tx: &mut Tx) {
         self.reconcile_members_page(tx);

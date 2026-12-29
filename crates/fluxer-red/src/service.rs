@@ -95,6 +95,8 @@ pub enum FileNews {
     DiscoveryJoin(u64, String, bool),
     Search(u64, Option<fluxer_red_net::SearchOutcome>),
     MembersSearch(u64, Option<fluxer_red_net::MemberSearchResponse>),
+    MemberModerated(Arc<()>, Result<(), NetError>),
+    MemberTimeout(Arc<()>, Option<Option<String>>),
     /// Pinned messages of a channel, or `None` if loading failed.
     Pins {
         channel: String,
@@ -148,6 +150,68 @@ pub enum FileNews {
         recipient: String,
         ok: bool,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MemberModeration {
+    UpdateMemberNickname {
+        own: bool,
+        nick: Option<String>,
+    },
+    SetMemberRole {
+        role: String,
+        assigned: bool,
+    },
+    TimeoutMember {
+        until: Option<String>,
+        reason: Option<String>,
+    },
+    KickMember,
+    BanMember {
+        delete_seconds: u64,
+        reason: Option<String>,
+        duration: u64,
+    },
+}
+
+impl MemberModeration {
+    pub(crate) fn execute(
+        &self,
+        server: &Instance,
+        token: &Secret,
+        guild: &str,
+        user: &str,
+    ) -> Result<(), NetError> {
+        match self {
+            Self::UpdateMemberNickname { own, nick } => {
+                server.update_member_nickname(token, guild, (!own).then_some(user), nick.as_deref())
+            }
+            Self::SetMemberRole {
+                role,
+                assigned: true,
+            } => server.add_member_role(token, guild, user, role),
+            Self::SetMemberRole {
+                role,
+                assigned: false,
+            } => server.remove_member_role(token, guild, user, role),
+            Self::TimeoutMember { until, reason } => {
+                server.timeout_member(token, guild, user, until.as_deref(), reason.as_deref())
+            }
+            Self::KickMember => server.kick_member(token, guild, user),
+            Self::BanMember {
+                delete_seconds,
+                reason,
+                duration,
+            } => server.ban_member(
+                token,
+                guild,
+                user,
+                *delete_seconds,
+                reason.as_deref(),
+                *duration,
+            ),
+        }
+    }
 }
 
 /// Something to do to the messages of a channel.
@@ -714,6 +778,35 @@ impl Service {
         spawn("members-search", move || {
             let result = work.file(|instance| instance.search_members(&token, &guild, &params));
             files(FileNews::MembersSearch(request, result));
+        });
+    }
+
+    pub(crate) fn moderate_member(
+        &mut self,
+        request: Arc<()>,
+        token: Secret,
+        guild: String,
+        user: String,
+        action: MemberModeration,
+    ) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        self.keep(spawn("member-moderation", move || {
+            let result = work.call(|server| action.execute(server, &token, &guild, &user));
+            files(FileNews::MemberModerated(request, result));
+        }));
+    }
+
+    pub(crate) fn member_timeout(
+        &self,
+        request: Arc<()>,
+        token: Secret,
+        guild: String,
+        user: String,
+    ) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("member-timeout", move || {
+            let result = work.call(|server| server.member_timeout(&token, &guild, &user));
+            files(FileNews::MemberTimeout(request, result.ok()));
         });
     }
 

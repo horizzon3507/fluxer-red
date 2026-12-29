@@ -66,6 +66,25 @@ pub struct Community {
     pub can_view_members_page: bool,
     #[serde(default)]
     pub can_view_invites: bool,
+    #[serde(default)]
+    pub account_roles: Vec<String>,
+    #[serde(default)]
+    pub everyone_permissions: u64,
+    #[serde(default)]
+    pub can_change_nickname: bool,
+    #[serde(default)]
+    pub can_manage_nicknames: bool,
+    #[serde(default)]
+    pub can_manage_roles: bool,
+    #[serde(default)]
+    pub can_moderate_members: bool,
+    #[serde(default)]
+    pub can_kick_members: bool,
+    #[serde(default)]
+    pub can_ban_members: bool,
+    /// Known member timeout end times, as RFC 3339 strings.
+    #[serde(default)]
+    pub member_timeouts: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
@@ -74,6 +93,10 @@ pub struct Role {
     pub name: String,
     pub color: u64,
     pub position: i64,
+    #[serde(default)]
+    pub permissions: u64,
+    #[serde(default)]
+    pub managed: bool,
 }
 
 /// A custom emoji belonging to a community.

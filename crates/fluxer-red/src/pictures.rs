@@ -199,6 +199,12 @@ impl State {
             FileNews::DiscoveryJoin(request, id, ok) => self.discovery_joined(request, id, ok, tx),
             FileNews::Search(request, result) => self.search.receive(request, result),
             FileNews::MembersSearch(request, result) => self.receive_members(request, result, tx),
+            FileNews::MemberModerated(request, result) => {
+                self.receive_member_moderation(&request, result, tx)
+            }
+            FileNews::MemberTimeout(request, result) => {
+                self.receive_member_timeout(&request, result, tx)
+            }
             FileNews::Inbox(request, result) => self.receive_inbox(request, result),
             FileNews::Favorites(request, result) => self.favorites.receive(request, result),
             FileNews::Pins { channel, messages } => self.on_pins(channel, messages),
