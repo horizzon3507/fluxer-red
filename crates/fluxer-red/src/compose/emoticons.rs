@@ -95,7 +95,7 @@ fn code_len(input: &str, offset: usize, lead: char) -> Option<usize> {
 }
 
 fn url_len(rest: &str, before: Option<char>) -> Option<usize> {
-    if before.is_some_and(word) {
+    if before.is_some_and(char::is_alphanumeric) {
         return None;
     }
     ["https://", "http://", "ftp://", "www."]
@@ -132,5 +132,19 @@ mod tests {
         );
         assert_eq!(convert("```rs\n:)"), "```rs\n:)");
         assert_eq!(convert("` sem fechar :D"), "` sem fechar 😄");
+    }
+
+    #[test]
+    fn markdown_delimiters_can_precede_a_url() {
+        assert_eq!(
+            convert(
+                "_https://example.com/:)_ **https://example.com/:D** <https://example.com/:(> (https://example.com/:P) :)"
+            ),
+            "_https://example.com/:)_ **https://example.com/:D** <https://example.com/:(> (https://example.com/:P) 🙂"
+        );
+        assert_eq!(
+            convert("xhttps://example.com/:)"),
+            "xhttps://example.com/🙂"
+        );
     }
 }
