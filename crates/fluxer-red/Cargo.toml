@@ -30,6 +30,11 @@ winresource = { version = "0.1", default-features = false }
 [dev-dependencies]
 fluxer-red-mock.workspace = true
 
+[[bench]]
+name = "runtime_perf"
+path = "src/runtime_perf.rs"
+harness = false
+
 [package.metadata.rune.bundle]
 name = "fluxer-red"
 id = "io.github.horizzon3507.fluxer-red"

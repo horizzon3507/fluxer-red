@@ -43,7 +43,7 @@ pub enum RoomNews {
 
 impl Instance {
     /// Keeps the messages of a channel, for the account with the ID `me`, and reports to `tell`, until the other end of `asks` is
-    /// dropped. It blocks, so give it a thread.
+    /// dropped. It blocks, so give it a thread. If the API moves, `moved` gets the server as found again.
     pub fn read_channel(
         &self,
         token: &Secret,
@@ -51,12 +51,14 @@ impl Instance {
         channel: &str,
         asks: &Receiver<Ask>,
         tell: &mut dyn FnMut(RoomNews),
+        moved: &mut dyn FnMut(&Instance),
     ) -> Result<(), CoreError> {
         let mut reader = Reader {
-            instance: self,
+            instance: self.clone(),
             token,
             channel,
             asks,
+            moved,
             waiting: Vec::new(),
         };
         let mut room = Room::new(channel, me)?;
@@ -120,10 +122,11 @@ fn bad(error: CoreError) -> Result<NetError, CoreError> {
 }
 
 struct Reader<'a> {
-    instance: &'a Instance,
+    instance: Instance,
     token: &'a Secret,
     channel: &'a str,
     asks: &'a Receiver<Ask>,
+    moved: &'a mut dyn FnMut(&Instance),
     /// What was asked during a wait, in order.
     waiting: Vec<Ask>,
 }
@@ -141,6 +144,7 @@ impl Reader<'_> {
     /// Returns `None` if the channel closed meanwhile.
     fn page(&mut self, before: Option<&str>) -> Option<Result<String, NetError>> {
         let mut tries = 0;
+        let mut followed = false;
         loop {
             let answer = self
                 .instance
@@ -160,7 +164,21 @@ impl Reader<'_> {
                         Err(error) => break error == TryRecvError::Disconnected,
                     }
                 };
-                return (!closed).then_some(answer);
+                if closed {
+                    return None;
+                }
+                // Once, so that addresses that keep changing don't keep it asking.
+                if answer.is_err()
+                    && !followed
+                    && let Ok(now) = self.instance.rediscover()
+                    && now.api != self.instance.api
+                {
+                    followed = true;
+                    (self.moved)(&now);
+                    self.instance = now;
+                    continue;
+                }
+                return Some(answer);
             }
             tries += 1;
             let until = Instant::now() + wait;

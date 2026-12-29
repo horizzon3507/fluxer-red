@@ -37,6 +37,7 @@ pub struct State {
     pub recent: RecentChats,
     /// A room preview and the newest gateway ID it supersedes, including when it is empty.
     pub dm_previews: HashMap<String, (String, String)>,
+    pub(crate) dm_preview_revision: u64,
     pub desk: Desk,
     pub people: People,
     pub alerts: Alerts,
@@ -56,6 +57,8 @@ pub struct State {
     pub settings: Settings,
     /// The account as every client sees it, once the live connection said it.
     pub own: Option<Own>,
+    pub(crate) directory_revision: u64,
+    pub(crate) channel_rules_revision: u64,
     pub copied: CopyButtonState,
     seq: Seq,
     /// Not there in tests and headless runs, which never use the network.
@@ -74,6 +77,7 @@ impl State {
             chat: None,
             recent: RecentChats::default(),
             dm_previews: HashMap::new(),
+            dm_preview_revision: 0,
             desk: Desk::default(),
             people: People::new(),
             alerts: Alerts::default(),
@@ -92,6 +96,8 @@ impl State {
             prefs: Store::loaded(),
             settings: Settings::default(),
             own: None,
+            directory_revision: 0,
+            channel_rules_revision: 0,
             copied: CopyButtonState::new(),
             seq: Seq::new(),
             service: None,
@@ -168,15 +174,20 @@ impl State {
             chat.fresh = false;
             chat.covers = None;
         }
+        let had_directory = self.directory().is_some();
+        let mut directory_changed = false;
         if let Event::Answer(attempt, Answer::Live(new_dir)) = &event
-            && let Session::SignedIn {
-                attempt: a,
-                link: Link::Live(old_dir) | Link::Lost(old_dir),
-                ..
-            } = &self.session
-            && *a == *attempt
+            && self.is_current(*attempt)
         {
-            if let Some(old_community) = self.home.community(old_dir)
+            let old_dir = match &self.session {
+                Session::SignedIn {
+                    link: Link::Live(d) | Link::Lost(d),
+                    ..
+                } => Some(d),
+                _ => None,
+            };
+            directory_changed = old_dir != Some(new_dir);
+            if let Some(old_community) = old_dir.and_then(|d| self.home.community(d))
                 && let Some(new_community) = new_dir
                     .communities
                     .iter()
@@ -184,25 +195,31 @@ impl State {
             {
                 self.people.sync_colors(old_community, new_community);
             }
-            for channel in &new_dir.direct {
-                if self
-                    .chat
-                    .as_ref()
-                    .is_none_or(|chat| chat.channel != channel.id)
-                    && self.dm_previews.get(&channel.id).is_some_and(|(id, _)| {
-                        (id.len(), id.as_str()) <= (channel.last.len(), channel.last.as_str())
-                    })
-                    && old_dir.direct.iter().any(|old| {
-                        old.id == channel.id
-                            && old.last == channel.last
-                            && old.preview != channel.preview
-                    })
-                {
-                    self.dm_previews.remove(&channel.id);
+            if let Some(old_dir) = old_dir.filter(|_| directory_changed) {
+                for channel in &new_dir.direct {
+                    if self
+                        .chat
+                        .as_ref()
+                        .is_none_or(|chat| chat.channel != channel.id)
+                        && self.dm_previews.get(&channel.id).is_some_and(|(id, _)| {
+                            (id.len(), id.as_str()) <= (channel.last.len(), channel.last.as_str())
+                        })
+                        && old_dir.direct.iter().any(|old| {
+                            old.id == channel.id
+                                && old.last == channel.last
+                                && old.preview != channel.preview
+                        })
+                    {
+                        self.dm_previews.remove(&channel.id);
+                    }
                 }
             }
         }
         let effects = self.session.step(&mut self.seq, event);
+        directory_changed |= had_directory != self.directory().is_some();
+        if directory_changed {
+            self.directory_revision += 1;
+        }
         if !matches!(self.session, Session::SignedIn { .. }) {
             self.home.forget();
             self.discovery.reset();
@@ -213,7 +230,13 @@ impl State {
             self.alerts.forget();
             self.avatars.forget();
             self.settings = Settings::default();
-            self.own = None;
+            if self
+                .own
+                .take()
+                .is_some_and(|own| own.rules.values().any(|rules| !rules.channels.is_empty()))
+            {
+                self.channel_rules_revision += 1;
+            }
             self.pins.clear();
             self.search.close();
             self.favorites.close();
@@ -277,17 +300,25 @@ impl State {
             self.discovery.leave();
         }
         self.reconcile_stars();
-        self.follow_people(tx);
-        self.show_avatars();
-        if let (Some(service), Some(_)) = (&self.service, self.directory()) {
-            service.watch(self.focus());
+        let directory = self.directory();
+        let (community, selected) = directory
+            .map(|d| self.home.selection(d))
+            .unwrap_or_default();
+        let people = self.listed_channel(selected, community.is_some());
+        let place = (self.service.is_some() && directory.is_some())
+            .then(|| community.map_or_else(String::new, |c| c.id.clone()));
+        let selected = selected.filter(|c| home::can_open(c));
+        let changed =
+            self.chat.as_ref().map(|chat| chat.channel.as_str()) != selected.map(|c| c.id.as_str());
+        let open = selected
+            .filter(|_| changed)
+            .map(|c| (c.id.clone(), c.last.clone()));
+        self.follow_people(people, tx);
+        if let (Some(service), Some(place)) = (&self.service, place) {
+            service.watch(self.people_focus(place));
         }
-        let open = self
-            .directory()
-            .and_then(|directory| self.home.channel(directory))
-            .filter(|channel| home::can_open(channel))
-            .map(|channel| channel.id.clone());
-        if self.chat.as_ref().map(|chat| &chat.channel) == open.as_ref() {
+        if !changed {
+            self.show_avatars();
             return;
         }
         // The messages of one channel must not fade out under the name of another.
@@ -305,17 +336,22 @@ impl State {
         };
         let (token, me) = (account.token.clone(), account.user.id.clone());
         let cached = open
-            .as_deref()
-            .and_then(|channel| self.recent.take(channel));
+            .as_ref()
+            .and_then(|(channel, _)| self.recent.take(channel));
         if let Some(previous) = self.chat.take() {
             self.recent.save(previous);
         }
-        self.chat = open.map(|channel| {
+        let online = self.online();
+        self.chat = open.map(|(channel, last)| {
             let attempt = self.seq.next();
-            match cached {
+            let mut chat = match cached {
                 Some(cached) => Chat::from_cached(attempt, channel, cached),
                 None => Chat::new(attempt, channel),
+            };
+            if online {
+                chat.covers = Some(last);
             }
+            chat
         });
         if let Some(chat) = &self.chat {
             self.desk.open(&chat.channel);
@@ -324,7 +360,6 @@ impl State {
         }
         self.apply_pending();
         self.show_pictures();
-        self.note_covered();
         self.show_avatars();
         match (&mut self.service, &self.chat) {
             (Some(service), Some(chat)) => {
@@ -361,8 +396,11 @@ impl State {
                     .to_owned();
                 let summary =
                     last.map_or_else(String::new, |m| crate::message::announcement(self, m));
-                self.dm_previews
-                    .insert(chat.channel.clone(), (covered, summary));
+                let preview = (covered, summary);
+                if self.dm_previews.get(&chat.channel) != Some(&preview) {
+                    self.dm_previews.insert(chat.channel.clone(), preview);
+                    self.dm_preview_revision += 1;
+                }
             }
             if let (RoomNews::Page(new), Some(old)) = (&news, chat.page())
                 && let Some(last) = new.messages.last()
@@ -1294,7 +1332,7 @@ mod tests {
         else {
             return None;
         };
-        rt.state.home.channel(directory).map(|c| c.id.clone())
+        rt.state.home.selection(directory).1.map(|c| c.id.clone())
     }
 
     fn at_home() -> Runtime<State> {
@@ -1650,6 +1688,84 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_arrow_navigation_mounts_an_offscreen_channel() {
+        let mut state = State::new();
+        let mut places = directory();
+        let template = places.direct[0].clone();
+        places.direct = (0..70)
+            .map(|i| fluxer_red_net::Channel {
+                id: (1000 + i).to_string(),
+                ..template.clone()
+            })
+            .collect();
+        signed_in(&mut state, "Marina", true, Link::Live(places));
+        let mut rt = Runtime::new(state, view, (1080., 720.), Env::new(true, 1.));
+        settle(&mut rt);
+        assert!(rt.find("channel-1020").is_none());
+        press(&mut rt, "channel-1000");
+        rt.update(|_, tx| tx.focus("channel-1000", true));
+        for _ in 0..20 {
+            rt.key(KeyEvent::from(Key::Down));
+            rt.frame(1. / 60.);
+        }
+        settle(&mut rt);
+        assert_eq!(open(&rt).as_deref(), Some("1020"));
+        assert!(rt.find("channel-1020").is_some());
+    }
+
+    #[test]
+    fn sidebar_typeahead_opens_an_offscreen_dm() {
+        let mut rt = large_dm_sidebar();
+        press(&mut rt, "channel-1000");
+        rt.update(|_, tx| tx.focus("channel-1000", true));
+        rt.frame(1. / 60.);
+        assert!(rt.find("channel-1069").is_none());
+        for letter in ["p", "e", "r"] {
+            rt.key(KeyEvent::from(Key::Text(letter.into())));
+            rt.frame(1. / 60.);
+        }
+        settle(&mut rt);
+        assert_eq!(open(&rt).as_deref(), Some("1069"));
+        assert_eq!(rt.presented_focus_key(), Some("channel-1069"));
+    }
+
+    #[test]
+    fn sidebar_tab_enters_the_offscreen_dm_selected_by_quick_navigation() {
+        let mut rt = large_dm_sidebar();
+        assert!(rt.find("channel-1069").is_none());
+        rt.update(|s, tx| s.go_to_channel("1069", tx));
+        settle(&mut rt);
+        assert_eq!(open(&rt).as_deref(), Some("1069"));
+        assert!(rt.find("channel-1069").is_some());
+        rt.update(|_, tx| tx.focus("place", true));
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent::from(Key::Tab));
+        settle(&mut rt);
+        assert_eq!(rt.presented_focus_key(), Some("channel-1069"));
+    }
+
+    fn large_dm_sidebar() -> Runtime<State> {
+        let mut state = State::new();
+        let mut places = directory();
+        let template = places.direct[0].clone();
+        places.direct = (0..70)
+            .map(|i| fluxer_red_net::Channel {
+                id: (1000 + i).to_string(),
+                name: match i {
+                    68 => "Pedro".into(),
+                    69 => "Perla".into(),
+                    _ => format!("Conversa {i}"),
+                },
+                ..template.clone()
+            })
+            .collect();
+        signed_in(&mut state, "Marina", true, Link::Live(places));
+        let mut rt = Runtime::new(state, view, (1080., 720.), Env::new(true, 1.));
+        settle(&mut rt);
+        rt
+    }
+
+    #[test]
     fn collapsed_categories_keep_mentions_but_hide_read_threads() {
         let mut state = State::new();
         let mut places = directory();
@@ -1711,9 +1827,12 @@ mod tests {
         press(&mut rt, "channel-102");
         let mut left = directory();
         left.communities.remove(0);
-        if let Session::SignedIn { link, .. } = &mut rt.state.session {
-            *link = Link::Live(left);
-        }
+        rt.update(move |s, tx| {
+            let Session::SignedIn { attempt, .. } = s.session else {
+                panic!("expected a signed-in session");
+            };
+            s.on(Event::Answer(attempt, Answer::Live(left)), tx);
+        });
         rt.invalidate();
         rt.frame(1.0 / 60.0);
         assert!(rt.find("channel-200").is_some());

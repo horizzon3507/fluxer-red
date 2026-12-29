@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    ops::Range,
     sync::Arc,
 };
 
@@ -28,6 +29,17 @@ pub struct Avatars {
     busy: usize,
     /// Bumped each time a decoded image lands, so memos know when an asset changed.
     next_rev: u64,
+    icon_revision: u64,
+    avatar_revision: u64,
+    chat_scan: Option<ChatScan>,
+}
+
+#[derive(PartialEq, Eq)]
+struct ChatScan {
+    attempt: rune::machine::Attempt,
+    messages: u64,
+    directory: u64,
+    rows: Range<usize>,
 }
 
 enum Slot {
@@ -38,6 +50,22 @@ enum Slot {
 }
 
 impl Avatars {
+    pub fn icon_revision(&self) -> u64 {
+        self.icon_revision
+    }
+
+    pub fn avatar_revision(&self) -> u64 {
+        self.avatar_revision
+    }
+
+    fn changed(&mut self, asset: &Asset) {
+        match asset {
+            Asset::Icon { .. } => self.icon_revision += 1,
+            Asset::Avatar { .. } => self.avatar_revision += 1,
+            _ => {}
+        }
+    }
+
     pub fn get(&self, asset: &Asset) -> Option<&Image> {
         match self.all.get(asset) {
             Some(Slot::Ready(_, image)) => Some(image),
@@ -63,11 +91,23 @@ impl Avatars {
         }
         self.next_rev += 1;
         let rev = self.next_rev;
+        self.changed(&asset);
         self.all.insert(asset, Slot::Ready(rev, image));
         self.trim();
     }
 
     pub fn forget(&mut self) {
+        self.chat_scan = None;
+        if self.all.iter().any(|(asset, slot)| {
+            matches!(asset, Asset::Icon { .. }) && matches!(slot, Slot::Ready(..))
+        }) {
+            self.icon_revision += 1;
+        }
+        if self.all.iter().any(|(asset, slot)| {
+            matches!(asset, Asset::Avatar { .. }) && matches!(slot, Slot::Ready(..))
+        }) {
+            self.avatar_revision += 1;
+        }
         self.all.clear();
         self.order.clear();
     }
@@ -92,7 +132,10 @@ impl Avatars {
                 break;
             };
             if let Some(oldest) = self.order.remove(index) {
-                self.all.remove(&oldest);
+                self.chat_scan = None;
+                if matches!(self.all.remove(&oldest), Some(Slot::Ready(..))) {
+                    self.changed(&oldest);
+                }
             }
         }
     }
@@ -111,11 +154,41 @@ impl Avatars {
 impl State {
     /// Queues downloads for community icons and avatars currently reachable on the screen.
     pub fn show_avatars(&mut self) {
-        self.queue_avatars(true);
+        self.avatars.chat_scan = None;
+        self.queue_avatars(true, None);
     }
 
-    fn queue_avatars(&mut self, enqueue_missing: bool) {
-        let wanted = self.needed_assets();
+    pub fn show_scrolling_avatars(&mut self) {
+        let Some(chat) = &self.chat else { return };
+        let Some(page) = chat.page() else { return };
+        let rows = chat_asset_rows(&chat.rows, page.messages.len());
+        if self.avatars.chat_scan.as_ref().is_some_and(|scan| {
+            scan.attempt == chat.attempt
+                && scan.messages == chat.message_revision
+                && scan.directory == self.directory_revision
+                && scan.rows.start <= rows.start
+                && scan.rows.end >= rows.end
+        }) {
+            return;
+        }
+        let scan = ChatScan {
+            attempt: chat.attempt,
+            messages: chat.message_revision,
+            directory: self.directory_revision,
+            rows: rows.start.saturating_sub(4)..rows.end.saturating_add(4).min(page.messages.len()),
+        };
+        self.queue_avatars(true, Some(scan));
+    }
+
+    fn queue_avatars(&mut self, enqueue_missing: bool, scan: Option<ChatScan>) {
+        let rows = scan
+            .as_ref()
+            .or(self.avatars.chat_scan.as_ref())
+            .map(|scan| &scan.rows);
+        let (wanted, complete) = self.needed_assets_in(rows);
+        if enqueue_missing {
+            self.avatars.chat_scan = scan.filter(|_| complete);
+        }
         let Some(service) = &self.service else {
             return;
         };
@@ -147,6 +220,7 @@ impl State {
         self.desk.expressions.loaded(&asset);
         self.avatars.busy = self.avatars.busy.saturating_sub(1);
         if let Some(slot) = self.avatars.all.get_mut(&asset) {
+            let changed = image.is_some() || matches!(slot, Slot::Ready(..));
             *slot = match image {
                 Some(image) => {
                     self.avatars.next_rev += 1;
@@ -154,10 +228,13 @@ impl State {
                 }
                 None => Slot::Failed,
             };
+            if changed {
+                self.avatars.changed(&asset);
+            }
         }
         self.avatars.trim();
         // Drain the pending batch without re-enqueuing images evicted by this download.
-        self.queue_avatars(false);
+        self.queue_avatars(false, None);
     }
 
     /// Display role color (`0xRRGGBB`) for `user_id` in the open community, or `0` for none.
@@ -176,7 +253,12 @@ impl State {
         self.people.color_of(user_id)
     }
 
+    #[cfg(test)]
     fn needed_assets(&self) -> Vec<Asset> {
+        self.needed_assets_in(None).0
+    }
+
+    fn needed_assets_in(&self, rows: Option<&Range<usize>>) -> (Vec<Asset>, bool) {
         const MAX_RAIL: usize = 96;
         const MAX_DIRECT: usize = 64;
         const MAX_MEMBERS: usize = 96;
@@ -187,6 +269,7 @@ impl State {
             if out.len() < MAX_COUNT && seen.insert(asset.clone()) {
                 out.push(asset);
             }
+            out.len() < MAX_COUNT
         };
         if let Session::SignedIn { account, .. } = &self.session
             && let Some(asset) = account_asset(&account.user)
@@ -194,7 +277,9 @@ impl State {
             push(asset);
         }
         for asset in self.desk.expressions.pending() {
-            push(asset);
+            if !push(asset) {
+                return (out, false);
+            }
         }
         if let Some(card) = &self.profile {
             if let Some(asset) = card.avatar_asset() {
@@ -205,10 +290,18 @@ impl State {
             }
         }
         if self.home.exploring {
-            self.discovery.assets().for_each(&mut push);
+            for asset in self.discovery.assets() {
+                if !push(asset) {
+                    return (out, false);
+                }
+            }
         }
         if self.home.members_open {
-            crate::members_page::assets(self).for_each(&mut push);
+            for asset in crate::members_page::assets(self) {
+                if !push(asset) {
+                    return (out, false);
+                }
+            }
         }
         let open_community = self.directory().and_then(|d| self.home.community(d));
         if let Some(community) = open_community
@@ -242,66 +335,89 @@ impl State {
         if let Some(chat) = &self.chat
             && let Some(page) = chat.page()
         {
-            // Queue visible stickers before offscreen message authors so a long chat history
-            // cannot crowd out stickers currently on screen.
             let count = page.messages.len();
-            let end = (chat.rows.end + 4).min(count);
-            let start = chat.rows.start.saturating_sub(5).min(end);
-            for message in &page.messages[start..end] {
+            let rows = rows
+                .cloned()
+                .unwrap_or_else(|| chat_asset_rows(&chat.rows, count));
+            let window = &page.messages[rows.start.min(count)..rows.end.min(count)];
+            for message in window {
                 for sticker in &message.stickers {
-                    if let Some(asset) = crate::embeds::sticker_asset(sticker) {
-                        push(asset);
+                    if let Some(asset) = crate::embeds::sticker_asset(sticker)
+                        && !push(asset)
+                    {
+                        return (out, false);
                     }
                 }
             }
-            for message in page.messages.iter().rev() {
-                if let Some(asset) = person_asset(&message.author) {
-                    push(asset);
+            for message in window.iter().rev() {
+                if let Some(asset) = person_asset(&message.author)
+                    && !push(asset)
+                {
+                    return (out, false);
                 }
                 for reaction in &message.reactions {
-                    if let Some(asset) = emoji_asset_for(self, &reaction.id) {
-                        push(asset);
+                    if let Some(asset) = emoji_asset_for(self, &reaction.id)
+                        && !push(asset)
+                    {
+                        return (out, false);
                     }
                 }
                 for block in &message.blocks {
                     for run in &block.runs {
                         if run.kind == fluxer_red_net::RunKind::Emoji
                             && let Some(asset) = emoji_run_asset(self, run)
+                            && !push(asset)
                         {
-                            push(asset);
+                            return (out, false);
                         }
                     }
                 }
             }
         }
         for person in self.desk.reactors_people() {
-            if let Some(asset) = person_asset(person) {
-                push(asset);
+            if let Some(asset) = person_asset(person)
+                && !push(asset)
+            {
+                return (out, true);
             }
         }
         if let Some(community) = open_community {
             for emoji in &community.emojis {
-                push(Asset::Emoji {
+                if !push(Asset::Emoji {
                     id: emoji.id.clone(),
                     animated: emoji.animated,
-                });
+                }) {
+                    return (out, true);
+                }
             }
         }
         if let Some(directory) = self.directory() {
             for community in &directory.communities {
-                if let Some(asset) = community_asset(community) {
-                    push(asset);
+                if let Some(asset) = community_asset(community)
+                    && !push(asset)
+                {
+                    return (out, true);
                 }
             }
             for channel in &directory.direct {
                 for person in &channel.people {
-                    if let Some(asset) = person_asset(person) {
-                        push(asset);
+                    if let Some(asset) = person_asset(person)
+                        && !push(asset)
+                    {
+                        return (out, true);
                     }
                 }
             }
         }
-        out
+        (out, true)
+    }
+}
+
+fn chat_asset_rows(rows: &Range<usize>, count: usize) -> Range<usize> {
+    if rows.is_empty() {
+        0..count
+    } else {
+        rows.start.saturating_sub(5).min(count)..rows.end.saturating_add(4).min(count)
     }
 }
 
@@ -588,6 +704,39 @@ mod tests {
                 })
                 .is_some()
         );
+    }
+
+    #[test]
+    fn scrolling_reuses_covered_assets_until_rows_or_content_change() {
+        let mut s = State::new();
+        let mut chat = crate::chat::Chat::new(rune::machine::Attempt(1), "chat".into());
+        chat.on(fluxer_red_net::RoomNews::Page(fluxer_red_net::Page {
+            messages: (0..50)
+                .map(|id| crate::chat::sample(&id.to_string(), "hi"))
+                .collect(),
+            more: false,
+        }));
+        chat.rows = 12..20;
+        s.chat = Some(chat);
+        s.show_scrolling_avatars();
+        assert_eq!(s.avatars.chat_scan.as_ref().unwrap().rows, 3..28);
+        s.chat.as_mut().unwrap().rows = 13..21;
+        s.show_scrolling_avatars();
+        assert_eq!(s.avatars.chat_scan.as_ref().unwrap().rows, 3..28);
+        s.chat.as_mut().unwrap().rows = 30..40;
+        s.show_scrolling_avatars();
+        assert_eq!(s.avatars.chat_scan.as_ref().unwrap().rows, 21..48);
+        s.chat.as_mut().unwrap().message_revision += 1;
+        s.show_scrolling_avatars();
+        assert_eq!(
+            s.avatars.chat_scan.as_ref().unwrap().messages,
+            s.chat.as_ref().unwrap().message_revision
+        );
+        s.avatars.forget();
+        assert!(s.avatars.chat_scan.is_none());
+        s.chat = None;
+        s.show_scrolling_avatars();
+        assert!(s.avatars.chat_scan.is_none());
     }
 
     #[test]

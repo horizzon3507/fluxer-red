@@ -335,3 +335,34 @@ fn the_badge_counts_unread_mentions_only_with_the_choice_on() {
     rt.update(|s, _| s.prefs.change(|p| p.badge = false));
     assert_eq!(rt.state.badge_count(), 0);
 }
+
+#[test]
+fn syncing_the_badge_tracks_marks_preferences_and_directory_removal() {
+    let mut rt = reading("99", "98");
+    rt.update(|s, tx| {
+        let Session::SignedIn { attempt, .. } = s.session else {
+            unreachable!()
+        };
+        s.window = Some(rune::WindowHandle::new("badge-test"));
+        s.prefs.change(|p| p.badge = true);
+        s.sync_badge();
+        assert_eq!(s.badged, Some(0));
+
+        let mut directory = s.directory().unwrap().clone();
+        directory.direct[0].unread_mentions = 2;
+        s.on(Event::Answer(attempt, Answer::Live(directory)), tx);
+        s.sync_badge();
+        assert_eq!(s.badged, Some(2));
+        s.sync_badge();
+        assert_eq!(s.badged, Some(2));
+        s.prefs.change(|p| p.badge = false);
+        s.sync_badge();
+        assert_eq!(s.badged, Some(0));
+        s.prefs.change(|p| p.badge = true);
+        s.sync_badge();
+        assert_eq!(s.badged, Some(2));
+        s.on(Event::Answer(attempt, Answer::Outdated), tx);
+        s.sync_badge();
+        assert_eq!(s.badged, Some(0));
+    });
+}

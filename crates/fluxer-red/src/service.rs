@@ -270,6 +270,8 @@ struct Work {
     room: Arc<Mutex<Option<Sender<Ask>>>>,
     /// Where files are asked for, so each one doesn't have to look for the server.
     server: Arc<Mutex<Option<Instance>>>,
+    /// Where assets are kept between launches.
+    disk: Option<disk::Disk>,
 }
 
 impl Service {
@@ -290,6 +292,7 @@ impl Service {
             settle: SETTLE,
             room: Arc::default(),
             server: Arc::default(),
+            disk: None,
         };
         Self {
             work,
@@ -320,6 +323,13 @@ impl Service {
                 show(answer);
             }
         }));
+    }
+
+    /// Keeps downloaded assets in this folder, to not download them again.
+    pub fn keep_assets_in(&mut self, folder: PathBuf) {
+        let disk = disk::Disk::new(folder);
+        self.work.disk = Some(disk.clone());
+        spawn("asset cache", move || disk.prune());
     }
 
     pub fn cancel(&mut self) {
@@ -405,16 +415,7 @@ impl Service {
     pub fn asset(&self, asset: Asset) {
         let (work, files) = (self.work.clone(), self.files.clone());
         spawn("asset", move || {
-            let image = work.file(|server| server.asset(&asset)).and_then(|bytes| {
-                if matches!(
-                    asset,
-                    Asset::Gif(_) | Asset::Sticker { .. } | Asset::Emoji { animated: true, .. }
-                ) {
-                    decode_motion(bytes, 1024 * 1024)
-                } else {
-                    decode(bytes)
-                }
-            });
+            let image = work.asset_image(&asset);
             files(FileNews::Asset { asset, image });
         });
     }
@@ -587,7 +588,7 @@ impl Service {
     ) {
         let (work, files) = (self.work.clone(), self.files.clone());
         spawn("reaction users", move || {
-            let people = Instance::discover(&work.address).and_then(|server| {
+            let people = work.call(|server| {
                 server.reaction_users(&token, &channel, &message, &emoji, after.as_deref())
             });
             files(FileNews::Reactors {
@@ -643,8 +644,7 @@ impl Service {
     ) {
         let (work, report) = (self.work.clone(), self.report.clone());
         self.keep(spawn("favorite-channels", move || {
-            let result = Instance::discover(&work.address)
-                .and_then(|instance| instance.favorite_channels(&token, edit.as_ref()));
+            let result = work.call(|instance| instance.favorite_channels(&token, edit.as_ref()));
             report(attempt, Answer::FavoriteChannels(result));
         }));
     }
@@ -653,8 +653,7 @@ impl Service {
     pub fn change(&mut self, attempt: Attempt, token: Secret, change: Change) {
         let (work, report) = (self.work.clone(), self.report.clone());
         self.keep(spawn("change", move || {
-            let result = Instance::discover(&work.address)
-                .and_then(|instance| instance.change(&token, &change));
+            let result = work.call(|instance| instance.change(&token, &change));
             report(attempt, Answer::Changed(change, result));
         }));
     }
@@ -663,8 +662,7 @@ impl Service {
     pub fn tell_typing(&self, token: Secret, channel: String) {
         let work = self.work.clone();
         spawn("typing", move || {
-            let told = Instance::discover(&work.address)
-                .and_then(|instance| instance.typing(&token, &channel));
+            let told = work.call(|instance| instance.typing(&token, &channel));
             if let Err(error) = told {
                 eprintln!("fluxer-red: can't say that the account is writing: {error}");
             }
@@ -849,7 +847,7 @@ impl Service {
     ) -> impl FnOnce() + Send + 'static {
         let work = self.work.clone();
         move || {
-            if let Ok(instance) = Instance::discover(&work.address) {
+            if let Ok(instance) = work.instance() {
                 for edit in pending {
                     if let Err(error) = instance.favorite_channels(&token, Some(&edit)) {
                         eprintln!("fluxer-red: could not save favorite channels: {error}");
@@ -892,20 +890,71 @@ impl Work {
         result.ok()
     }
 
+    /// An asset from disk if it was kept, else from the server.
+    fn asset_image(&self, asset: &Asset) -> Option<Image> {
+        let decoded = |bytes| {
+            if matches!(
+                asset,
+                Asset::Gif(_) | Asset::Sticker { .. } | Asset::Emoji { animated: true, .. }
+            ) {
+                decode_motion(bytes, 1024 * 1024)
+            } else {
+                decode(bytes)
+            }
+        };
+        // A GIF comes from another site, where an address can change what it names.
+        let kept = self
+            .disk
+            .as_ref()
+            .filter(|_| !matches!(asset, Asset::Gif(_)))
+            .and_then(|disk| Some((disk, self.instance().ok()?.asset_url(asset)?)));
+        if let Some((disk, url)) = &kept
+            && let Some(bytes) = disk.read(url)
+        {
+            if let Some(image) = decoded(bytes) {
+                return Some(image);
+            }
+            disk.remove(url);
+        }
+        let bytes = self.file(|server| server.asset(asset))?;
+        let Some((disk, url)) = kept else {
+            return decoded(bytes);
+        };
+        let image = decoded(bytes.clone())?;
+        disk.write(&url, &bytes);
+        Some(image)
+    }
+
     fn call<T>(&self, ask: impl FnOnce(&Instance) -> Result<T, NetError>) -> Result<T, NetError> {
-        let server = || self.server.lock().unwrap_or_else(|e| e.into_inner());
-        let known = server().clone();
-        let result = known
-            .map_or_else(|| Instance::discover(&self.address), Ok)
-            .and_then(|instance| {
-                *server() = Some(instance.clone());
-                ask(&instance)
-            });
+        let result = self.instance().and_then(|instance| ask(&instance));
         if result.is_err() {
             // The server can have moved.
-            *server() = None;
+            self.forget_instance();
         }
         result
+    }
+
+    /// The server as last discovered. Sharing it also shares its open connections.
+    fn instance(&self) -> Result<Instance, NetError> {
+        let known = self
+            .server
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(known) = known {
+            return Ok(known);
+        }
+        let found = Instance::discover(&self.address)?;
+        self.keep_instance(found.clone());
+        Ok(found)
+    }
+
+    fn keep_instance(&self, instance: Instance) {
+        *self.server.lock().unwrap_or_else(|e| e.into_inner()) = Some(instance);
+    }
+
+    fn forget_instance(&self) {
+        *self.server.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     fn ask_room(&self, ask: Ask) {
@@ -922,20 +971,23 @@ impl Work {
         write: &Write,
         moved: impl Fn() + 'static,
     ) -> Result<(), NetError> {
-        let instance = Instance::discover(&self.address)?;
-        let frame = match write {
-            Write::Send(draft, transfer) => instance.send(token, channel, draft, transfer, moved),
-            Write::Edit { id, text } => instance.edit(token, channel, id, text),
-            Write::Delete { id } => instance.delete(token, channel, id),
-            Write::React { me, id, emoji, on } => {
-                instance.react(token, me, channel, id, emoji, *on)
-            }
-            Write::RemoveReaction { id, emoji, user } => {
-                return instance.remove_reaction(token, channel, id, emoji, user);
-            }
-        }?;
-        self.ask_room(Ask::Frame(frame));
-        Ok(())
+        self.call(|instance| {
+            let frame = match write {
+                Write::Send(draft, transfer) => {
+                    instance.send(token, channel, draft, transfer, moved)
+                }
+                Write::Edit { id, text } => instance.edit(token, channel, id, text),
+                Write::Delete { id } => instance.delete(token, channel, id),
+                Write::React { me, id, emoji, on } => {
+                    instance.react(token, me, channel, id, emoji, *on)
+                }
+                Write::RemoveReaction { id, emoji, user } => {
+                    return instance.remove_reaction(token, channel, id, emoji, user);
+                }
+            }?;
+            self.ask_room(Ask::Frame(frame));
+            Ok(())
+        })
     }
 
     fn read_channel(
@@ -947,9 +999,17 @@ impl Work {
         tell: &mut dyn FnMut(RoomNews),
     ) {
         loop {
-            match Instance::discover(&self.address) {
+            match self.instance() {
                 Ok(instance) => {
-                    if let Err(bug) = instance.read_channel(token, me, channel, asks, tell) {
+                    let tell_room = &mut |news| {
+                        if matches!(news, RoomNews::Failed(_)) {
+                            self.forget_instance();
+                        }
+                        tell(news);
+                    };
+                    let moved = &mut |now: &Instance| self.keep_instance(now.clone());
+                    let read = instance.read_channel(token, me, channel, asks, tell_room, moved);
+                    if let Err(bug) = read {
                         tell(RoomNews::Failed(NetError::BadAnswer(bug.to_string())));
                     }
                     return;
@@ -987,7 +1047,8 @@ impl Work {
             eprintln!("fluxer-red: the login in the keychain is damaged");
             return Answer::NothingSaved;
         };
-        let instance = match Instance::discover(&self.address) {
+        self.forget_instance();
+        let instance = match self.instance() {
             Ok(instance) => instance,
             Err(error) => {
                 eprintln!("fluxer-red: can't confirm the saved login: {error}");
@@ -1019,8 +1080,7 @@ impl Work {
 
     /// Returns `None` if the person cancelled.
     fn sign_in(&self, cancelled: &mpsc::Receiver<()>, show: &dyn Fn(Answer)) -> Option<Answer> {
-        let started = Instance::discover(&self.address)
-            .and_then(|instance| Ok((Handoff::start(&instance)?, instance)));
+        let started = self.call(|instance| Ok((Handoff::start(instance)?, instance.clone())));
         let (handoff, instance) = match started {
             Ok(started) => started,
             Err(error) => return Some(Answer::Failed(problem(&error))),
@@ -1084,7 +1144,7 @@ impl Work {
     ) -> Option<Answer> {
         let mut discovery_enabled = true;
         loop {
-            match Instance::discover(&self.address) {
+            match self.instance() {
                 Ok(instance) => {
                     if discovery_enabled != instance.discovery_enabled {
                         discovery_enabled = instance.discovery_enabled;
@@ -1129,6 +1189,7 @@ impl Work {
                 }
                 Err(error) => eprintln!("fluxer-red: can't find the live connection: {error}"),
             }
+            self.forget_instance();
             show(Answer::Down);
             if !watch.pause(self.lost) {
                 return None;
@@ -1139,7 +1200,6 @@ impl Work {
     /// Runs until the other side is gone, then tries once more what is left.
     fn tell_read(&self, token: &Secret, marks: &mpsc::Receiver<(String, String)>) {
         let mut left = HashMap::new();
-        let mut instance = None;
         while let Ok((channel, id)) = marks.recv() {
             left.insert(channel, id);
             let mut wait = self.settle;
@@ -1152,7 +1212,7 @@ impl Work {
                         Err(end) => break end,
                     }
                 };
-                match self.send_read(token, &mut instance, &mut left) {
+                match self.send_read(token, &mut left) {
                     Some(retry) if end == RecvTimeoutError::Timeout => wait = retry,
                     _ => break,
                 }
@@ -1161,16 +1221,9 @@ impl Work {
     }
 
     /// Returns how long to wait if something is still `left`.
-    fn send_read(
-        &self,
-        token: &Secret,
-        instance: &mut Option<Instance>,
-        left: &mut HashMap<String, String>,
-    ) -> Option<Duration> {
-        if instance.is_none() {
-            *instance = Instance::discover(&self.address).ok();
-        }
-        let Some(server) = instance else {
+    fn send_read(&self, token: &Secret, left: &mut HashMap<String, String>) -> Option<Duration> {
+        // Asked each time, since the open channel can find that the API moved.
+        let Ok(server) = self.instance() else {
             return Some(RETRY);
         };
         let marks: Vec<_> = left.iter().map(|(c, id)| (c.clone(), id.clone())).collect();
@@ -1188,9 +1241,9 @@ impl Work {
                     _ => None,
                 };
                 eprintln!("fluxer-red: can't mark a channel read: {error}");
+                // The server can have moved.
+                self.forget_instance();
                 if wait.is_some() {
-                    // The server can have moved.
-                    *instance = None;
                     return wait;
                 }
             }
@@ -1221,7 +1274,7 @@ impl Work {
 
     fn sign_out(&self, token: &Secret) {
         self.forget(token);
-        let ended = Instance::discover(&self.address).and_then(|i| i.sign_out(token));
+        let ended = self.call(|instance| instance.sign_out(token));
         if let Err(error) = ended {
             eprintln!("fluxer-red: the session is still open on the server: {error}");
         }
@@ -1231,6 +1284,9 @@ impl Work {
     fn forget(&self, token: &Secret) {
         self.forget_in(VAULT, token);
         self.forget_in(LEGACY_VAULT, token);
+        if let Some(disk) = &self.disk {
+            disk.clear();
+        }
     }
 
     fn forget_in(&self, vault: &str, token: &Secret) {
@@ -1320,5 +1376,8 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) -> JoinHandle<()> {
         .expect("start a thread")
 }
 
+#[cfg(test)]
+mod bench;
+mod disk;
 #[cfg(test)]
 mod tests;

@@ -116,6 +116,7 @@ impl State {
         };
         let messages = chat.page().map_or(&[][..], |page| &page.messages);
         let window = &messages[around(&chat.rows, messages.len())];
+        let sharpness = self.sharpness();
         let mut wants: Vec<(String, String, u32)> = Vec::new();
         for m in window.iter().filter(|message| message::is_normal(message)) {
             for file in &m.files {
@@ -123,13 +124,13 @@ impl State {
                     && is_picture(file)
                     && (!file.covered || is_revealed(self, m))
                 {
-                    let width = (size(file)[0] * SHARPNESS).min(file.width as f32).ceil() as u32;
+                    let width = (size(file)[0] * sharpness).min(file.width as f32).ceil() as u32;
                     wants.push((file.id.clone(), file.url.clone(), width));
                 }
             }
             for embed in &m.embeds {
                 if crate::embeds::visible(self, embed) {
-                    embed_wants(embed, &mut wants);
+                    embed_wants(embed, sharpness, &mut wants);
                 }
             }
         }
@@ -269,12 +270,16 @@ impl State {
         }
     }
 
+    fn sharpness(&self) -> f32 {
+        sharpness(self.window.as_ref().and_then(rune::WindowHandle::scale))
+    }
+
     pub fn open_lightbox(&mut self, item: Lightbox) {
         self.pictures.unopened = None;
         let full_key = format!("full:{}", item.id);
         let want_full = !item.url.is_empty()
             && !self.pictures.all.contains_key(&full_key)
-            && (item.width == 0 || item.width > (WIDEST * SHARPNESS) as u64);
+            && (item.width == 0 || item.width > (WIDEST * self.sharpness()) as u64);
         if want_full
             && let (Some(service), Session::SignedIn { account, .. }) =
                 (&self.service, &self.session)
@@ -627,16 +632,25 @@ pub fn sample(s: &mut State) -> Message {
     message
 }
 
-fn embed_wants(embed: &fluxer_red_net::Embed, wants: &mut Vec<(String, String, u32)>) {
+/// Pixels to ask per point: as many as the screen has, up to `SHARPNESS`.
+fn sharpness(scale: Option<f64>) -> f32 {
+    scale.map_or(SHARPNESS, |scale| (scale as f32).clamp(1.0, SHARPNESS))
+}
+
+fn embed_wants(
+    embed: &fluxer_red_net::Embed,
+    sharpness: f32,
+    wants: &mut Vec<(String, String, u32)>,
+) {
     let main = crate::embeds::standalone(embed).or(embed.image.as_ref());
     if let Some(media) = main
         && !media.url.is_empty()
     {
         let [w, _] = crate::embeds::fit_media(media, 400.0, 260.0);
         let width = if media.width > 0 {
-            (w * SHARPNESS).min(media.width as f32).ceil() as u32
+            (w * sharpness).min(media.width as f32).ceil() as u32
         } else {
-            (w * SHARPNESS).ceil() as u32
+            (w * sharpness).ceil() as u32
         };
         wants.push((
             crate::embeds::media_key(&media.url),
@@ -651,7 +665,7 @@ fn embed_wants(embed: &fluxer_red_net::Embed, wants: &mut Vec<(String, String, u
         wants.push((
             crate::embeds::media_key(&thumb.url),
             thumb.url.clone(),
-            (72.0 * SHARPNESS) as u32,
+            (72.0 * sharpness) as u32,
         ));
     }
 }

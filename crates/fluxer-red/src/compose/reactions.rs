@@ -284,6 +284,7 @@ impl State {
             && let Loaded::Ready { page, .. } = &mut chat.page
         {
             apply(page, id, &emoji, on, true);
+            chat.row_prep.get_mut().remove(id);
         }
         self.desk.reactions.busy.push(Pending {
             channel: channel.clone(),
@@ -335,6 +336,7 @@ impl State {
             && let Loaded::Ready { page, .. } = &mut chat.page
         {
             apply(page, id, &emoji, false, is_self);
+            chat.row_prep.get_mut().remove(id);
         }
         self.desk.reactions.busy.push(Pending {
             channel: channel.clone(),
@@ -389,6 +391,7 @@ impl State {
             && let Some(message) = page.messages.iter_mut().find(|m| m.id == id)
         {
             message.reactions = pending.before;
+            chat.row_prep.get_mut().remove(id);
         }
         if let Some(person) = pending.removed_person
             && let Some(view) = &mut self.desk.reactions.reactors
