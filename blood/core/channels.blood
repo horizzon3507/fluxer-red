@@ -14,6 +14,7 @@ pub struct Channel {
     pub position: i64
     /// The newest message, or empty.
     pub last: str
+    pub preview: str
     /// Where a link channel goes, or empty.
     pub url: str
     pub topic: str
@@ -34,6 +35,7 @@ pub struct Channel {
     pub can_mention_everyone: bool
     /// Whether the account can delete other people's messages here. Only a directory from `arranged` has this.
     pub can_delete: bool
+    pub can_manage_messages: bool
     pub can_pin: bool
     pub locked: bool
 }
@@ -107,7 +109,14 @@ priv struct Recipient { priv channel_id: str, priv user: WireUser }
 priv struct RecipientFrame { priv d: Recipient }
 
 @derive(std.Json)
-priv struct NewMessage { priv id: str, priv channel_id: str }
+priv struct NewMessage {
+    priv id: str
+    priv channel_id: str
+    priv content: Option<str>
+    priv author: Option<WireUser>
+    priv attachments: Option<Vec<std.json.Value>>
+    priv sticker_items: Option<Vec<std.json.Value>>
+}
 
 @derive(std.Json)
 priv struct NewMessageFrame { priv d: NewMessage }
@@ -130,9 +139,11 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
         overwrites = list[i].overwrites.clone()
     }
     let last = (wire.last_message_id ?? "").clone()
+    let preview = ""
     // An update can carry an older message than the one already seen.
     if at is Some(i) {
         if compare_ids(last, list[i].last) == .Less { last = list[i].last.clone() }
+        if last == list[i].last { preview = list[i].preview.clone() }
     }
     let locked = false
     if wire.thread_metadata is Some(metadata) { locked = metadata.locked ?? false }
@@ -144,6 +155,7 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
         parent: (wire.parent_id ?? "").clone()
         position: wire.position ?? 0
         last: move last
+        preview: move preview
         url: (wire.url ?? "").clone()
         topic: (wire.topic ?? "").trim().clone()
         people: move people
@@ -155,6 +167,7 @@ pub fn put_channel(mut list: Vec<Channel>, wire: WireChannel) {
         can_write: false
         can_mention_everyone: false
         can_delete: false
+        can_manage_messages: false
         can_pin: false
     }
     if at is Some(i) { list[i] = move channel } else { list.push(move channel) }
@@ -213,11 +226,26 @@ pub fn update_channels(mut directory: Directory, event: str, frame: str) -> bool
             return true
         }
         false
+    } else if event == "MESSAGE_UPDATE" {
+        let message = std.json.decode<NewMessageFrame>(frame)?
+        if find_channel(directory.direct, message.d.channel_id) is Some(at) {
+            if directory.direct[at].last == message.d.id
+                && (message.d.content is Some(_) || message.d.attachments is Some(_) || message.d.sticker_items is Some(_)) {
+                let preview = direct_preview(message.d)
+                if preview != directory.direct[at].preview {
+                    directory.direct[at].preview = move preview
+                    return true
+                }
+            }
+        }
+        false
     } else if event == "MESSAGE_CREATE" {
         let message = std.json.decode<NewMessageFrame>(frame)?
         if find_channel(directory.direct, message.d.channel_id) is Some(at) {
-            if compare_ids(directory.direct[at].last, message.d.id) == .Less {
+            let previous = compare_ids(directory.direct[at].last, message.d.id)
+            if previous == .Less || (previous == .Equal && directory.direct[at].preview == "") {
                 directory.direct[at].last = message.d.id.clone()
+                directory.direct[at].preview = direct_preview(message.d)
                 return true
             }
         }
@@ -233,6 +261,36 @@ pub fn update_channels(mut directory: Directory, event: str, frame: str) -> bool
     } else {
         false
     }
+}
+
+priv fn direct_preview(message: NewMessage) -> str {
+    let lines: Vec<str> = []
+    for block in parse_markdown(message.content ?? "") {
+        let words: Vec<str> = []
+        for run in block.runs {
+            let word = if (run.style & SPOILER) != 0 { "[spoiler]" }
+                else if run.kind == "user" { "@menção" }
+                else if run.kind == "channel" { "#canal" }
+                else if run.kind == "role" { "@cargo" }
+                else { run.text.clone() }
+            words.push(move word)
+        }
+        lines.push(std.text.join(words, ""))
+    }
+    let preview = std.text.join(lines, " ").trim().clone()
+    if preview == "" {
+        if message.attachments is Some(files) {
+            if files.len() > 0 { preview = "Enviou um anexo" }
+        }
+        if message.sticker_items is Some(stickers) {
+            if stickers.len() > 0 { preview = "Figurinha" }
+        }
+    }
+    if preview != "" && message.author is Some(author) {
+        let name = person(author).name
+        if name != "" { return "${name}: ${preview}" }
+    }
+    preview
 }
 
 /// The channels as the list shows them: the ones outside any category, then each category with

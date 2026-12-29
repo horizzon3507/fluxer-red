@@ -1,13 +1,13 @@
 //! Shared Fluxer surfaces and type, before applying the user's text scale.
-use rune::{Color, TextStyle, tok::Family};
+use rune::{Color, ColorMatrix, TextStyle, tok::Family};
 use rune_kit::Kit;
 
-pub fn badge_red() -> Color {
-    Color::srgb(0xe53734)
+pub fn badge_red(k: &Kit) -> Color {
+    k.c.danger.icon
 }
 
 pub fn online(k: &Kit) -> Color {
-    Color::srgb(if k.dark { 0x1daf6b } else { 0x1fad6b })
+    k.c.success.icon
 }
 
 pub fn register_fonts() {
@@ -30,7 +30,7 @@ pub fn register_fonts() {
 
 pub const SYSTEM_FONT: &str = "System Font, Segoe UI, system-ui, sans-serif";
 
-pub fn kit(dark: bool, scale: f32, system_font: bool) -> Kit {
+pub fn kit(dark: bool, scale: f32, system_font: bool, saturation: u8) -> Kit {
     let mut k = Kit::neutral(dark);
     let pair = |night, day| Color::srgb(if dark { night } else { day });
     let c = &mut k.c;
@@ -58,6 +58,23 @@ pub fn kit(dark: bool, scale: f32, system_font: bool) -> Kit {
     c.surface_raised_hover = c.layer_03;
     c.success.icon = pair(0x16b974, 0x008652);
     c.danger.icon = pair(0xf34242, 0xca2121);
+    c.warning.icon = Color::srgb(0xffb000);
+    if saturation < 100 {
+        let matrix = ColorMatrix::saturate(f32::from(saturation) / 100.);
+        for color in [
+            &mut c.bg_accent,
+            &mut c.text_accent,
+            &mut c.icon_accent,
+            &mut c.border_focus,
+        ] {
+            *color = matrix.apply(*color);
+        }
+        for role in [&mut c.success, &mut c.danger, &mut c.warning, &mut c.info] {
+            for color in [&mut role.bg, &mut role.fg, &mut role.border, &mut role.icon] {
+                *color = matrix.apply(*color);
+            }
+        }
+    }
 
     let family = if system_font {
         Family::Named(SYSTEM_FONT)
@@ -88,15 +105,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn zero_saturation_changes_accent_and_status_but_not_surfaces() {
+        for dark in [false, true] {
+            let normal = kit(dark, 1., false, 100);
+            let gray = kit(dark, 1., false, 0);
+            assert_eq!(normal.c.page, gray.c.page);
+            let matrix = ColorMatrix::saturate(0.);
+            for (before, after) in [
+                (normal.c.bg_accent, gray.c.bg_accent),
+                (normal.c.border_focus, gray.c.border_focus),
+                (normal.c.success.icon, gray.c.success.icon),
+                (normal.c.warning.icon, gray.c.warning.icon),
+                (normal.c.danger.icon, gray.c.danger.icon),
+            ] {
+                assert_ne!(before, after);
+                assert_eq!(matrix.apply(before), after);
+            }
+        }
+    }
+
+    #[test]
     fn both_themes_keep_the_same_type_and_respect_text_scaling() {
         for dark in [true, false] {
-            let k = kit(dark, 1., false);
+            let k = kit(dark, 1., false, 100);
             assert_ne!(k.c.page, k.c.bg_base);
             assert_eq!(k.ty.body.family, Family::Named("Fluxer Sans"));
             assert_eq!(k.ty.body.size, 16.);
-            assert_eq!(kit(dark, 1.5, false).ty.body.size, 24.);
+            assert_eq!(kit(dark, 1.5, false, 100).ty.body.size, 24.);
             assert_eq!(
-                kit(dark, 1., true).ty.body.family,
+                kit(dark, 1., true, 100).ty.body.family,
                 Family::Named(SYSTEM_FONT)
             );
         }

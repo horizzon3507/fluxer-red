@@ -306,7 +306,7 @@ fn trouble(error: &NetError) -> Trouble {
     }
 }
 
-pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
+pub fn view(s: &State, chat: &Chat, name: String, k: &Kit, reduced_motion: bool) -> El {
     let page = match &chat.page {
         Loaded::Waiting => {
             return login::busy("Carregando as mensagens…", k)
@@ -359,7 +359,7 @@ pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
                     return top(s, &name, &kit);
                 };
                 let before = i.checked_sub(2).and_then(|i| list.get(i));
-                message::view(s, message, before, today, &kit)
+                message::view(s, message, before, today, &kit, reduced_motion)
             },
         )
         .virtual_rows_version((chat.attempt, chat.message_revision, outgoing))

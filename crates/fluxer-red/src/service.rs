@@ -893,7 +893,10 @@ impl Work {
     /// An asset from disk if it was kept, else from the server.
     fn asset_image(&self, asset: &Asset) -> Option<Image> {
         let decoded = |bytes| {
-            if matches!(asset, Asset::Gif(_) | Asset::Sticker { .. }) {
+            if matches!(
+                asset,
+                Asset::Gif(_) | Asset::Sticker { .. } | Asset::Emoji { animated: true, .. }
+            ) {
                 decode_motion(bytes, 1024 * 1024)
             } else {
                 decode(bytes)

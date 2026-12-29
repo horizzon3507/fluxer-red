@@ -414,7 +414,7 @@ pub fn view(s: &State, k: &Kit, compact: bool) -> Option<El> {
                 if !item.status.is_empty() {
                     let color = match item.status.as_str() {
                         "online" => k.c.success.icon,
-                        "idle" => rune::Color::srgb(0xffb000),
+                        "idle" => k.c.warning.icon,
                         "dnd" => k.c.danger.icon,
                         _ => k.c.text_faint,
                     };

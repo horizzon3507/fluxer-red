@@ -18,6 +18,7 @@ fn channel(id: &str, last: &str, seen: &str) -> Channel {
         topic: String::new(),
         people: Vec::new(),
         last: last.into(),
+        preview: String::new(),
         seen: seen.into(),
         unread: compare(last, seen).is_gt(),
         mentions: 0,
@@ -25,6 +26,7 @@ fn channel(id: &str, last: &str, seen: &str) -> Channel {
         can_write: true,
         can_mention_everyone: false,
         can_delete: false,
+        can_manage_messages: false,
         can_pin: false,
     }
 }

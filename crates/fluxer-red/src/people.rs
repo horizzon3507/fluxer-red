@@ -479,8 +479,8 @@ fn person(
 ) -> El {
     let (word, fill) = match status {
         Some("online") => ("online", crate::theme::online(k)),
-        Some("idle") => ("ausente", rune::Color::srgb(0xffb000)),
-        Some("dnd") => ("não perturbe", crate::theme::badge_red()),
+        Some("idle") => ("ausente", k.c.warning.icon),
+        Some("dnd") => ("não perturbe", crate::theme::badge_red(k)),
         _ => ("offline", k.c.text_muted),
     };
     let away = status == Some("offline");

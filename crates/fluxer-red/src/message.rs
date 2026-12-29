@@ -85,7 +85,14 @@ fn prepare(s: &State, message: &Message, before: Option<&Message>, today: Date) 
     }
 }
 
-pub fn view(s: &State, message: &Message, before: Option<&Message>, today: Date, k: &Kit) -> El {
+pub fn view(
+    s: &State,
+    message: &Message,
+    before: Option<&Message>,
+    today: Date,
+    k: &Kit,
+    reduced_motion: bool,
+) -> El {
     let mut cache = s.chat.as_ref().unwrap().row_prep.borrow_mut();
     let prior_id = before.map(|m| m.id.as_str());
     if cache
@@ -95,17 +102,27 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, today: Date,
         cache.insert(message.id.clone(), prepare(s, message, before, today));
     }
     let p = &cache[&message.id];
-    let version = row_version(s, message, p) ^ u64::from(k.dark);
+    let version = row_version(s, message, p, reduced_motion) ^ u64::from(k.dark);
     memo(message.id.as_str(), version, || {
         #[cfg(test)]
         ROW_BUILDS.set(ROW_BUILDS.get() + 1);
-        build(s, message, p.goes_on, p.day_label.as_deref(), &p.clock, k)
+        build(
+            s,
+            message,
+            p.goes_on,
+            p.day_label.as_deref(),
+            &p.clock,
+            k,
+            reduced_motion,
+        )
     })
 }
 
-fn row_version(s: &State, message: &Message, prep: &RowPrep) -> u64 {
+fn row_version(s: &State, message: &Message, prep: &RowPrep, reduced_motion: bool) -> u64 {
     let mut h = DefaultHasher::new();
     s.prefs.now.hash(&mut h);
+    s.allow_unfocused_interaction().hash(&mut h);
+    reduced_motion.hash(&mut h);
     prep.content.hash(&mut h);
     prep.goes_on.hash(&mut h);
     prep.day_label.hash(&mut h);
@@ -125,6 +142,8 @@ fn row_version(s: &State, message: &Message, prep: &RowPrep) -> u64 {
                         )
                     });
                 target.hash(&mut h);
+            } else if run.kind == RunKind::Role {
+                role_name(s, &run.target).hash(&mut h);
             } else if run.kind == RunKind::Time && run.text == "R" {
                 let formatted =
                     embeds::format_timestamp(&run.target, &run.text, Timestamp::now(), &s.zone);
@@ -132,7 +151,7 @@ fn row_version(s: &State, message: &Message, prep: &RowPrep) -> u64 {
             }
             if run.kind == RunKind::Emoji && !run.target.is_empty() {
                 s.avatars
-                    .version(avatars::emoji_asset_for(s, &run.target).as_ref())
+                    .version(avatars::emoji_run_asset(s, run).as_ref())
                     .hash(&mut h);
             }
         }
@@ -180,6 +199,7 @@ fn build(
     day_label: Option<&str>,
     clock: &str,
     k: &Kit,
+    reduced_motion: bool,
 ) -> El {
     let mut out = col().w_full().role("listitem");
     if let Some(label) = day_label {
@@ -273,7 +293,8 @@ fn build(
     if !embeds::only_media_link(s, message) {
         let blocks = message.blocks.iter().enumerate();
         words = words.children(blocks.map(|(i, b)| {
-            let body = block(s, message, b, k).key(format!("block-{i}"));
+            let body = block(s, message, b, k, embeds::Playback::emoji(s, reduced_motion))
+                .key(format!("block-{i}"));
             if i > 0 && b.kind == BlockKind::Text {
                 col().pt(5.).child(body)
             } else {
@@ -285,12 +306,28 @@ fn build(
         words = words.child(pictures::view(s, message, file, k));
     }
     for (i, embed) in message.embeds.iter().enumerate() {
-        words = words.child(embeds::embed_view(s, embed, i, k));
+        if embeds::visible(s, embed) {
+            words = words.child(embeds::embed_view(
+                s,
+                &message.id,
+                embed,
+                i,
+                k,
+                reduced_motion,
+            ));
+        }
     }
     if !message.stickers.is_empty() {
         let mut shelf = row().gap(8.0).items_end();
         for (i, sticker) in message.stickers.iter().enumerate() {
-            shelf = shelf.child(embeds::sticker_view(s, sticker, i, k));
+            shelf = shelf.child(embeds::sticker_view(
+                s,
+                &message.id,
+                sticker,
+                i,
+                k,
+                reduced_motion,
+            ));
         }
         words = words.child(shelf);
     }
@@ -304,7 +341,14 @@ fn build(
             k,
         ));
     }
-    words = words.children(compose::reactions(s, message, k));
+    if s.prefs.now.render_reactions {
+        words = words.children(compose::reactions(
+            s,
+            message,
+            k,
+            embeds::Playback::emoji(s, reduced_motion),
+        ));
+    }
     if message.edited {
         words = words.child(
             text("editada")
@@ -439,8 +483,14 @@ fn faint(words: &str, k: &Kit) -> El {
         .wrap()
 }
 
-fn block(s: &State, message: &Message, block: &Block, k: &Kit) -> El {
-    let words = runs(s, message, &block.runs, k);
+fn block(
+    s: &State,
+    message: &Message,
+    block: &Block,
+    k: &Kit,
+    emoji_playback: embeds::Playback,
+) -> El {
+    let words = runs(s, message, &block.runs, k, emoji_playback);
     let covered = block.runs.iter().any(|run| run.is(Run::SPOILER)) && !is_revealed(s, message);
     let indent = 18.0 * block.level as f32;
     match block.kind {
@@ -533,6 +583,13 @@ impl State {
 pub fn is_revealed(s: &State, message: &Message) -> bool {
     let chat = s.chat.as_ref();
     chat.is_some_and(|chat| chat.revealed.contains(&message.id))
+        || match s.prefs.now.render_spoilers {
+            crate::prefs::SpoilerMode::OnClick => false,
+            crate::prefs::SpoilerMode::Moderator => {
+                s.open_channel().is_some_and(|c| c.can_manage_messages)
+            }
+            crate::prefs::SpoilerMode::Always => true,
+        }
 }
 
 /// What a press on part of a message does. It goes through the text as a string.
@@ -612,21 +669,23 @@ fn unicode_runs(input: &[Run], revealed: bool) -> std::borrow::Cow<'_, [Run]> {
     std::borrow::Cow::Owned(out)
 }
 
-fn emoji_image(s: &State, run: &Run, size: f32) -> Option<El> {
+fn emoji_image(s: &State, run: &Run, size: f32, playback: embeds::Playback) -> Option<El> {
     if run.target.is_empty() {
         crate::twemoji::image(&run.text, size)
     } else {
-        avatars::emoji(s, &run.target, size)
+        avatars::emoji(s, avatars::emoji_run_asset(s, run), size, playback)
     }
 }
 
-fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit) -> El {
+fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit, playback: embeds::Playback) -> El {
     let revealed = is_revealed(s, message);
     let runs = &unicode_runs(runs, revealed);
     let has_emoji = runs.iter().any(|run| {
         run.kind == RunKind::Emoji
             && (!run.is(Run::SPOILER) || revealed)
-            && (run.target.is_empty() || avatars::emoji(s, &run.target, 20.0).is_some())
+            && (run.target.is_empty()
+                || avatars::emoji_run_asset(s, run)
+                    .is_some_and(|asset| s.avatars.get(&asset).is_some()))
     });
     if !has_emoji {
         return text_runs(s, message, runs, true, k);
@@ -637,12 +696,12 @@ fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit) -> El {
     let size = if only_emojis { 44.0 } else { 22.0 };
     let lines = split_run_lines(runs);
     if lines.len() == 1 {
-        return emoji_line(s, message, &lines[0], size, revealed, 0, k);
+        return emoji_line(s, message, &lines[0], size, 0, k, playback);
     }
     let mut rendered = Vec::with_capacity(lines.len());
     let mut offset = 0;
     for line in &lines {
-        rendered.push(emoji_line(s, message, line, size, revealed, offset, k));
+        rendered.push(emoji_line(s, message, line, size, offset, k, playback));
         offset += line.len();
     }
     col().w_full().gap(2.0).children(rendered)
@@ -675,16 +734,17 @@ fn emoji_line(
     message: &Message,
     runs: &[Run],
     size: f32,
-    revealed: bool,
     offset: usize,
     k: &Kit,
+    playback: embeds::Playback,
 ) -> El {
+    let revealed = is_revealed(s, message);
     let mut parts = Vec::new();
     let mut start = 0;
     for (idx, run) in runs.iter().enumerate() {
         if run.kind == RunKind::Emoji
             && (!run.is(Run::SPOILER) || revealed)
-            && let Some(image) = emoji_image(s, run, size)
+            && let Some(image) = emoji_image(s, run, size, playback)
         {
             if start < idx {
                 let seg = &runs[start..idx];
@@ -779,6 +839,15 @@ fn styled_text(words: &str, mut style: Span, k: &Kit, spans: &mut Vec<Span>) {
     }
 }
 
+fn role_name<'a>(s: &'a State, id: &str) -> &'a str {
+    s.directory()
+        .into_iter()
+        .flat_map(|directory| &directory.communities)
+        .flat_map(|community| &community.roles)
+        .find(|role| role.id == id && !role.name.is_empty())
+        .map_or("cargo", |role| &role.name)
+}
+
 fn append_run_text(s: &State, message: &Message, run: &Run, words: &mut String) -> bool {
     let place = match run.kind {
         RunKind::Channel => s
@@ -788,7 +857,10 @@ fn append_run_text(s: &State, message: &Message, run: &Run, words: &mut String) 
     };
     match run.kind {
         RunKind::User => words.push_str(&format!("@{}", person(message, &run.target))),
-        RunKind::Role => words.push_str("@cargo"),
+        RunKind::Role => {
+            words.push('@');
+            words.push_str(role_name(s, &run.target));
+        }
         RunKind::Channel => match place {
             Some((community, channel)) => {
                 words.push_str(&home::channel_name(channel, community.is_some()));
@@ -997,16 +1069,19 @@ fn render_runs(
                 });
             }
             RunKind::User | RunKind::Role | RunKind::Everyone | RunKind::Channel => {
-                let accent = if k.dark {
-                    rune::Color::srgb(0x6ccff9)
-                } else {
-                    rune::Color::srgb(0x099ddc)
-                };
+                let accent = k.c.text_accent;
                 style = style.color(accent).weight(600.0).bg(accent.alpha(0.20), 3.);
                 if can_open {
                     links.push(Link::new(range, Press::GoTo(&run.target).write()));
                 }
             }
+        }
+        if s.prefs.now.always_underline_links && run.kind == RunKind::Link {
+            style.underline = Some(k.c.text_accent);
+        }
+        if s.prefs.now.dim_strikethrough && run.is(Run::STRIKE) {
+            let color = style.color.unwrap_or(k.c.text_base);
+            style = style.color(color.alpha(0.55));
         }
         if matches!(run.kind, RunKind::Plain | RunKind::Emoji) && !run.is(Run::CODE) {
             styled_text(&run.text, style, k, &mut spans);
@@ -1065,6 +1140,38 @@ pub fn display_name(person: &Person) -> &str {
     } else {
         &person.name
     }
+}
+
+pub fn announcement(s: &State, message: &Message) -> String {
+    let mut summary = String::new();
+    for block in &message.blocks {
+        for run in &block.runs {
+            if run.is(Run::SPOILER) {
+                if !summary.ends_with(" [spoiler] ") {
+                    summary.push_str(" [spoiler] ");
+                }
+            } else {
+                append_run_text(s, message, run, &mut summary);
+            }
+        }
+        summary.push(' ');
+    }
+    let mut chars = summary.trim().chars();
+    let mut content: String = chars.by_ref().take(160).collect();
+    if chars.next().is_some() {
+        content.push('…');
+    }
+    if content.is_empty() {
+        content = if !message.stickers.is_empty() {
+            "Figurinha"
+        } else if !message.files.is_empty() {
+            "Anexo"
+        } else {
+            "Nova mensagem"
+        }
+        .into();
+    }
+    format!("{}: {content}", display_name(&message.author))
 }
 
 /// What a system message says.
@@ -1144,6 +1251,68 @@ mod tests {
     use super::*;
     use crate::chat::Loaded;
     use jiff::civil::date;
+
+    #[test]
+    fn announcement_formats_mentions_and_timestamps_without_reading_spoilers() {
+        let mut state = State::new();
+        let spec = crate::app::spec();
+        let (_, setup) = spec
+            .scenes
+            .iter()
+            .find(|(name, _)| *name == "chat")
+            .unwrap();
+        setup(&mut state);
+        state.zone = TimeZone::UTC;
+        state.directory_mut().unwrap().communities[0]
+            .roles
+            .push(fluxer_red_net::Role {
+                id: "90".into(),
+                name: "Equipe".into(),
+                color: 0,
+                position: 0,
+                permissions: 0,
+                managed: false,
+            });
+        let mut message = crate::chat::sample("1", "Texto");
+        message.author.name = "Marina".into();
+        message.people.push(Person {
+            id: "12".into(),
+            name: "Bia".into(),
+            avatar: String::new(),
+            mention: 0,
+        });
+        let run = |kind, text: &str, target: &str| Run {
+            kind,
+            text: text.into(),
+            target: target.into(),
+            style: 0,
+        };
+        message.blocks[0].runs = vec![
+            run(RunKind::User, "", "12"),
+            run(RunKind::Plain, " em ", ""),
+            run(RunKind::Channel, "", "102"),
+            run(RunKind::Plain, " com ", ""),
+            run(RunKind::Role, "", "90"),
+            run(RunKind::Plain, " às ", ""),
+            run(RunKind::Time, "t", "3660"),
+            Run {
+                style: Run::SPOILER,
+                ..run(RunKind::User, "", "12")
+            },
+        ];
+        assert_eq!(
+            announcement(&state, &message),
+            "Marina: @Bia em # geral com @Equipe às 01:01 [spoiler]"
+        );
+        let mut missing = State::new();
+        missing.zone = TimeZone::UTC;
+        assert_eq!(
+            announcement(&missing, &message),
+            "Marina: @Bia em #canal desconhecido com @cargo às 01:01 [spoiler]"
+        );
+        message.blocks.clear();
+        assert_eq!(announcement(&state, &message), "Marina: Nova mensagem");
+    }
 
     fn chat_runtime() -> rune::Runtime<State> {
         let spec = crate::app::spec();

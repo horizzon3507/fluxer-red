@@ -125,6 +125,8 @@ pub struct Channel {
     pub people: Vec<Person>,
     /// The newest message, or empty.
     pub last: String,
+    #[serde(default)]
+    pub preview: String,
     /// The last message the account read, or empty.
     pub seen: String,
     /// Something here is new to the account and not muted.
@@ -141,6 +143,8 @@ pub struct Channel {
     /// Whether the account can delete other people's messages here.
     #[serde(default)]
     pub can_delete: bool,
+    #[serde(default)]
+    pub can_manage_messages: bool,
     /// Whether the account can pin or unpin messages here.
     #[serde(default)]
     pub can_pin: bool,
@@ -536,6 +540,21 @@ mod tests {
         assert_eq!((notice.channel.as_str(), notice.text), ("200", text));
         let direct = &gateway.directory().unwrap().direct[0];
         assert_eq!((direct.unread, direct.mentions), (true, 1));
+    }
+
+    #[test]
+    fn direct_preview_tracks_latest_and_hides_spoilers() {
+        let mut gateway = Gateway::new().unwrap();
+        gateway.receive(br#"{"op":0,"s":1,"t":"READY","d":{"session_id":"abc","user":{"id":"1"},"guilds":[],"private_channels":[{"id":"200","type":1}]}}"#).unwrap();
+        for (id, content) in [("900", "Oi ||segredo||"), ("899", "Antiga")] {
+            let frame = format!(
+                r#"{{"op":0,"s":2,"t":"MESSAGE_CREATE","d":{{"id":"{id}","channel_id":"200","content":"{content}","author":{{"id":"2","username":"bia"}}}}}}"#
+            );
+            gateway.receive(frame.as_bytes()).unwrap();
+        }
+        let directory = gateway.directory().unwrap();
+        assert_eq!(directory.direct[0].last, "900");
+        assert_eq!(directory.direct[0].preview, "bia: Oi [spoiler]");
     }
 
     #[test]

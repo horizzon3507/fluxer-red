@@ -1015,7 +1015,7 @@ pub fn with_status(face: El, rel: Option<&Relationship>, size: f32, bg: Color, k
         };
         let color = match status {
             "online" => k.c.success.icon,
-            "idle" => Color::srgb(0xffb000),
+            "idle" => k.c.warning.icon,
             "dnd" => k.c.danger.icon,
             _ => k.c.text_muted,
         };

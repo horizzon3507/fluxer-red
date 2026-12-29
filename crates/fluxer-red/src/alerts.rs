@@ -66,6 +66,10 @@ impl State {
         )
     }
 
+    pub fn allow_unfocused_interaction(&self) -> bool {
+        self.window.is_none() || self.alerts.focused || self.prefs.now.keep_interaction_unfocused
+    }
+
     pub fn set_focused(&mut self, focused: bool) {
         self.alerts.focused = focused;
         self.mark_read();

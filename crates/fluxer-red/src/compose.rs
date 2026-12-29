@@ -2,6 +2,7 @@
 
 mod attach;
 mod emoji;
+mod emoticons;
 pub mod expressions;
 mod reactions;
 mod sending;
@@ -317,10 +318,18 @@ impl State {
         }
     }
 
+    fn last_editable(&self) -> Option<&Message> {
+        self.chat
+            .as_ref()?
+            .page()?
+            .messages
+            .iter()
+            .rev()
+            .find(|m| self.is_mine(m))
+    }
+
     fn edit_last(&mut self, tx: &mut Tx) -> bool {
-        let page = self.chat.as_ref().and_then(Chat::page);
-        let mut messages = page.into_iter().flat_map(|p| p.messages.iter().rev());
-        let Some(id) = messages.find(|m| self.is_mine(m)).map(|m| m.id.clone()) else {
+        let Some(id) = self.last_editable().map(|m| m.id.clone()) else {
             return false;
         };
         self.edit(&id, tx);
@@ -344,6 +353,7 @@ impl State {
             return;
         };
         let can_write = self.can_write();
+        let convert_emoticons = self.prefs.now.convert_emoticons;
         let Some(compose) = self.compose() else {
             return;
         };
@@ -396,6 +406,11 @@ impl State {
         if !can_write {
             return;
         }
+        let words = if convert_emoticons {
+            emoticons::convert(&words)
+        } else {
+            words
+        };
         compose.text.clear();
         compose.trouble = None;
         compose.previews.clear();
@@ -859,7 +874,18 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
                     .py(8.)
                     .radius(10.)
                     .fill(k.c.layer_01)
-                    .border(1., k.c.border_muted)
+                    .border(
+                        if s.prefs.now.chat_focus_ring && compose.text.focused {
+                            2.
+                        } else {
+                            1.
+                        },
+                        if s.prefs.now.chat_focus_ring && compose.text.focused {
+                            k.c.border_focus
+                        } else {
+                            k.c.border_muted
+                        },
+                    )
                     .gap(4.0)
                     .items_center()
                     .children(clip)
@@ -1161,11 +1187,15 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
         }
         if s.is_mine(message) {
             let edited = id();
-            menu = menu.item(
-                MenuItem::new("Editar")
-                    .key("edit")
-                    .on_select_tx(move |s: &mut State, tx: &mut Tx| s.edit(&edited, tx)),
-            );
+            let mut edit = MenuItem::new("Editar")
+                .key("edit")
+                .on_select_tx(move |s: &mut State, tx: &mut Tx| s.edit(&edited, tx));
+            if s.prefs.now.show_context_menu_shortcuts
+                && s.last_editable().is_some_and(|last| last.id == message.id)
+            {
+                edit = edit.shortcut("↑");
+            }
+            menu = menu.item(edit);
         }
         if s.can_delete(message) {
             let deleted = id();

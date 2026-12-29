@@ -44,6 +44,70 @@ fn desktop_search_finds_the_section_for_an_option_and_resets_on_close() {
 }
 
 #[test]
+fn seven_settings_tabs_are_visible_and_reachable_at_360_points() {
+    let mut rt = scene("settings-chat", (360., 720.));
+    for i in 0..Tab::ALL.len() {
+        let key = format!("settings-tabs-{i}");
+        let ([x, _, w, _], _) = rt.presented(&key).unwrap();
+        assert!(x >= 0. && x + w <= 360., "{key}: {x}..{}", x + w);
+        press(&mut rt, &key);
+        assert_eq!(rt.state.settings.open, Some(Tab::ALL[i]));
+    }
+}
+
+#[test]
+fn both_settings_tabs_are_searchable_and_change_the_preferences() {
+    let mut rt = scene("settings-chat", (1440., 900.));
+    press(&mut rt, "settings-search");
+    write(&mut rt, "spoiler");
+    assert!(rt.find("settings-tabs-5").is_some());
+    assert!(rt.find("settings-tabs-6").is_none());
+    press(&mut rt, "inline-embed-media");
+    assert!(!rt.state.prefs.now.inline_embed_media);
+
+    let mut rt = scene("settings-a11y", (1440., 900.));
+    press(&mut rt, "settings-search");
+    write(&mut rt, "saturação");
+    assert!(rt.find("settings-tabs-5").is_none());
+    assert!(rt.find("settings-tabs-6").is_some());
+    press(&mut rt, "always-underline-links");
+    assert!(rt.state.prefs.now.always_underline_links);
+}
+
+#[test]
+fn desktop_settings_sections_scroll_and_collapse() {
+    let mut rt = scene("settings-a11y", (1440., 900.));
+    let old_y = rt.presented("a11y-speech").unwrap().0[1];
+    press(&mut rt, "settings-nav-a11y-speech");
+    assert_eq!(rt.state.settings.section, Some("a11y-speech"));
+    assert!(rt.presented("a11y-speech").unwrap().0[1] < old_y);
+    press(&mut rt, "settings-tabs-6");
+    assert!(rt.find("settings-nav-a11y-speech").is_none());
+    press(&mut rt, "settings-tabs-5");
+    assert_eq!(rt.state.settings.section, None);
+    assert!(rt.find("settings-nav-chat-input").is_some());
+}
+
+#[test]
+fn speech_sample_uses_selected_speed_and_reports_failure() {
+    let mut rt = scene("settings-a11y", (1440., 900.));
+    let driver = rune::FakeSpeech::new();
+    rt.state.settings.speech = Some(rune::Speech::fake(&driver));
+    rt.state.prefs.now.tts_rate = crate::prefs::TtsRate::OneAndHalf;
+    press(&mut rt, "settings-nav-a11y-speech");
+    press(&mut rt, "tts-sample");
+    let sample = driver.spoken().pop().unwrap();
+    assert_eq!(sample.options.language_tag(), Some("pt-BR"));
+    assert_eq!(sample.options.rate_value(), 1.5);
+    assert!(driver.fail_active(rune::SpeechError::Unavailable("offline".into())));
+    let mut tx = Tx::default();
+    assert!(rt.state.settings.poll_sample(&mut tx));
+    assert!(rt.state.settings.tts_failed);
+    assert!(rt.state.settings.tts_active.is_none());
+    assert!(!rt.state.settings.poll_sample(&mut tx));
+}
+
+#[test]
 fn profile_type_opens_the_community_nickname_editor() {
     let mut rt = scene("settings-profile", (1440., 900.));
     assert_eq!(rt.presented("profile-type-trigger").unwrap().0[3], 44.);

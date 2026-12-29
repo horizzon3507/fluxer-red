@@ -20,6 +20,7 @@ pub const UNDERLINE: u64 = 4
 pub const STRIKE: u64 = 8
 pub const SPOILER: u64 = 16
 pub const CODE: u64 = 32
+pub const ANIMATED_EMOJI: u64 = 64
 
 /// Part of a message that takes whole lines.
 @derive(std.Json, Eq)
@@ -246,7 +247,7 @@ priv fn inline(mut runs: Vec<Run>, source: str, from: u64, to: u64, style: u64, 
                     inline(mut runs, source, found.label, found.label_end, style, found.run.target, depth + 1)
                 } else {
                     let run = found.run.clone()
-                    run.style = style
+                    run.style = run.style | style
                     runs.push(move run)
                 }
                 at = found.end
@@ -408,7 +409,13 @@ priv fn read_angle(source: str, at: u64, to: u64) -> Option<Special> {
         let colon = find_text(inside, ":", skip, inside.len()) ?? return .None
         let id = inside[colon + 1..inside.len()]
         if is_word(inside[skip..colon]) && colon > skip && is_id(id) {
-            return special("emoji", move inside[skip - 1..colon + 1].clone(), move id.clone(), end)
+            let run = Run {
+                text: inside[skip - 1..colon + 1].clone()
+                style: if skip == 2 { ANIMATED_EMOJI } else { 0 }
+                kind: "emoji"
+                target: id.clone()
+            }
+            return .Some(Special { run: move run, label: 0, label_end: 0, end: end })
         }
     }
     .None

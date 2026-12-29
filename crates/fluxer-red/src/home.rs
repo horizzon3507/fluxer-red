@@ -15,6 +15,7 @@ use crate::{
     alerts::count,
     app::State,
     avatars, chat, glyphs, login, people,
+    prefs::DmPreviewMode,
     profile::ProfileSeed,
     session::Account,
     settings::{self, loudness, profile::status_dot},
@@ -332,7 +333,7 @@ pub fn view(
                 .child(friends.grow(1.).min_h(0.))
         }
     } else {
-        let chat = main(s, account, community, channel, k);
+        let chat = main(s, account, community, channel, k, cx.is_reduced_motion());
         if s.search.open && width >= PAGE_MIN + crate::search::WIDTH {
             row()
                 .w_full()
@@ -630,7 +631,7 @@ fn tile(
             .px(5.0)
             .center()
             .radius(9.0)
-            .fill(crate::theme::badge_red())
+            .fill(crate::theme::badge_red(k))
             .child(text(count(mentions)).font(k.ty.ui_medium).color(k.c.white))
     } else {
         return tile;
@@ -727,9 +728,9 @@ fn sidebar_key<'a>(
         s.channel_rules_revision,
         s.home.collapsed_revision,
         if community.is_none() {
-            s.avatars.avatar_revision()
+            (s.avatars.avatar_revision(), s.dm_preview_revision)
         } else {
-            0
+            (0, 0)
         },
         seen,
         (s.prefs.now, k.dark),
@@ -959,10 +960,17 @@ fn channels(
                 continue;
             }
             let kind = if category { "category" } else { "channel" };
+            let row_height = if category {
+                32.
+            } else if community.is_none() && dm_preview(s, channel, unread.0).is_some() {
+                k.text_size(50.)
+            } else {
+                height
+            };
             rows.push((
                 i,
                 format!("{kind}-{}", channel.id),
-                if category { 32. } else { height },
+                row_height,
                 active,
                 unread,
                 collapsed,
@@ -1019,7 +1027,7 @@ fn channels(
                     if let Some((_, el)) = leading.get(i) {
                         return el.clone();
                     }
-                    let Some(&(index, _, _, active, unread, collapsed)) =
+                    let Some(&(index, _, height, active, unread, collapsed)) =
                         rows.get(i - leading.len())
                     else {
                         return row().h(8.);
@@ -1078,6 +1086,11 @@ fn channels(
                             )
                     } else {
                         let muted = s.is_muted(community.map_or("", |c| &c.id), channel);
+                        let preview = if community.is_none() {
+                            dm_preview(s, channel, unread.0)
+                        } else {
+                            None
+                        };
                         memo(
                             format!("channel-{}", channel.id),
                             (
@@ -1088,6 +1101,7 @@ fn channels(
                                 friends_open,
                                 muted,
                                 unread,
+                                preview.as_deref(),
                                 if community.is_none() {
                                     s.avatars.avatar_revision()
                                 } else {
@@ -1101,11 +1115,7 @@ fn channels(
                                 let link = channel.kind == LINK;
                                 let mut item =
                                     SidebarRow::new(sidebar_channel_title(channel, &name))
-                                        .height(k.text_size(if community.is_some() {
-                                            34.
-                                        } else {
-                                            42.
-                                        }))
+                                        .height(height)
                                         .title_style(rune::TextStyle {
                                             weight: 500.,
                                             ..k.ty.body
@@ -1202,6 +1212,9 @@ fn channels(
                                     item = item.detail("silenciado");
                                 }
                                 let (unread, mentions) = unread;
+                                if let Some(preview) = &preview {
+                                    item = item.subtitle(preview.clone());
+                                }
                                 if mentions > 0 {
                                     item = item.badge(count(mentions));
                                 }
@@ -1414,6 +1427,7 @@ fn main(
     community: Option<&Community>,
     channel: Option<&Channel>,
     k: &Kit,
+    reduced_motion: bool,
 ) -> El {
     if community.is_none_or(|c| c.available)
         && let Some(channel) = channel
@@ -1421,7 +1435,7 @@ fn main(
         && chat.channel == channel.id
     {
         let name = channel_name(channel, community.is_some());
-        let page = chat::view(s, chat, name, k);
+        let page = chat::view(s, chat, name, k, reduced_motion);
         if account.saved {
             return page;
         }
@@ -1465,6 +1479,151 @@ fn place_name(community: Option<&Community>) -> &str {
         Some(c) if c.name.is_empty() => "Comunidade sem nome",
         Some(c) => &c.name,
     }
+}
+
+fn dm_preview(s: &State, channel: &Channel, unread: bool) -> Option<String> {
+    match s.prefs.now.dm_preview_mode {
+        DmPreviewMode::None => return None,
+        DmPreviewMode::Unread if !unread => return None,
+        _ => {}
+    }
+    let preview = if let Some((id, summary)) = s.dm_previews.get(&channel.id)
+        && (id.len(), id.as_str()) >= (channel.last.len(), channel.last.as_str())
+    {
+        summary
+    } else {
+        &channel.preview
+    };
+    let preview = preview.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!preview.is_empty()).then_some(preview)
+}
+
+#[test]
+fn dm_preview_follows_preference_unread_and_latest_message() {
+    let mut state = State::new();
+    let spec = crate::app::spec();
+    spec.scenes
+        .iter()
+        .find(|(name, _)| *name == "chat")
+        .unwrap()
+        .1(&mut state);
+    let mut channel = state.directory().unwrap().direct[0].clone();
+    channel.last = "20".into();
+    channel.preview = "Bia: Do gateway".into();
+    assert_eq!(dm_preview(&state, &channel, true), None);
+    state.prefs.now.dm_preview_mode = DmPreviewMode::Unread;
+    assert_eq!(dm_preview(&state, &channel, false), None);
+    assert_eq!(
+        dm_preview(&state, &channel, true).as_deref(),
+        Some("Bia: Do gateway")
+    );
+    state.prefs.now.dm_preview_mode = DmPreviewMode::All;
+    let attempt = rune::machine::Attempt(0);
+    state.chat = Some(chat::Chat::new(attempt, channel.id.clone()));
+    state.on_room(
+        attempt,
+        fluxer_red_net::RoomNews::Page(fluxer_red_net::Page {
+            more: false,
+            messages: vec![chat::sample("20", "Do histórico")],
+        }),
+        &mut Tx::default(),
+    );
+    state.chat = None;
+    assert_eq!(
+        dm_preview(&state, &channel, false).as_deref(),
+        Some("Bia: Do histórico")
+    );
+    channel.last = "21".into();
+    channel.preview.clear();
+    assert_eq!(dm_preview(&state, &channel, false), None);
+}
+
+#[test]
+fn deleted_dm_preview_uses_previous_message_or_hides_until_new_gateway_message() {
+    let mut state = State::new();
+    crate::app::spec()
+        .scenes
+        .iter()
+        .find(|(name, _)| *name == "chat")
+        .unwrap()
+        .1(&mut state);
+    let mut channel = state.directory().unwrap().direct[0].clone();
+    channel.last = "20".into();
+    channel.preview = "Bia: Apagada".into();
+    state.prefs.now.dm_preview_mode = DmPreviewMode::All;
+    let attempt = rune::machine::Attempt(0);
+    state.chat = Some(chat::Chat::new(attempt, channel.id.clone()));
+    let update = |state: &mut State, messages| {
+        state.on_room(
+            attempt,
+            fluxer_red_net::RoomNews::Page(fluxer_red_net::Page {
+                more: false,
+                messages,
+            }),
+            &mut Tx::default(),
+        );
+    };
+    update(
+        &mut state,
+        vec![
+            chat::sample("19", "Anterior"),
+            chat::sample("20", "Apagada"),
+        ],
+    );
+    update(&mut state, vec![chat::sample("19", "Anterior")]);
+    assert_eq!(
+        dm_preview(&state, &channel, false).as_deref(),
+        Some("Bia: Anterior")
+    );
+    update(&mut state, vec![]);
+    assert_eq!(dm_preview(&state, &channel, false), None);
+    channel.last = "21".into();
+    channel.preview = "Bia: Nova".into();
+    assert_eq!(
+        dm_preview(&state, &channel, false).as_deref(),
+        Some("Bia: Nova")
+    );
+}
+
+#[test]
+fn an_edit_replaces_the_cached_preview_of_a_closed_dm() {
+    use crate::session::{Answer, Event, Link, Session};
+
+    let mut state = State::new();
+    crate::app::spec()
+        .scenes
+        .iter()
+        .find(|(name, _)| *name == "chat")
+        .unwrap()
+        .1(&mut state);
+    let Session::SignedIn {
+        attempt,
+        link: Link::Live(directory),
+        ..
+    } = &mut state.session
+    else {
+        panic!("expected a signed-in scene");
+    };
+    let attempt = *attempt;
+    let channel = &mut directory.direct[0];
+    channel.last = "20".into();
+    channel.preview = "Bia: Original".into();
+    state
+        .dm_previews
+        .insert(channel.id.clone(), ("20".into(), channel.preview.clone()));
+    let mut edited = directory.clone();
+    edited.direct[0].preview = "Bia: Editada".into();
+    state.chat = None;
+    state.prefs.now.dm_preview_mode = DmPreviewMode::All;
+    state.on(
+        Event::Answer(attempt, Answer::Live(edited)),
+        &mut Tx::default(),
+    );
+    let channel = &state.directory().unwrap().direct[0];
+    assert_eq!(
+        dm_preview(&state, channel, false).as_deref(),
+        Some("Bia: Editada")
+    );
 }
 
 pub fn channel_name(channel: &Channel, in_community: bool) -> String {
@@ -1525,7 +1684,7 @@ mod memo_tests {
             .directory()
             .map(|d| s.home.selection(d))
             .unwrap_or_default();
-        let k = crate::theme::kit(true, 1., false);
+        let k = crate::theme::kit(true, 1., false, s.prefs.now.saturation);
         (
             hash(rail_key(s, community, None, &k)),
             hash(sidebar_key(
@@ -1538,6 +1697,41 @@ mod memo_tests {
                 &k,
             )),
         )
+    }
+
+    #[test]
+    fn dm_room_updates_invalidate_the_sidebar_without_a_directory_change() {
+        let spec = crate::app::spec();
+        let mut s = State::new();
+        spec.scenes
+            .iter()
+            .find(|(name, _)| *name == "chat")
+            .unwrap()
+            .1(&mut s);
+        let channel_id = s.directory().unwrap().direct[0].id.clone();
+        s.home.open(None, channel_id.clone());
+        let attempt = rune::machine::Attempt(0);
+        s.chat = Some(chat::Chat::new(attempt, channel_id));
+        s.prefs.now.dm_preview_mode = DmPreviewMode::All;
+        let before = keys(&s);
+        let update = |s: &mut State, messages| {
+            s.on_room(
+                attempt,
+                fluxer_red_net::RoomNews::Page(fluxer_red_net::Page {
+                    more: false,
+                    messages,
+                }),
+                &mut Tx::default(),
+            );
+        };
+        update(&mut s, vec![chat::sample("20", "Do histórico")]);
+        let loaded = keys(&s);
+        assert_eq!(before.0, loaded.0);
+        assert_ne!(before.1, loaded.1);
+        update(&mut s, vec![chat::sample("20", "Do histórico")]);
+        assert_eq!(keys(&s), loaded);
+        update(&mut s, vec![]);
+        assert_ne!(keys(&s).1, loaded.1);
     }
 
     #[test]

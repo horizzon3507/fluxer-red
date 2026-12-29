@@ -141,7 +141,8 @@ pub fn set_permissions(mut channels: Vec<Channel>, community: Community, me: str
             }
             channel.can_write = (perms & SEND_MESSAGES_IN_THREADS) != 0 && (!channel.locked || (perms & MANAGE_THREADS) != 0)
         }
-        channel.can_delete = (perms & MANAGE_MESSAGES) != 0 && mfa_ok
+        channel.can_manage_messages = (perms & MANAGE_MESSAGES) != 0
+        channel.can_delete = channel.can_manage_messages && mfa_ok
         channel.can_mention_everyone = (perms & MENTION_EVERYONE) != 0
         channel.can_pin = (perms & PIN_MESSAGES) != 0
         channel.overwrites = Vec.new()
@@ -153,6 +154,7 @@ pub fn set_direct_permissions(mut channels: Vec<Channel>) {
     for channel in mut channels {
         channel.can_write = true
         channel.can_delete = false
+        channel.can_manage_messages = false
         channel.can_pin = true
         channel.overwrites = Vec.new()
     }

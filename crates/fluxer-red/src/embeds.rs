@@ -2,10 +2,14 @@
 
 use fluxer_red_net::{Asset, Embed, EmbedMedia, Sticker};
 use jiff::{Timestamp, ZonedDateTime, tz::TimeZone};
-use rune::{Color, El, Tx, col, el, image::SurfaceFit, row, text};
+use rune::{
+    Color, El, Tx, col, el,
+    image::{AnimationControl, Image, SurfaceFit},
+    row, text,
+};
 use rune_kit::Kit;
 
-use crate::app::State;
+use crate::{app::State, prefs::StickerAnimation};
 
 const EMBED_MAX_WIDTH: f32 = EMBED_IMAGE_MAX_W + 30.0;
 const EMBED_IMAGE_MAX_W: f32 = 400.0;
@@ -146,6 +150,105 @@ pub fn standalone(embed: &Embed) -> Option<&EmbedMedia> {
     embed.image.as_ref().or(embed.thumbnail.as_ref())
 }
 
+pub fn visible(s: &State, embed: &Embed) -> bool {
+    if standalone(embed).is_some() {
+        s.prefs.now.inline_embed_media
+    } else {
+        s.prefs.now.render_embeds
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Playback {
+    Auto,
+    Hover,
+    Still,
+}
+
+pub struct HoveredMedia {
+    key: String,
+    control: AnimationControl,
+}
+
+impl Playback {
+    pub fn gif(s: &State, picker: bool, reduced_motion: bool) -> Self {
+        let auto = if picker {
+            s.prefs.now.gif_picker_auto_play
+        } else {
+            s.prefs.now.gif_auto_play
+        };
+        if !s.allow_unfocused_interaction() {
+            Self::Still
+        } else if auto && !reduced_motion {
+            Self::Auto
+        } else {
+            Self::Hover
+        }
+    }
+
+    pub fn sticker(s: &State, reduced_motion: bool) -> Self {
+        if !s.allow_unfocused_interaction() {
+            return Self::Still;
+        }
+        match s.prefs.now.sticker_animation {
+            StickerAnimation::Always if !reduced_motion => Self::Auto,
+            StickerAnimation::Always | StickerAnimation::Interact => Self::Hover,
+            StickerAnimation::Never => Self::Still,
+        }
+    }
+
+    pub fn emoji(s: &State, reduced_motion: bool) -> Self {
+        if s.prefs.now.animate_emojis && !reduced_motion && s.allow_unfocused_interaction() {
+            Self::Auto
+        } else {
+            Self::Still
+        }
+    }
+
+    pub fn draw(self, s: &State, key: String, view: El, img: &Image, fit: SurfaceFit) -> El {
+        if self == Self::Auto || !img.is_animated() {
+            return view.pixels_fit(img.pixels(), fit);
+        }
+        let key = (self == Self::Hover).then(|| format!("{key}/{}", img.pixels().id()));
+        let control = s
+            .hovered_media
+            .as_ref()
+            .filter(|hover| key.as_ref() == Some(&hover.key))
+            .map_or_else(
+                || {
+                    let control = AnimationControl::new();
+                    control.pause();
+                    control.seek_frame(0);
+                    control
+                },
+                |hover| hover.control.clone(),
+            );
+        let view = view.pixels_fit(&img.controlled(&control), fit);
+        if let Some(key) = key {
+            view.on_hover_change(move |s: &mut State, hovered, _| {
+                if hovered {
+                    control.play();
+                    s.hovered_media = Some(HoveredMedia {
+                        key: key.clone(),
+                        control: control.clone(),
+                    });
+                } else {
+                    control.pause();
+                    control.seek_frame(0);
+                    if s.hovered_media
+                        .as_ref()
+                        .is_some_and(|hover| hover.key == key)
+                    {
+                        s.hovered_media = None;
+                    }
+                }
+            })
+        } else {
+            view
+        }
+    }
+}
+
 fn animated_media<'a>(s: &State, embed: &'a Embed) -> Option<&'a EmbedMedia> {
     standalone(embed).filter(|m| {
         s.pictures
@@ -156,7 +259,8 @@ fn animated_media<'a>(s: &State, embed: &'a Embed) -> Option<&'a EmbedMedia> {
 
 pub fn only_media_link(s: &State, message: &fluxer_red_net::Message) -> bool {
     let source = message.source.trim();
-    (source.starts_with("https://") || source.starts_with("http://"))
+    s.prefs.now.inline_embed_media
+        && (source.starts_with("https://") || source.starts_with("http://"))
         && !source.contains(char::is_whitespace)
         && !message.embeds.is_empty()
         && message
@@ -166,9 +270,18 @@ pub fn only_media_link(s: &State, message: &fluxer_red_net::Message) -> bool {
 }
 
 /// Renders one embed card.
-pub fn embed_view(s: &State, embed: &Embed, index: usize, k: &Kit) -> El {
-    if let Some(media) = animated_media(s, embed) {
-        return embed_image(s, media, k).key(format!("embed-{index}"));
+pub fn embed_view(
+    s: &State,
+    message: &str,
+    embed: &Embed,
+    index: usize,
+    k: &Kit,
+    reduced_motion: bool,
+) -> El {
+    let key = format!("message/{message}/embed/{index}");
+    let playback = Playback::gif(s, false, reduced_motion);
+    if let Some(media) = standalone(embed) {
+        return embed_image(s, key, media, k, playback).key(format!("embed-{index}"));
     }
     let stripe = if embed.color != 0 && embed.color <= 0xFF_FFFF {
         Color::srgb(embed.color as u32)
@@ -243,11 +356,16 @@ pub fn embed_view(s: &State, embed: &Embed, index: usize, k: &Kit) -> El {
         let mut header = row().w_full().gap(10.0).items_start().child(body);
         if let Some(img) = s.pictures.image(&media_key(&thumb.url)) {
             header = header.child(
-                el().w(THUMB_SIZE)
-                    .h(THUMB_SIZE)
-                    .shrink_by(0.0)
-                    .radius(k.radius.sm)
-                    .pixels_fit(img.pixels(), SurfaceFit::Fit),
+                playback.draw(
+                    s,
+                    format!("{key}/thumbnail"),
+                    el().w(THUMB_SIZE)
+                        .h(THUMB_SIZE)
+                        .shrink_by(0.0)
+                        .radius(k.radius.sm),
+                    img,
+                    SurfaceFit::Fit,
+                ),
             );
         }
         content = content.child(header);
@@ -256,7 +374,7 @@ pub fn embed_view(s: &State, embed: &Embed, index: usize, k: &Kit) -> El {
     }
 
     if let Some(media) = &embed.image {
-        content = content.child(embed_image(s, media, k));
+        content = content.child(embed_image(s, key, media, k, playback));
     }
 
     let footer_text = embed_footer_text(embed, &s.zone);
@@ -331,7 +449,13 @@ fn field_cell(field: &fluxer_red_net::EmbedField, inline: bool, k: &Kit) -> El {
     cell
 }
 
-fn embed_image(s: &State, media: &EmbedMedia, k: &Kit) -> El {
+fn embed_image(
+    s: &State,
+    playback_key: String,
+    media: &EmbedMedia,
+    k: &Kit,
+    playback: Playback,
+) -> El {
     let [w, h] = fit_media(media, EMBED_IMAGE_MAX_W, EMBED_IMAGE_MAX_H);
     let key = media_key(&media.url);
     let frame = el().w(w).h(h).radius(k.radius.sm).fill(k.c.bg_base);
@@ -350,13 +474,8 @@ fn embed_image(s: &State, media: &EmbedMedia, k: &Kit) -> El {
             .label("Ampliar imagem do embed")
             .focusable(true)
             .focus_ring(2.0, 2.0, k.c.border_focus)
-            .child(
-                el().w_full()
-                    .h_full()
-                    .radius(k.radius.sm)
-                    .pixels_fit(img.pixels(), SurfaceFit::Fit),
-            )
             .on_press(move |s: &mut State, _: &mut Tx| s.open_lightbox(item.clone()));
+        frame = playback.draw(s, playback_key, frame, img, SurfaceFit::Fit);
         if img.is_animated() {
             frame = frame.child(
                 col()
@@ -416,7 +535,14 @@ fn embed_footer_text(embed: &Embed, zone: &TimeZone) -> String {
 }
 
 /// Renders one sticker.
-pub fn sticker_view(s: &State, sticker: &Sticker, index: usize, k: &Kit) -> El {
+pub fn sticker_view(
+    s: &State,
+    message: &str,
+    sticker: &Sticker,
+    index: usize,
+    k: &Kit,
+    reduced_motion: bool,
+) -> El {
     let label = if sticker.name.is_empty() {
         "Figurinha".to_owned()
     } else {
@@ -425,19 +551,18 @@ pub fn sticker_view(s: &State, sticker: &Sticker, index: usize, k: &Kit) -> El {
     if let Some(asset) = sticker_asset(sticker)
         && let Some(img) = s.avatars.get(&asset)
     {
-        return el()
-            .key(format!("sticker-{index}"))
-            .w(STICKER_SIZE)
-            .h(STICKER_SIZE)
-            .radius(k.radius.md)
-            .role("img")
-            .label(label)
-            .child(
-                el().w_full()
-                    .h_full()
-                    .radius(k.radius.md)
-                    .pixels_fit(img.pixels(), SurfaceFit::Fit),
-            );
+        return Playback::sticker(s, reduced_motion).draw(
+            s,
+            format!("message/{message}/sticker/{index}"),
+            el().key(format!("sticker-{index}"))
+                .w(STICKER_SIZE)
+                .h(STICKER_SIZE)
+                .radius(k.radius.md)
+                .role("img")
+                .label(label),
+            img,
+            SurfaceFit::Fit,
+        );
     }
     let name = if sticker.name.is_empty() {
         "Figurinha".to_owned()
@@ -586,6 +711,79 @@ pub fn sample_scene(s: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reduced_motion_disables_media_autoplay_but_allows_hover() {
+        let mut state = State::new();
+        for (reduced, expected) in [(false, Playback::Auto), (true, Playback::Hover)] {
+            assert_eq!(Playback::gif(&state, false, reduced), expected);
+            assert_eq!(Playback::gif(&state, true, reduced), expected);
+            assert_eq!(Playback::sticker(&state, reduced), expected);
+        }
+        state.prefs.now.sticker_animation = StickerAnimation::Never;
+        assert_eq!(Playback::sticker(&state, true), Playback::Still);
+        assert_eq!(Playback::emoji(&state, false), Playback::Auto);
+        assert_eq!(Playback::emoji(&state, true), Playback::Still);
+        state.prefs.now.animate_emojis = false;
+        assert_eq!(Playback::emoji(&state, false), Playback::Still);
+    }
+
+    #[test]
+    fn hovered_media_keeps_the_same_control_after_rebuilding() {
+        let image = rune::image::ImageCache::new(std::sync::Arc::new(|| {}))
+            .load(include_bytes!("service/formats/motion.gif").as_slice());
+        image.wait().unwrap();
+        let mut state = State::new();
+        state.pictures.put("preview".into(), image);
+        let mut rt = rune::Runtime::new(
+            state,
+            |s, _| {
+                col().child(Playback::Hover.draw(
+                    s,
+                    "preview".into(),
+                    el().key("preview").w(40.).h(40.),
+                    s.pictures.image("preview").unwrap(),
+                    SurfaceFit::Fit,
+                ))
+            },
+            (100., 100.),
+            rune::Env::new(true, 1.),
+        );
+        rt.frame(1. / 60.);
+        assert!(rt.state.hovered_media.is_none());
+        rt.pointer_move(20., 20.);
+        rt.frame(1. / 60.);
+        let control = rt.state.hovered_media.as_ref().unwrap().control.clone();
+        assert!(control.is_playing());
+        rt.update(|_, _| {});
+        rt.pointer_move(80., 80.);
+        rt.frame(1. / 60.);
+        assert!(rt.state.hovered_media.is_none());
+        assert!(!control.is_playing());
+        assert_eq!(control.current_frame(), 0);
+    }
+
+    #[test]
+    fn media_and_website_previews_use_independent_settings() {
+        let mut state = State::new();
+        let media = Embed {
+            thumbnail: Some(EmbedMedia::default()),
+            ..Default::default()
+        };
+        let site = Embed {
+            title: "Um site".into(),
+            ..media.clone()
+        };
+        assert!(visible(&state, &media));
+        assert!(visible(&state, &site));
+        state.prefs.now.render_embeds = false;
+        assert!(visible(&state, &media));
+        assert!(!visible(&state, &site));
+        state.prefs.now.inline_embed_media = false;
+        state.prefs.now.render_embeds = true;
+        assert!(!visible(&state, &media));
+        assert!(visible(&state, &site));
+    }
 
     #[test]
     fn standalone_gif_hides_only_a_bare_link_with_a_loaded_preview() {

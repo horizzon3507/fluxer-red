@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use fluxer_red_net::{
     Ask, Asset, Channel, Community, Directory, Message, NetError, Own, Page, Person, Relationship,
     RoomNews, Secret, User,
@@ -33,10 +35,14 @@ pub struct State {
     pub chat: Option<Chat>,
     /// Recently visited channels kept in memory for instant reopening.
     pub recent: RecentChats,
+    /// A room preview and the newest gateway ID it supersedes, including when it is empty.
+    pub dm_previews: HashMap<String, (String, String)>,
+    pub(crate) dm_preview_revision: u64,
     pub desk: Desk,
     pub people: People,
     pub alerts: Alerts,
     pub pictures: Pictures,
+    pub hovered_media: Option<crate::embeds::HoveredMedia>,
     pub avatars: Avatars,
     pub pins: crate::pins::Pins,
     pub discovery: crate::discovery::Discovery,
@@ -70,10 +76,13 @@ impl State {
             home: Home::new(),
             chat: None,
             recent: RecentChats::default(),
+            dm_previews: HashMap::new(),
+            dm_preview_revision: 0,
             desk: Desk::default(),
             people: People::new(),
             alerts: Alerts::default(),
             pictures: Pictures::default(),
+            hovered_media: None,
             avatars: Avatars::default(),
             pins: crate::pins::Pins::default(),
             discovery: Default::default(),
@@ -186,6 +195,25 @@ impl State {
             {
                 self.people.sync_colors(old_community, new_community);
             }
+            if let Some(old_dir) = old_dir.filter(|_| directory_changed) {
+                for channel in &new_dir.direct {
+                    if self
+                        .chat
+                        .as_ref()
+                        .is_none_or(|chat| chat.channel != channel.id)
+                        && self.dm_previews.get(&channel.id).is_some_and(|(id, _)| {
+                            (id.len(), id.as_str()) <= (channel.last.len(), channel.last.as_str())
+                        })
+                        && old_dir.direct.iter().any(|old| {
+                            old.id == channel.id
+                                && old.last == channel.last
+                                && old.preview != channel.preview
+                        })
+                    {
+                        self.dm_previews.remove(&channel.id);
+                    }
+                }
+            }
         }
         let effects = self.session.step(&mut self.seq, event);
         directory_changed |= had_directory != self.directory().is_some();
@@ -196,6 +224,7 @@ impl State {
             self.home.forget();
             self.discovery.reset();
             self.recent.clear();
+            self.dm_previews.clear();
             self.desk = Desk::default();
             self.people.forget();
             self.alerts.forget();
@@ -343,19 +372,56 @@ impl State {
 
     pub fn on_room(&mut self, attempt: Attempt, news: RoomNews, tx: &mut Tx) {
         let online = self.online();
-        if let Some(chat) = &mut self.chat
+        if let Some(chat) = &self.chat
             && chat.attempt == attempt
         {
             if let RoomNews::Typing(person) = news {
                 self.on_typing(person, tx);
                 return;
             }
+            if let RoomNews::Page(page) | RoomNews::Older(page) = &news
+                && let Some(channel) = self
+                    .directory()
+                    .and_then(|dir| dir.direct.iter().find(|c| c.id == chat.channel))
+            {
+                let last = page.messages.last();
+                let covered = last.map_or(channel.last.as_str(), |m| m.id.as_str());
+                let previous = self
+                    .dm_previews
+                    .get(&chat.channel)
+                    .map(|(id, _)| id.as_str());
+                let covered = previous
+                    .filter(|id| (id.len(), *id) > (covered.len(), covered))
+                    .unwrap_or(covered)
+                    .to_owned();
+                let summary =
+                    last.map_or_else(String::new, |m| crate::message::announcement(self, m));
+                let preview = (covered, summary);
+                if self.dm_previews.get(&chat.channel) != Some(&preview) {
+                    self.dm_previews.insert(chat.channel.clone(), preview);
+                    self.dm_preview_revision += 1;
+                }
+            }
             if let (RoomNews::Page(new), Some(old)) = (&news, chat.page())
                 && let Some(last) = new.messages.last()
                 && old.messages.last().is_none_or(|m| m.id != last.id)
             {
                 self.desk.typing.sent(&last.author.id);
+                if online && chat.fresh && self.prefs.now.announce_new_messages {
+                    let previous = old.messages.last().map(|m| (m.id.len(), m.id.as_str()));
+                    for incoming in new
+                        .messages
+                        .iter()
+                        .filter(|m| previous.is_none_or(|id| (m.id.len(), m.id.as_str()) > id))
+                    {
+                        tx.announce(
+                            crate::message::announcement(self, incoming),
+                            rune::LiveRegion::Polite,
+                        );
+                    }
+                }
             }
+            let chat = self.chat.as_mut().unwrap();
             if online && matches!(news, RoomNews::Page(_)) {
                 chat.fresh = true;
             }
@@ -434,6 +500,12 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.press_on_return();
     let prefs = s.prefs.now;
     cx.zoom(s.zoom_factor());
+    if !prefs.sync_reduced_motion {
+        cx.reduced_motion(prefs.reduced_motion);
+    }
+    if !s.allow_unfocused_interaction() {
+        cx.time_scale(0.);
+    }
     if let Session::SignedIn { account, link, .. } = &s.session
         && let Link::Live(directory) | Link::Lost(directory) = link
     {
@@ -441,6 +513,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             prefs.theme.is_dark(cx.system_dark()),
             prefs.font.scale(),
             prefs.system_font,
+            s.saturation(),
         )
         .with_touch_controls(cx.touch_controls());
         let online = matches!(link, Link::Live(_));
@@ -448,7 +521,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         let mut layer = Vec::new();
         home::stars::overlays(s, directory, &k, &mut layer);
         compose::overlays(s, &k, cx, &mut layer);
-        compose::expressions::overlay(s, &k, cx.window_width(), cx.window_height(), &mut layer);
+        compose::expressions::overlay(s, &k, cx, &mut layer);
         pictures::overlay(s, &k, cx, &mut layer);
         crate::pins::overlay(s, &k, &mut layer);
         crate::search::overlay(s, &k, &mut layer);
@@ -465,6 +538,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         prefs.theme.is_dark(true),
         prefs.font.scale(),
         prefs.system_font,
+        s.saturation(),
     );
     login::view(s, &k, cx.window_width(), cx.window_height())
 }
@@ -518,7 +592,8 @@ pub fn spec() -> AppSpec<State> {
             let people = s.people.poll(clock);
             let highlight = s.poll_highlight(clock);
             let members = s.poll_members(clock, tx);
-            s.copied.poll(clock) || typing || people || highlight || members
+            let speech = s.settings.poll_sample(tx);
+            s.copied.poll(clock) || typing || people || highlight || members || speech
         }),
         scenes: &[
             ("signed-out", |_| {}),
@@ -841,6 +916,16 @@ pub fn spec() -> AppSpec<State> {
                 s.on_own(settings::profile::sample());
                 s.settings.open = Some(Tab::Notices);
             }),
+            ("settings-chat", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                s.settings.open = Some(Tab::Chat);
+            }),
+            ("settings-a11y", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                s.settings.open = Some(Tab::Accessibility);
+            }),
             ("settings-profile", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
@@ -1002,6 +1087,7 @@ fn directory() -> Directory {
         topic: String::new(),
         people: vec![],
         last: String::new(),
+        preview: String::new(),
         seen: String::new(),
         unread: false,
         mentions: 0,
@@ -1009,6 +1095,7 @@ fn directory() -> Directory {
         can_write: true,
         can_mention_everyone: false,
         can_delete: false,
+        can_manage_messages: false,
         can_pin: false,
     };
     let direct = |id: &str, kind, people: &[(&str, &str, &str)]| Channel {
@@ -1101,8 +1188,14 @@ fn directory() -> Directory {
             ),
         ],
         direct: vec![
-            direct("201", 3, &[("3", "caio", ""), ("4", "Davi", "")]),
-            direct("200", 1, &[("2", "Bia", "ava-bia")]),
+            Channel {
+                preview: "Davi: Até amanhã!".into(),
+                ..direct("201", 3, &[("3", "caio", ""), ("4", "Davi", "")])
+            },
+            Channel {
+                preview: "Bia: Oi, tudo bem?".into(),
+                ..direct("200", 1, &[("2", "Bia", "ava-bia")])
+            },
         ],
         relationships: vec![
             Relationship {

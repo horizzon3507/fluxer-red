@@ -22,7 +22,7 @@ glibc=$(objdump -T "$tree/usr/bin/fluxer-red" | grep -o 'GLIBC_2[0-9.]*' | sort 
 sed -i -e "s/^Section: .*/Section: net/" \
   -e "s/^Maintainer: .*/Maintainer: horizzon3507 <148660626+horizzon3507@users.noreply.github.com>/" \
   -e "s/^Description: .*/Description: Unofficial desktop client for Fluxer/" \
-  -e "/^Maintainer: /a Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1, libfontconfig1, libvulkan1, libwayland-client0, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0\nRecommends: gnome-keyring | kwalletmanager, mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal\nHomepage: https://github.com/horizzon3507/fluxer-red" \
+  -e "/^Maintainer: /a Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1, libfontconfig1, libvulkan1, libwayland-client0, libx11-6, libxcb1, libxkbcommon0, libxkbcommon-x11-0\nRecommends: gnome-keyring | kwalletmanager, mesa-vulkan-drivers | vulkan-icd, xdg-desktop-portal\nSuggests: speech-dispatcher\nHomepage: https://github.com/horizzon3507/fluxer-red" \
   "$tree/DEBIAN/control"
 dpkg-deb --root-owner-group -b "$tree" "$deb"
 
