@@ -43,6 +43,27 @@ fn nickname_and_role_changes_are_visible_in_search() {
 }
 
 #[test]
+fn role_changes_check_the_roles_rank_not_the_members_rank() {
+    let mock = Mock::start();
+    let token = Secret::new(mock.sign_in());
+    let server = Instance::discover(mock.address()).unwrap();
+
+    for (member, query, remaining) in [("2", "bia", &[][..]), ("1", "marina", &["90"][..])] {
+        server.add_member_role(&token, "10", member, "91").unwrap();
+        assert!(
+            search(&server, &token, query)[0]
+                .role_ids
+                .iter()
+                .any(|id| id == "91")
+        );
+        server
+            .remove_member_role(&token, "10", member, "91")
+            .unwrap();
+        assert_eq!(search(&server, &token, query)[0].role_ids, remaining);
+    }
+}
+
+#[test]
 fn timeout_can_be_set_and_removed_and_departures_remove_search_results() {
     let mock = Mock::start();
     let token = Secret::new(mock.sign_in());
@@ -80,7 +101,6 @@ fn moderation_errors_do_not_mutate_members() {
     for denied in [
         server.update_member_nickname(&token, "10", Some("2"), Some("denied")),
         server.add_member_role(&token, "10", "3", "90"),
-        server.remove_member_role(&token, "10", "2", "91"),
         server.timeout_member(&token, "10", "1", None, None),
         server.kick_member(&token, "10", "2"),
         server.ban_member(&token, "10", "2", 0, None, 0),

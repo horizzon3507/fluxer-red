@@ -101,7 +101,7 @@ pub(crate) fn api(
             };
             if role["managed"] == true
                 || perms & MANAGE_ROLES == 0
-                || !(owns_guild || (manage_target && higher(own_role, Some(role))))
+                || !(owns_guild || higher(own_role, Some(role)))
             {
                 return forbidden();
             }
