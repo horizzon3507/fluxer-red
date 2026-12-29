@@ -90,6 +90,8 @@ fn every_choice_applies_from_the_window() {
     assert_eq!(rt.state.settings.open, Some(Tab::Themes));
     press(&mut rt, "theme-1");
     press(&mut rt, "settings-tabs-0");
+    rt.update(|_, tx| tx.scroll_to_instant("settings-scroll-Look", 0.0, 500.0));
+    settle(&mut rt);
     press(&mut rt, "font-2");
     press(&mut rt, "density-1");
     let prefs = rt.state.prefs.now;
@@ -118,6 +120,101 @@ fn a_new_look_draws_the_messages_already_on_the_screen_again() {
     rt.update(|s, tx| s.change_prefs(|p| p.font = FontSize::Huge, tx));
     settle(&mut rt);
     assert!(height(&rt) > compact);
+}
+
+fn key(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent::from(key));
+    settle(rt);
+}
+
+#[test]
+fn appearance_sliders_and_switches_apply_from_the_window() {
+    let mut rt = scene("chat", (1080.0, 720.0));
+    press(&mut rt, BUTTON);
+    assert_eq!(rt.state.settings.open, Some(Tab::Look));
+
+    press(&mut rt, "system-font");
+    assert!(rt.state.prefs.now.system_font);
+
+    rt.update(|_, tx| tx.scroll_to_instant("settings-scroll-Look", 0.0, 500.0));
+    settle(&mut rt);
+    press(&mut rt, "density-1");
+    assert_eq!(rt.state.prefs.now.density, Density::Compact);
+    assert!(rt.find("hide-avatars").is_some());
+    press(&mut rt, "hide-avatars");
+    assert!(rt.state.prefs.now.show_compact_avatars);
+
+    rt.update(|_, tx| tx.focus("group-spacing", true));
+    settle(&mut rt);
+    key(&mut rt, Key::Right);
+    assert_eq!(rt.state.prefs.now.group_spacing_compact, 4);
+    assert!(rt.state.settings.group_spacing.is_none());
+
+    rt.update(|_, tx| tx.focus("app-zoom", true));
+    settle(&mut rt);
+    key(&mut rt, Key::Right);
+    assert_eq!(rt.state.prefs.now.zoom, 110);
+    assert!(rt.state.settings.zoom.is_none());
+    assert!((rt.zoom() - 1.1).abs() < 0.001, "zoom {}", rt.zoom());
+}
+
+#[test]
+fn zoom_pointer_drag_scales_the_window_only_on_release() {
+    let mut rt = scene("settings", (1080.0, 720.0));
+    let (x, y) = rt.find("app-zoom").expect("app-zoom is drawn");
+    rt.pointer_down(x, y);
+    rt.pointer_move(x + 24.0, y);
+    settle(&mut rt);
+    assert!(rt.state.settings.zoom.is_some());
+    assert_eq!(rt.zoom(), 1.0, "the moving slider must not move itself");
+    rt.pointer_up(x + 24.0, y);
+    settle(&mut rt);
+    assert!(rt.state.settings.zoom.is_none());
+    assert_ne!(rt.zoom(), 1.0);
+}
+
+#[test]
+fn spacing_zoom_and_compact_avatars_change_the_messages() {
+    let mut rt = scene("chat", (1080.0, 720.0));
+    let height = |rt: &Runtime<State>| rt.presented("3").unwrap().0[3];
+    let before = height(&rt);
+    rt.update(|s, tx| s.change_prefs(|p| p.group_spacing_cozy = 0, tx));
+    settle(&mut rt);
+    let tighter = height(&rt);
+    assert!(tighter < before, "{tighter} {before}");
+
+    rt.update(|s, tx| s.change_prefs(|p| p.zoom = 150, tx));
+    settle(&mut rt);
+    assert_eq!(rt.zoom(), 1.5);
+
+    rt.update(|s, tx| {
+        s.change_prefs(
+            |p| {
+                p.density = Density::Compact;
+                p.zoom = 100;
+            },
+            tx,
+        )
+    });
+    settle(&mut rt);
+    assert!(
+        rt.find("profile-avatar-3").is_none(),
+        "compact hides avatars by default"
+    );
+    assert!(
+        rt.find("profile-author-3").is_some(),
+        "the hidden avatar keeps its profile anchor"
+    );
+    press(&mut rt, "author");
+    assert!(rt.find("profile-body").is_some());
+    rt.update(|s, _| s.close_profile());
+    rt.update(|s, tx| s.change_prefs(|p| p.show_compact_avatars = true, tx));
+    settle(&mut rt);
+    let avatar = rt.presented("profile-avatar-3").unwrap().0;
+    assert!(
+        (avatar[2] - 16.0).abs() < 0.1,
+        "compact avatar size {avatar:?}"
+    );
 }
 
 #[test]

@@ -28,7 +28,9 @@ pub fn register_fonts() {
     });
 }
 
-pub fn kit(dark: bool, scale: f32) -> Kit {
+pub const SYSTEM_FONT: &str = "System Font, Segoe UI, system-ui, sans-serif";
+
+pub fn kit(dark: bool, scale: f32, system_font: bool) -> Kit {
     let mut k = Kit::neutral(dark);
     let pair = |night, day| Color::srgb(if dark { night } else { day });
     let c = &mut k.c;
@@ -57,11 +59,12 @@ pub fn kit(dark: bool, scale: f32) -> Kit {
     c.success.icon = pair(0x16b974, 0x008652);
     c.danger.icon = pair(0xf34242, 0xca2121);
 
-    let sans = |size, weight, line| {
-        TextStyle::new(size, weight)
-            .family(Family::Named("Fluxer Sans"))
-            .lh(line)
+    let family = if system_font {
+        Family::Named(SYSTEM_FONT)
+    } else {
+        Family::Named("Fluxer Sans")
     };
+    let sans = |size, weight, line| TextStyle::new(size, weight).family(family).lh(line);
     let t = &mut k.ty;
     t.ui = sans(14., 400., 20.);
     t.ui_medium = sans(14., 600., 20.);
@@ -87,11 +90,15 @@ mod tests {
     #[test]
     fn both_themes_keep_the_same_type_and_respect_text_scaling() {
         for dark in [true, false] {
-            let k = kit(dark, 1.);
+            let k = kit(dark, 1., false);
             assert_ne!(k.c.page, k.c.bg_base);
             assert_eq!(k.ty.body.family, Family::Named("Fluxer Sans"));
             assert_eq!(k.ty.body.size, 16.);
-            assert_eq!(kit(dark, 1.5).ty.body.size, 24.);
+            assert_eq!(kit(dark, 1.5, false).ty.body.size, 24.);
+            assert_eq!(
+                kit(dark, 1., true).ty.body.family,
+                Family::Named(SYSTEM_FONT)
+            );
         }
     }
 }
