@@ -1256,6 +1256,42 @@ mod tests {
         }
         press(&mut rt, "channel-900");
         assert_eq!(open(&rt).as_deref(), Some("900"));
+
+        assert!(rt.state.settings.open.is_none());
+        let (x, y) = rt.find("channel-900").unwrap();
+        rt.secondary_down(x, y);
+        rt.secondary_up(x, y);
+        for _ in 0..10 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.state.settings.open.is_some());
+    }
+
+    #[test]
+    fn narrow_community_members_row_dismisses_floating_sidebar() {
+        let mut rt = at_home();
+        press(&mut rt, "community-10");
+        press(&mut rt, "channel-102");
+        rt.set_viewport((500., 720.), 2.);
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+        }
+        let shown = |rt: &Runtime<State>| {
+            rt.presented("rail")
+                .is_some_and(|([x, _, w, _], _)| x + w > 1.0)
+        };
+        press(&mut rt, "sidebar-toggle");
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+        }
+        assert!(shown(&rt));
+        press(&mut rt, "community-members");
+        for _ in 0..60 {
+            rt.frame(1. / 60.);
+        }
+        let (x, _) = rt.find("people").expect("people list is drawn");
+        assert!(x < 500.);
+        assert!(!shown(&rt));
     }
 
     #[test]

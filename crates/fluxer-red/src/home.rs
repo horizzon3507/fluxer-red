@@ -767,6 +767,7 @@ fn channels(
                                 ..k.ty.body
                             })
                             .on_select(move |s: &mut State, tx: &mut Tx| {
+                                s.home.pane.end_peek();
                                 s.toggle_people(narrow, tx);
                             })
                             .build(&channel_kit)
@@ -829,6 +830,7 @@ fn channels(
                 if active && !k.dark {
                     row = row.fill(k.c.layer_02);
                 }
+                let row = stars::with_menu(row, channel, String::new(), s.prefs.now.hide_favorites);
                 side = side.child(row);
             }
             side = side.child(
