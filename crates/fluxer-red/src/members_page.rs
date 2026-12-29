@@ -10,6 +10,8 @@ use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, TextInput};
 use crate::{app::State, avatars, glyphs, profile::ProfileSeed, session::Session};
 
 const SEARCH: &str = "Buscar por nome de usuário ou ID";
+const MAX_QUERY_UTF16_UNITS: usize = 100;
+const MAX_ROLE_FILTERS: usize = 10;
 const MIN_TABLE_WIDTH: f32 = 662.;
 const SIZES: [u32; 4] = [12, 25, 50, 100];
 const DATE_RANGES: [(&str, Option<i64>); 8] = [
@@ -127,8 +129,16 @@ impl MembersPage {
 
     fn params(&self, now: i64) -> MemberSearchParams {
         let query = self.input.text.trim();
+        let mut units = 0;
+        let end = query
+            .char_indices()
+            .find_map(|(index, ch)| {
+                units += ch.len_utf16();
+                (units > MAX_QUERY_UTF16_UNITS).then_some(index)
+            })
+            .unwrap_or(query.len());
         MemberSearchParams {
-            query: (!query.is_empty()).then(|| query.to_owned()),
+            query: (!query.is_empty()).then(|| query[..end].to_owned()),
             limit: Some(self.size),
             offset: Some(self.page.saturating_sub(1).saturating_mul(self.size)),
             sort_by: Some("joinedAt".into()),
@@ -140,9 +150,14 @@ impl MembersPage {
             } else {
                 Vec::new()
             },
-            role_ids: self.roles.iter().cloned().collect(),
+            role_ids: self.roles.iter().take(MAX_ROLE_FILTERS).cloned().collect(),
             ..MemberSearchParams::default()
         }
+    }
+
+    fn toggle_role(&mut self, id: &str) -> bool {
+        self.roles.remove(id)
+            || (self.roles.len() < MAX_ROLE_FILTERS && self.roles.insert(id.to_owned()))
     }
 
     fn result(&self) -> Option<&MemberSearchResponse> {
@@ -976,16 +991,17 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             );
             for role in &c.roles {
                 let id = role.id.clone();
+                let selected = p.roles.contains(&id);
                 menu = menu.item(
                     MenuItem::new(role.name.clone())
                         .lead(dot(role, k))
                         .key(format!("members-role-{id}"))
-                        .checked(p.roles.contains(&id))
+                        .checked(selected)
+                        .aria_disabled(!selected && p.roles.len() >= MAX_ROLE_FILTERS)
                         .on_select_tx(move |s: &mut State, tx| {
-                            if !s.members_page.roles.remove(&id) {
-                                s.members_page.roles.insert(id.clone());
+                            if s.members_page.toggle_role(&id) {
+                                s.refresh_members(1, tx);
                             }
-                            s.refresh_members(1, tx);
                         }),
                 );
             }
@@ -1230,6 +1246,40 @@ mod tests {
         rt.frame(0.);
         assert!(!rt.state.home.members_open);
         assert!(rt.find("community-members").is_none());
+    }
+
+    #[test]
+    fn search_params_cap_utf16_query_length_and_role_count() {
+        let mut page = MembersPage::default();
+        assert_eq!(page.params(0).query, None);
+        assert!(page.params(0).role_ids.is_empty());
+
+        page.roles = (10..=20).map(|id| id.to_string()).collect();
+        let exact = "é".repeat(98) + "😀";
+        page.input.text = format!("  {exact}z  ");
+        let params = page.params(0);
+        assert_eq!(params.query.as_deref(), Some(exact.as_str()));
+        assert_eq!(
+            params.role_ids,
+            (10..20).map(|id| id.to_string()).collect::<Vec<_>>()
+        );
+
+        let prefix = "a".repeat(99);
+        page.input.text = format!("{prefix}😀z");
+        assert_eq!(page.params(0).query.as_deref(), Some(prefix.as_str()));
+    }
+
+    #[test]
+    fn role_filter_rejects_an_eleventh_role_but_allows_removal() {
+        let mut page = MembersPage::default();
+        for id in 10..20 {
+            assert!(page.toggle_role(&id.to_string()));
+        }
+        assert!(!page.toggle_role("20"));
+        assert!(!page.roles.contains("20"));
+        assert!(page.toggle_role("10"));
+        assert!(page.toggle_role("20"));
+        assert_eq!(page.roles.len(), 10);
     }
 
     #[test]
