@@ -105,7 +105,7 @@ impl Bench {
 
 #[test]
 fn member_moderation_dispatches_every_mutation_to_the_mock() {
-    let bench = Bench::new();
+    let mut bench = Bench::new();
     let token = Secret::new(bench.mock.sign_in());
     let server = Instance::discover(bench.mock.address()).unwrap();
     let search = |query: &str| {
@@ -121,9 +121,9 @@ fn member_moderation_dispatches_every_mutation_to_the_mock() {
             .unwrap()
             .members
     };
-    let dispatch = |user: &str, action| {
+    let dispatch = |service: &mut Service, user: &str, action| {
         let request = Arc::new(());
-        bench.service.moderate_member(
+        service.moderate_member(
             request.clone(),
             token.clone(),
             "10".into(),
@@ -142,12 +142,13 @@ fn member_moderation_dispatches_every_mutation_to_the_mock() {
         own: false,
         nick: nick.map(str::to_owned),
     };
-    dispatch("3", nickname(Some("Alias"))).unwrap();
+    dispatch(&mut bench.service, "3", nickname(Some("Alias"))).unwrap();
     assert_eq!(search("alias")[0].user_id, "3");
-    dispatch("3", nickname(None)).unwrap();
+    dispatch(&mut bench.service, "3", nickname(None)).unwrap();
     assert!(search("alias").is_empty());
     for assigned in [true, false] {
         dispatch(
+            &mut bench.service,
             "3",
             MemberModeration::SetMemberRole {
                 role: "91".into(),
@@ -165,6 +166,7 @@ fn member_moderation_dispatches_every_mutation_to_the_mock() {
         .to_string();
     for until in [Some(until), None] {
         dispatch(
+            &mut bench.service,
             "3",
             MemberModeration::TimeoutMember {
                 until: until.clone(),
@@ -185,12 +187,13 @@ fn member_moderation_dispatches_every_mutation_to_the_mock() {
         assert_eq!(result, Some(until));
     }
     assert!(matches!(
-        dispatch("2", MemberModeration::KickMember),
+        dispatch(&mut bench.service, "2", MemberModeration::KickMember),
         Err(NetError::Api { status: 403, .. })
     ));
-    dispatch("3", MemberModeration::KickMember).unwrap();
+    dispatch(&mut bench.service, "3", MemberModeration::KickMember).unwrap();
     assert!(search("caio").is_empty());
     dispatch(
+        &mut bench.service,
         "4",
         MemberModeration::BanMember {
             delete_seconds: 86_400,
@@ -317,6 +320,29 @@ fn shutting_down_waits_for_the_logout() {
     bench.service.shut_down(move || done.send(()).unwrap());
     wait.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(bench.mock.sessions(), 0);
+}
+
+#[test]
+fn shutting_down_waits_for_member_moderation() {
+    let mut bench = Bench::new();
+    let token = Secret::new(bench.mock.sign_in());
+    let request = Arc::new(());
+    bench.service.moderate_member(
+        request.clone(),
+        token,
+        "10".into(),
+        "3".into(),
+        MemberModeration::KickMember,
+    );
+    assert_eq!(bench.service.running.len(), 1);
+    let (done, wait) = channel();
+    bench.service.shut_down(move || done.send(()).unwrap());
+    wait.recv_timeout(Duration::from_secs(10)).unwrap();
+    let FileNews::MemberModerated(received, result) = bench.files.try_recv().unwrap() else {
+        panic!("expected member moderation result before shutdown completed");
+    };
+    assert!(Arc::ptr_eq(&request, &received));
+    result.unwrap();
 }
 
 #[test]

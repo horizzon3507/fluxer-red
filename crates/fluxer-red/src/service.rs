@@ -782,7 +782,7 @@ impl Service {
     }
 
     pub(crate) fn moderate_member(
-        &self,
+        &mut self,
         request: Arc<()>,
         token: Secret,
         guild: String,
@@ -790,10 +790,10 @@ impl Service {
         action: MemberModeration,
     ) {
         let (work, files) = (self.work.clone(), self.files.clone());
-        spawn("member-moderation", move || {
+        self.keep(spawn("member-moderation", move || {
             let result = work.call(|server| action.execute(server, &token, &guild, &user));
             files(FileNews::MemberModerated(request, result));
-        });
+        }));
     }
 
     pub(crate) fn member_timeout(

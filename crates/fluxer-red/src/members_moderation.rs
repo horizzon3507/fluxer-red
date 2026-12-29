@@ -408,7 +408,7 @@ impl App {
         } else if self.members_page.scene_now.is_some() && self.service.is_none() {
             self.apply_moderation(&id, &command, tx);
         } else if let (Some(service), Session::SignedIn { account, .. }) =
-            (&self.service, &self.session)
+            (&mut self.service, &self.session)
         {
             let request = Arc::new(());
             service.moderate_member(
