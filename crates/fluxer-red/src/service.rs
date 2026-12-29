@@ -933,14 +933,21 @@ impl Work {
 
     /// The server as last discovered. Sharing it also shares its open connections.
     fn instance(&self) -> Result<Instance, NetError> {
-        let server = || self.server.lock().unwrap_or_else(|e| e.into_inner());
-        let known = server().clone();
+        let known = self
+            .server
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         if let Some(known) = known {
             return Ok(known);
         }
         let found = Instance::discover(&self.address)?;
-        *server() = Some(found.clone());
+        self.keep_instance(found.clone());
         Ok(found)
+    }
+
+    fn keep_instance(&self, instance: Instance) {
+        *self.server.lock().unwrap_or_else(|e| e.into_inner()) = Some(instance);
     }
 
     fn forget_instance(&self) {
@@ -997,7 +1004,9 @@ impl Work {
                         }
                         tell(news);
                     };
-                    if let Err(bug) = instance.read_channel(token, me, channel, asks, tell_room) {
+                    let moved = &mut |now: &Instance| self.keep_instance(now.clone());
+                    let read = instance.read_channel(token, me, channel, asks, tell_room, moved);
+                    if let Err(bug) = read {
                         tell(RoomNews::Failed(NetError::BadAnswer(bug.to_string())));
                     }
                     return;
@@ -1188,7 +1197,6 @@ impl Work {
     /// Runs until the other side is gone, then tries once more what is left.
     fn tell_read(&self, token: &Secret, marks: &mpsc::Receiver<(String, String)>) {
         let mut left = HashMap::new();
-        let mut instance = None;
         while let Ok((channel, id)) = marks.recv() {
             left.insert(channel, id);
             let mut wait = self.settle;
@@ -1201,7 +1209,7 @@ impl Work {
                         Err(end) => break end,
                     }
                 };
-                match self.send_read(token, &mut instance, &mut left) {
+                match self.send_read(token, &mut left) {
                     Some(retry) if end == RecvTimeoutError::Timeout => wait = retry,
                     _ => break,
                 }
@@ -1210,16 +1218,9 @@ impl Work {
     }
 
     /// Returns how long to wait if something is still `left`.
-    fn send_read(
-        &self,
-        token: &Secret,
-        instance: &mut Option<Instance>,
-        left: &mut HashMap<String, String>,
-    ) -> Option<Duration> {
-        if instance.is_none() {
-            *instance = self.instance().ok();
-        }
-        let Some(server) = instance else {
+    fn send_read(&self, token: &Secret, left: &mut HashMap<String, String>) -> Option<Duration> {
+        // Asked each time, since the open channel can find that the API moved.
+        let Ok(server) = self.instance() else {
             return Some(RETRY);
         };
         let marks: Vec<_> = left.iter().map(|(c, id)| (c.clone(), id.clone())).collect();
@@ -1237,10 +1238,9 @@ impl Work {
                     _ => None,
                 };
                 eprintln!("fluxer-red: can't mark a channel read: {error}");
+                // The server can have moved.
+                self.forget_instance();
                 if wait.is_some() {
-                    // The server can have moved.
-                    self.forget_instance();
-                    *instance = None;
                     return wait;
                 }
             }
