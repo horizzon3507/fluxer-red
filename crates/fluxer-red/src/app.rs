@@ -35,6 +35,7 @@ pub struct State {
     pub chat: Option<Chat>,
     /// Recently visited channels kept in memory for instant reopening.
     pub recent: RecentChats,
+    /// A room preview and the newest gateway ID it supersedes, including when it is empty.
     pub dm_previews: HashMap<String, (String, String)>,
     pub desk: Desk,
     pub people: People,
@@ -324,18 +325,25 @@ impl State {
                 self.on_typing(person, tx);
                 return;
             }
-            if let RoomNews::Page(page) = &news
-                && self
+            if let RoomNews::Page(page) | RoomNews::Older(page) = &news
+                && let Some(channel) = self
                     .directory()
-                    .is_some_and(|dir| dir.direct.iter().any(|c| c.id == chat.channel))
+                    .and_then(|dir| dir.direct.iter().find(|c| c.id == chat.channel))
             {
-                if let Some(last) = page.messages.last() {
-                    let summary = crate::message::announcement(self, last);
-                    self.dm_previews
-                        .insert(chat.channel.clone(), (last.id.clone(), summary));
-                } else {
-                    self.dm_previews.remove(&chat.channel);
-                }
+                let last = page.messages.last();
+                let covered = last.map_or(channel.last.as_str(), |m| m.id.as_str());
+                let previous = self
+                    .dm_previews
+                    .get(&chat.channel)
+                    .map(|(id, _)| id.as_str());
+                let covered = previous
+                    .filter(|id| (id.len(), *id) > (covered.len(), covered))
+                    .unwrap_or(covered)
+                    .to_owned();
+                let summary =
+                    last.map_or_else(String::new, |m| crate::message::announcement(self, m));
+                self.dm_previews
+                    .insert(chat.channel.clone(), (covered, summary));
             }
             if let (RoomNews::Page(new), Some(old)) = (&news, chat.page())
                 && let Some(last) = new.messages.last()

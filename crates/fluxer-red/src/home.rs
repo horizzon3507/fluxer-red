@@ -1291,6 +1291,53 @@ fn dm_preview_follows_preference_unread_and_latest_message() {
     assert_eq!(dm_preview(&state, &channel, false), None);
 }
 
+#[test]
+fn deleted_dm_preview_uses_previous_message_or_hides_until_new_gateway_message() {
+    let mut state = State::new();
+    crate::app::spec()
+        .scenes
+        .iter()
+        .find(|(name, _)| *name == "chat")
+        .unwrap()
+        .1(&mut state);
+    let mut channel = state.directory().unwrap().direct[0].clone();
+    channel.last = "20".into();
+    channel.preview = "Bia: Apagada".into();
+    state.prefs.now.dm_preview_mode = DmPreviewMode::All;
+    let attempt = rune::machine::Attempt(0);
+    state.chat = Some(chat::Chat::new(attempt, channel.id.clone()));
+    let update = |state: &mut State, messages| {
+        state.on_room(
+            attempt,
+            fluxer_red_net::RoomNews::Page(fluxer_red_net::Page {
+                more: false,
+                messages,
+            }),
+            &mut Tx::default(),
+        );
+    };
+    update(
+        &mut state,
+        vec![
+            chat::sample("19", "Anterior"),
+            chat::sample("20", "Apagada"),
+        ],
+    );
+    update(&mut state, vec![chat::sample("19", "Anterior")]);
+    assert_eq!(
+        dm_preview(&state, &channel, false).as_deref(),
+        Some("Bia: Anterior")
+    );
+    update(&mut state, vec![]);
+    assert_eq!(dm_preview(&state, &channel, false), None);
+    channel.last = "21".into();
+    channel.preview = "Bia: Nova".into();
+    assert_eq!(
+        dm_preview(&state, &channel, false).as_deref(),
+        Some("Bia: Nova")
+    );
+}
+
 pub fn channel_name(channel: &Channel, in_community: bool) -> String {
     if matches!(channel.kind, 10..=12) {
         return format!("    ↳ {}", channel.name);
