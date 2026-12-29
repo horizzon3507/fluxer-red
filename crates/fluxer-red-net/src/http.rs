@@ -84,6 +84,9 @@ impl Http {
             .http_status_as_error(false)
             .timeout_global(Some(TIMEOUT))
             .user_agent(user_agent())
+            // As many as the images asked at once, and the rest of the app.
+            .max_idle_connections(16)
+            .max_idle_connections_per_host(12)
             .build();
         Self(config.into())
     }

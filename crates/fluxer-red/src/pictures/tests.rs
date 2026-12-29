@@ -150,7 +150,7 @@ fn a_still_media_embed_also_loads_its_own_thumbnail() {
         ..Default::default()
     };
     let mut wants = Vec::new();
-    embed_wants(&embed, &mut wants);
+    embed_wants(&embed, SHARPNESS, &mut wants);
     let urls: Vec<&str> = wants.iter().map(|(_, url, _)| url.as_str()).collect();
     assert_eq!(
         urls,
@@ -162,6 +162,14 @@ fn a_still_media_embed_also_loads_its_own_thumbnail() {
 
     embed.image = None;
     wants.clear();
-    embed_wants(&embed, &mut wants);
+    embed_wants(&embed, SHARPNESS, &mut wants);
     assert_eq!(wants.len(), 1);
+}
+
+#[test]
+fn asks_only_for_the_pixels_the_screen_has() {
+    assert_eq!(sharpness(Some(1.0)), 1.0);
+    assert_eq!(sharpness(Some(1.25)), 1.25);
+    assert_eq!(sharpness(Some(3.0)), SHARPNESS);
+    assert_eq!(sharpness(None), SHARPNESS);
 }
