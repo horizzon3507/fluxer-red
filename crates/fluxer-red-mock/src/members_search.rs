@@ -41,21 +41,6 @@ pub(crate) fn api(id: &str, body: &Value, gateway: &gateway::State) -> (u16, Val
             Some(result(id, user_id, member, can_view_invites))
         })
         .collect();
-    if id == "10" {
-        for (user_id, name, _) in &gateway.members {
-            if !members.iter().any(|member| member["user_id"] == *user_id) {
-                let (status, user) = mock_user(user_id);
-                let user = if status == 200 {
-                    user
-                } else {
-                    json!({"username": name})
-                };
-                let member = json!({"user": user, "roles": []});
-                members.push(result(id, user_id, &member, can_view_invites));
-            }
-        }
-    }
-
     let query = body["query"]
         .as_str()
         .unwrap_or_default()
@@ -142,7 +127,7 @@ fn result(guild: &str, id: &str, member: &Value, can_view_invites: bool) -> Valu
     })
 }
 
-fn array(value: &Value) -> &[Value] {
+pub(crate) fn array(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }
 

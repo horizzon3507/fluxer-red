@@ -9,6 +9,9 @@ use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, TextInput};
 
 use crate::{app::State, avatars, glyphs, profile::ProfileSeed, session::Session};
 
+#[path = "members_moderation.rs"]
+mod moderation;
+
 const SEARCH: &str = "Pesquisar por nome de usuário ou ID";
 const JOIN_METHOD: &str = "Método de entrada";
 const MAX_QUERY_UTF16_UNITS: usize = 100;
@@ -100,6 +103,7 @@ pub struct MembersPage {
     size: u32,
     phase: Phase,
     menu: Option<Pick>,
+    moderation: moderation::State,
     scene_now: Option<i64>,
 }
 
@@ -122,6 +126,7 @@ impl Default for MembersPage {
             size: 25,
             phase: Phase::Loading,
             menu: None,
+            moderation: moderation::State::default(),
             scene_now: None,
         }
     }
@@ -234,13 +239,13 @@ impl State {
         self.members_page.menu = None;
         self.members_page.retries = 0;
         self.members_page.wake = None;
-        self.send_members(tx);
+        self.send_members(false, tx);
     }
 
-    fn send_members(&mut self, tx: &mut Tx) {
+    fn send_members(&mut self, keep_rows: bool, tx: &mut Tx) {
         let page = &mut self.members_page;
         page.request = page.request.wrapping_add(1);
-        if !matches!(page.phase, Phase::Indexing) {
+        if !keep_rows && !matches!(page.phase, Phase::Indexing) {
             page.phase = Phase::Loading;
         }
         tx.instant();
@@ -277,7 +282,7 @@ impl State {
             return false;
         }
         self.members_page.wake = None;
-        self.send_members(tx);
+        self.send_members(false, tx);
         true
     }
 
@@ -351,9 +356,12 @@ fn menu_trigger(s: &State, pick: Pick, button: El, k: &Kit) -> El {
         .trigger(
             button
                 .key(pick.key())
-                .on_press(move |s: &mut State, _: &mut Tx| {
+                .on_press(move |s: &mut State, tx: &mut Tx| {
                     let menu = &mut s.members_page.menu;
                     *menu = (menu.as_ref() != Some(&pick)).then(|| pick.clone());
+                    if let Some(Pick::Actions(id)) = menu.clone() {
+                        s.check_member_timeout(&id, tx);
+                    }
                 }),
         )
         .build_trigger(k)
@@ -694,6 +702,14 @@ fn role_badge_fill(role: &Role, k: &Kit) -> Color {
     Color::srgb_u8(channel(0), channel(1), channel(2))
 }
 
+fn member_tag(member: &SearchableMember) -> String {
+    if member.discriminator.is_empty() {
+        format!("@{}", member.username)
+    } else {
+        format!("{}#{}", member.username, member.discriminator)
+    }
+}
+
 fn member_row(
     s: &State,
     c: &Community,
@@ -722,11 +738,13 @@ fn member_row(
                 .key("members-owner"),
         );
     }
-    let tag = if member.discriminator.is_empty() {
-        format!("@{}", member.username)
-    } else {
-        format!("{}#{}", member.username, member.discriminator)
-    };
+    if moderation::timed_out(c, &member.user_id) {
+        name = name.child(
+            ink("Suspenso temporariamente", k.ty.small, k.c.danger.fg)
+                .key(format!("member-timeout-{}", member.user_id)),
+        );
+    }
+    let tag = member_tag(member);
     let name_cell = row()
         .gap(8.)
         .min_w(0.)
@@ -1007,11 +1025,11 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         return;
     }
     let p = &s.members_page;
-    let Some((pick, c)) = p
-        .menu
-        .as_ref()
-        .zip(s.directory().and_then(|d| s.home.community(d)))
-    else {
+    let Some(c) = s.directory().and_then(|d| s.home.community(d)) else {
+        return;
+    };
+    moderation::overlay(s, c, k, layer);
+    let Some(pick) = &p.menu else {
         return;
     };
     let mut menu = Menu::new(pick.key())
@@ -1125,17 +1143,16 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
             } else {
                 let profile = seed(s, c, member);
                 let id = id.clone();
-                menu = menu
-                    .item(
-                        MenuItem::new("Ver perfil")
-                            .key("members-action-profile")
-                            .on_select(move |s: &mut State| s.open_profile(profile.clone())),
-                    )
-                    .item(
-                        MenuItem::new("Copiar ID do usuário")
-                            .key("members-action-copy")
-                            .on_select_tx(move |_: &mut State, tx| tx.copy(id.clone())),
-                    );
+                menu = menu.item(
+                    MenuItem::new("Ver perfil")
+                        .key("members-action-profile")
+                        .on_select(move |s: &mut State| s.open_profile(profile.clone())),
+                );
+                menu = moderation::menu(s, c, member, menu).separator().item(
+                    MenuItem::new("Copiar ID do usuário")
+                        .key("members-action-copy")
+                        .on_select_tx(move |_: &mut State, tx| tx.copy(id.clone())),
+                );
             }
         }
     }
@@ -1157,6 +1174,13 @@ pub fn sample(s: &mut State) {
     c.owner = "1".into();
     c.can_view_members_page = true;
     c.can_view_invites = true;
+    c.can_change_nickname = true;
+    c.can_manage_nicknames = true;
+    c.can_manage_roles = true;
+    c.can_moderate_members = true;
+    c.can_kick_members = true;
+    c.can_ban_members = true;
+    c.account_roles = vec!["90".into(), "91".into(), "92".into()];
     c.roles = [
         ("90", "Direção", 0xc084fc, 3),
         ("91", "Design", 0x56abe9, 2),
@@ -1168,6 +1192,8 @@ pub fn sample(s: &mut State) {
         name: name.into(),
         color,
         position,
+        permissions: if id == "90" { 8 } else { 0 },
+        managed: false,
     })
     .collect();
     let examples: [(_, _, _, _, _, &[&str]); 8] = [
@@ -1259,7 +1285,7 @@ mod tests {
 
     use super::*;
 
-    fn scene() -> Runtime<State> {
+    pub(super) fn scene() -> Runtime<State> {
         scene_at((1280., 720.))
     }
 
@@ -1299,7 +1325,7 @@ mod tests {
         }
     }
 
-    fn click(rt: &mut Runtime<State>, name: &str) {
+    pub(super) fn click(rt: &mut Runtime<State>, name: &str) {
         let (x, y) = rt
             .find(name)
             .unwrap_or_else(|| panic!("{name} is not drawn"));
@@ -1486,6 +1512,26 @@ mod tests {
         click(&mut rt, "members-size-12");
         assert_eq!(rt.state.members_page.params(0).offset, Some(0));
         assert_eq!(rt.state.members_page.params(0).limit, Some(12));
+    }
+
+    #[test]
+    fn member_moderation_scene_supports_timeout_and_removal() {
+        let mut rt = scene();
+        click(&mut rt, "member-actions-2");
+        for action in ["nick", "roles", "timeout", "kick", "ban", "copy"] {
+            assert!(
+                rt.find(&format!("members-action-{action}")).is_some(),
+                "{action}"
+            );
+        }
+        click(&mut rt, "members-action-timeout");
+        click(&mut rt, "members-moderation-submit");
+        assert!(rt.find("member-timeout-2").is_some());
+        click(&mut rt, "member-actions-2");
+        assert!(rt.find("members-action-timeout").is_none());
+        click(&mut rt, "members-action-remove-timeout");
+        click(&mut rt, "members-moderation-submit");
+        assert!(rt.find("member-timeout-2").is_none());
     }
 
     #[test]

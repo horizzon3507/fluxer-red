@@ -11,6 +11,7 @@ mod http;
 mod inbox;
 mod instance;
 mod members_search;
+mod moderation;
 mod own;
 mod profile;
 mod room;

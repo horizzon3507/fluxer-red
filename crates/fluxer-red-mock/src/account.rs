@@ -103,20 +103,6 @@ pub(crate) fn patch(path: &[&str], body: &Value, state: &mut State) -> (u16, Val
             gateway.dispatch("USER_GUILD_SETTINGS_UPDATE", &settings);
             (200, settings)
         }
-        ["guilds", community, "members", "@me"] => {
-            if too_long(body, &[("nick", 32)]) {
-                return invalid();
-            }
-            let Some(member) = gateway.own_member(community) else {
-                return crate::not_found();
-            };
-            merge(member, body);
-            let mut member = member.clone();
-            let answer = member.clone();
-            member["guild_id"] = json!(community);
-            gateway.dispatch("GUILD_MEMBER_UPDATE", &member);
-            (200, answer)
-        }
         _ => crate::not_found(),
     }
 }
