@@ -4,15 +4,18 @@ use fluxer_red_net::{
     Asset, BadgePreview, Change, CustomStatus, Directory, MemberEdit, NetError, Own, Plans,
     Profile, Rules, Volume,
 };
+use std::sync::Arc;
+
 use jiff::Timestamp;
-use rune::{Color, El, TextEdit, Tx, col, row, text};
+use rune::{Color, El, TextEdit, Tx, col, image::ImageCache, row, text};
 use rune_kit::{
     Button, ButtonVariant, Field, Kit, Select, SelectAppearance, SelectOption, SelectState,
     TextArea, TextInput,
 };
 
-use crate::{app::State, avatars, compose, session::Session};
+use crate::{app::State, avatars, compose, service::Service, session::Session};
 
+mod crop;
 mod editor;
 mod extras;
 #[cfg(test)]
@@ -75,6 +78,7 @@ pub struct Form {
     badges: Option<Result<BadgePreview, ()>>,
     badge_search: TextEdit,
     modal: Option<extras::Modal>,
+    crop: Option<crop::Crop>,
     fields: extras::Fields,
     /// The community of the notification settings on the screen.
     pub place: Option<String>,
@@ -89,6 +93,15 @@ pub struct Form {
 }
 
 impl Form {
+    fn choose(&mut self, slot: &Slot, upload: Upload) {
+        let look = self.look_mut();
+        if slot.banner {
+            look.banner.choose(upload);
+        } else {
+            look.avatar.choose(upload);
+        }
+    }
+
     pub fn sync(&mut self, own: &Own) {
         if !self.sending_status() {
             self.status = None;
@@ -503,16 +516,40 @@ impl State {
             Ok(upload) if !slot.banner && upload.animated() && !animated_avatar => {
                 form.trouble = Some("Avatares animados não estão liberados para sua conta.".into());
             }
-            Ok(upload) => {
-                let look = form.look_mut();
-                if slot.banner {
-                    look.banner.choose(upload);
-                } else {
-                    look.avatar.choose(upload);
-                }
+            Ok(mut upload) => {
                 form.trouble = None;
+                match upload.source.take() {
+                    Some(source) => {
+                        form.crop = Some(crop::Crop::new(slot, upload, source));
+                        form.modal = Some(extras::Modal::Crop);
+                    }
+                    None => form.choose(&slot, upload),
+                }
             }
             Err(refused) => form.trouble = Some(refused.words().to_owned()),
+        }
+    }
+
+    pub fn close_crop(&mut self) {
+        self.settings.form.crop = None;
+        self.settings.form.modal = None;
+    }
+
+    /// Takes the cropped image, or the file as it is when `skip` or nothing changed.
+    pub fn finish_crop(&mut self, skip: bool) {
+        let Some(crop) = self.settings.form.crop.take() else {
+            return;
+        };
+        self.settings.form.modal = None;
+        let upload = if skip || crop.keeps_original() {
+            Ok(crop.original)
+        } else {
+            let cache = self.service.as_ref().map(Service::preview_cache);
+            crop.cropped(&cache.unwrap_or_else(|| ImageCache::new(Arc::new(|| {}))))
+        };
+        match upload {
+            Ok(upload) => self.settings.form.choose(&crop.slot, upload),
+            Err(refused) => self.settings.form.trouble = Some(refused.words().to_owned()),
         }
     }
 

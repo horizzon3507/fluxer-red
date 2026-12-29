@@ -14,7 +14,7 @@ use crate::{
 };
 
 use super::{
-    BIO_LIMIT, DEFAULT_ACCENT, Form, bio_len, button,
+    BIO_LIMIT, DEFAULT_ACCENT, Form, bio_len, button, crop,
     editor::{Global, Mode, Slot},
 };
 
@@ -33,6 +33,7 @@ pub(super) enum Modal {
     TimeZone,
     Emoji,
     Color,
+    Crop,
 }
 
 /// What is written in the dialogs.
@@ -573,6 +574,7 @@ fn color_body(form: &Form, k: &Kit) -> El {
 
 fn close(s: &mut State) {
     s.settings.form.modal = None;
+    s.settings.form.crop = None;
     s.settings.form.trouble = None;
 }
 
@@ -778,6 +780,10 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         Some(Modal::TimeZone) => ("Horário local do perfil", zone_body(form, k)),
         Some(Modal::Emoji) => ("Inserir emoji", emoji_body(form, k)),
         Some(Modal::Color) => ("Cor de destaque", color_body(form, k)),
+        Some(Modal::Crop) => match &form.crop {
+            Some(crop) => (crop::title(crop.slot.banner), crop::body(crop, k)),
+            None => return,
+        },
     };
     Dialog::new("profile-modal")
         .open(true)

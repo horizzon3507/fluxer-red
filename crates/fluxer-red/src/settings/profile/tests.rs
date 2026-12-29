@@ -368,3 +368,40 @@ fn an_animated_avatar_needs_a_plan_that_grants_it() {
     assert!(rt.find("trouble").is_some());
     assert!(!rt.state.settings.form.global.look.avatar.changed());
 }
+
+#[test]
+fn a_still_image_is_cropped_before_it_goes_into_the_profile() {
+    let dir = std::env::temp_dir().join(format!("fluxer-red-crop-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("wide.png");
+    let rgba = vec![255; 800 * 400 * 4];
+    std::fs::write(&path, rune::encode_png_rgba8(800, 400, &rgba).unwrap()).unwrap();
+    let cache = ImageCache::new(std::sync::Arc::new(|| {}));
+    let slot = Slot {
+        community: None,
+        banner: false,
+    };
+    let mut rt = scene("settings-profile", TALL);
+    let choose = |rt: &mut Runtime<State>| {
+        let upload = Upload::read(&path, &cache);
+        rt.update(|s, _| s.on_picture_chosen(slot.clone(), upload));
+        settle(rt);
+        assert!(rt.find("crop-stage").is_some());
+    };
+
+    choose(&mut rt);
+    assert!(rt.find("crop-skip").is_none(), "a square is wanted");
+    rt.key(KeyEvent::from(Key::Escape));
+    settle(&mut rt);
+    assert!(rt.find("crop-stage").is_none());
+    assert!(!rt.state.settings.form.global.look.avatar.changed());
+
+    choose(&mut rt);
+    press(&mut rt, "crop-rotate");
+    press(&mut rt, "crop-reset");
+    press(&mut rt, "crop-save");
+    assert!(rt.find("crop-stage").is_none());
+    let avatar = sent_edit(&mut rt).avatar.unwrap();
+    assert!(avatar.starts_with("data:image/png;base64,"), "{avatar}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

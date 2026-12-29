@@ -1,12 +1,14 @@
 //! The profile as it is being edited, for everywhere or for one community.
 
-use std::{fmt, fs::File, io::Read, path::Path};
+use std::{fmt, fs::File, io::Read, path::Path, sync::Arc};
 
 use fluxer_red_net::{AVATAR_UNSET, BANNER_UNSET, BadgeChoice, MemberEdit, Own, ProfileEdit};
 use rune::{
     TextEdit,
     image::{Image, ImageCache, ImageLimits},
 };
+
+use super::crop::Source;
 
 /// The largest image the server takes for a profile.
 const MAX_IMAGE: u64 = 10 * 1024 * 1024;
@@ -75,6 +77,8 @@ pub struct Upload {
     pub(super) data: String,
     pub(crate) image: Image,
     animated: bool,
+    /// The pixels, when the image can be cropped.
+    pub(super) source: Option<Arc<Source>>,
 }
 
 /// Why an image can't be used.
@@ -116,7 +120,12 @@ impl Upload {
         if bytes.len() as u64 > MAX_IMAGE {
             return Err(Refused::TooBig);
         }
-        Self::new(bytes, cache)
+        let mut upload = Self::new(bytes.clone(), cache)?;
+        // There is no encoder for moving images, so they go as they are.
+        if !upload.animated {
+            upload.source = Source::decode(bytes).map(Arc::new);
+        }
+        Ok(upload)
     }
 
     pub(super) fn new(bytes: Vec<u8>, cache: &ImageCache) -> Result<Self, Refused> {
@@ -134,6 +143,7 @@ impl Upload {
             data,
             image,
             animated,
+            source: None,
         })
     }
 }
