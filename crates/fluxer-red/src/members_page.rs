@@ -10,6 +10,7 @@ use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, TextInput};
 use crate::{app::State, avatars, glyphs, profile::ProfileSeed, session::Session};
 
 const SEARCH: &str = "Buscar por nome de usuário ou ID";
+const MIN_TABLE_WIDTH: f32 = 662.;
 const SIZES: [u32; 4] = [12, 25, 50, 100];
 const DATE_RANGES: [(&str, Option<i64>); 8] = [
     ("Todos", None),
@@ -414,12 +415,12 @@ struct Columns {
 
 impl Columns {
     fn new(width: f32) -> Self {
-        let extra = (width - 650.).max(0.);
+        let extra = width - MIN_TABLE_WIDTH;
         Self {
             name: 155. + extra * 0.48,
             date: 113. + extra * 0.10,
             invite: 141. + extra * 0.13,
-            roles: 92. + extra * 0.19,
+            roles: 104. + extra * 0.19,
         }
     }
 }
@@ -670,7 +671,7 @@ fn member_row(
                 .child(name)
                 .child(ink(tag, k.ty.ui_compact, k.c.text_muted)),
         );
-    let mut role_cell = row().gap(4.).items_center().min_w(0.);
+    let mut role_cell = row().w_full().gap(4.).items_center().min_w(0.);
     let mut roles = member_roles(c, member);
     if let Some(role) = roles.next() {
         let label = row()
@@ -682,18 +683,20 @@ fn member_row(
         role_cell = role_cell.child(pill(label, k).min_w(0.));
         let extra = roles.count();
         if extra > 0 {
-            role_cell = role_cell.child(menu_trigger(
-                s,
-                Pick::RowRoles(member.user_id.clone()),
-                pill(ink(format!("+{extra}"), k.ty.small, k.c.text_base), k)
-                    .shrink_by(0.)
-                    .hover_fill(k.c.layer_03)
-                    .role("button")
-                    .label("Ver todos os cargos")
-                    .focusable(true)
-                    .focus_ring(2., 0., k.c.border_focus),
-                k,
-            ));
+            role_cell = role_cell.child(
+                menu_trigger(
+                    s,
+                    Pick::RowRoles(member.user_id.clone()),
+                    pill(ink(format!("+{extra}"), k.ty.small, k.c.text_base), k)
+                        .hover_fill(k.c.layer_03)
+                        .role("button")
+                        .label("Ver todos os cargos")
+                        .focusable(true)
+                        .focus_ring(2., 0., k.c.border_focus),
+                    k,
+                )
+                .shrink_by(0.),
+            );
         }
     } else {
         role_cell = role_cell.child(ink("—", k.ty.ui, k.c.text_muted));
@@ -807,7 +810,7 @@ fn footer(s: &State, total: u64, k: &Kit) -> El {
 
 pub fn view(s: &State, community: &Community, width: f32, k: &Kit, _cx: &mut Cx<State>) -> El {
     let padding = if width < 460. { 12. } else { 20. };
-    let table_width = (width - 2. * padding - 2.).max(650.);
+    let table_width = (width - 2. * padding - 2.).max(MIN_TABLE_WIDTH);
     let widths = Columns::new(table_width);
     let p = &s.members_page;
     let mut table = col()
@@ -1148,6 +1151,10 @@ mod tests {
     use super::*;
 
     fn scene() -> Runtime<State> {
+        scene_at((1280., 720.))
+    }
+
+    fn scene_at(size: (f32, f32)) -> Runtime<State> {
         let mut s = State::new();
         let scene = crate::app::spec()
             .scenes
@@ -1156,9 +1163,31 @@ mod tests {
             .unwrap()
             .1;
         scene(&mut s);
-        let mut rt = Runtime::new(s, crate::app::view, (1280., 720.), Env::new(true, 1.));
+        let mut rt = Runtime::new(s, crate::app::view, size, Env::new(true, 1.));
         rt.frame(0.);
         rt
+    }
+
+    #[test]
+    fn a_long_role_name_leaves_room_for_the_overflow_menu() {
+        for size in [(1080., 720.), (1440., 900.)] {
+            let mut rt = scene_at(size);
+            rt.update(|s, _| {
+                let Session::SignedIn {
+                    link: crate::session::Link::Live(d),
+                    ..
+                } = &mut s.session
+                else {
+                    unreachable!();
+                };
+                d.communities[0].roles[0].name = "Direção de arte e desenvolvimento".into();
+            });
+            rt.frame(0.);
+            let ([x, _, width, _], _) = rt.presented("member-roles-1").unwrap();
+            assert!(x + width <= size.0 - 20.);
+            click(&mut rt, "member-roles-1");
+            assert_eq!(rt.state.members_page.menu, Some(Pick::RowRoles("1".into())));
+        }
     }
 
     fn click(rt: &mut Runtime<State>, name: &str) {
