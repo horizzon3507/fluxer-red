@@ -405,3 +405,37 @@ fn a_still_image_is_cropped_before_it_goes_into_the_profile() {
     assert!(avatar.starts_with("data:image/png;base64,"), "{avatar}");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn reset_drops_the_preview_of_the_badge_choice_it_discards() {
+    let mut rt = scene("settings-profile-badges", TALL);
+    press(&mut rt, "badge-visionary");
+    let choice = rt.state.settings.form.global.badges.now.clone();
+    assert!(!rt.state.stale_badges(&choice));
+    press(&mut rt, "reset");
+    assert!(matches!(&rt.state.settings.form.badges, Some(Ok(badges)) if badges.shown.is_empty()));
+    assert!(
+        rt.state.stale_badges(&choice),
+        "a late answer is for the old choice"
+    );
+}
+
+#[test]
+fn the_picker_keeps_the_hue_of_a_gray_and_opens_on_the_inherited_color() {
+    let mut rt = scene("settings-profile", TALL);
+    rt.update(|s, _| {
+        s.settings.form.global.look.set_accent(Some(0x808080));
+        s.settings.form.scope = Some("10".into());
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.settings.form.shown_accent(), 0x808080);
+    press(&mut rt, "accent-swatch");
+    press(&mut rt, "hue");
+    rt.key(KeyEvent::from(Key::Right));
+    settle(&mut rt);
+    let first = rt.state.settings.form.picker.unwrap();
+    rt.key(KeyEvent::from(Key::Right));
+    settle(&mut rt);
+    let second = rt.state.settings.form.picker.unwrap();
+    assert!(second.h > first.h && first.h > 0., "{first:?} {second:?}");
+}

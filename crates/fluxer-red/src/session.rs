@@ -1,7 +1,8 @@
 //! Who is signed in, and how the app gets there.
 
 use fluxer_red_net::{
-    BadgePreview, Change, Directory, Members, NetError, Own, Plans, Profile, Secret, User,
+    BadgeChoice, BadgePreview, Change, Directory, Members, NetError, Own, Plans, Profile, Secret,
+    User,
 };
 use rune::machine::{Attempt, Effects, Seq};
 
@@ -102,7 +103,7 @@ pub enum Answer {
         community: String,
         result: Box<Result<Profile, NetError>>,
     },
-    Badges(Result<BadgePreview, NetError>),
+    Badges(BadgeChoice, Result<BadgePreview, NetError>),
     /// The ticket of a code sent to confirm a change to the account.
     EmailCode(Result<String, NetError>),
 }

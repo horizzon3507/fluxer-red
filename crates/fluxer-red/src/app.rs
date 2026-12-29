@@ -184,8 +184,8 @@ impl State {
             }
             return;
         }
-        if let Event::Answer(attempt, Answer::Badges(result)) = event {
-            if self.is_current(attempt) {
+        if let Event::Answer(attempt, Answer::Badges(choice, result)) = event {
+            if self.is_current(attempt) && !self.stale_badges(&choice) {
                 self.on_badges(result);
             }
             return;

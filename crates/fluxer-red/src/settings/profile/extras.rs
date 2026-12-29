@@ -14,7 +14,7 @@ use crate::{
 };
 
 use super::{
-    BIO_LIMIT, DEFAULT_ACCENT, Form, bio_len, button, crop,
+    BIO_LIMIT, Form, bio_len, button, crop,
     editor::{Global, Mode, Slot},
 };
 
@@ -250,11 +250,7 @@ pub(super) fn plan_notice(premium_sold: bool, k: &Kit) -> El {
 
 pub(super) fn accent(form: &Form, open: bool, k: &Kit) -> El {
     let look = form.look();
-    let shown = look
-        .accent
-        .now
-        .or(form.scope.as_ref().and(form.global.look.accent.now))
-        .unwrap_or(DEFAULT_ACCENT);
+    let shown = form.shown_accent();
     let swatch = col()
         .key("accent-swatch")
         .size(32., 32.)
@@ -268,6 +264,7 @@ pub(super) fn accent(form: &Form, open: bool, k: &Kit) -> El {
         .focus_ring(2., 2., k.c.border_focus)
         .on_press(|s: &mut State, _: &mut Tx| {
             if s.allowed().community {
+                s.settings.form.picker = None;
                 s.settings.form.modal = Some(Modal::Color);
             }
         });
@@ -545,20 +542,20 @@ fn pick_emoji(s: &mut State, glyph: &str) {
 }
 
 fn color_body(form: &Form, k: &Kit) -> El {
-    let look = form.look();
-    let shown = look.accent.now.unwrap_or(DEFAULT_ACCENT);
-    let [_, r, g, b] = (shown as u32).to_be_bytes();
+    let [_, r, g, b] = (form.shown_accent() as u32).to_be_bytes();
+    let hsv = form.picker.unwrap_or_else(|| Hsv::from_srgb8([r, g, b]));
     col()
         .w_full()
         .gap(16.)
         .items_center()
         .child(
-            ColorPicker::new(Hsv::from_srgb8([r, g, b]))
+            ColorPicker::new(hsv)
                 .label("Seletor de cores")
                 .size(360., 200.)
                 .on_change(|s: &mut State, hsv, _| {
                     let [r, g, b] = hsv.to_srgb8();
                     let rgb = u64::from(u32::from_be_bytes([0, r, g, b]));
+                    s.settings.form.picker = Some(hsv);
                     s.settings.form.look_mut().set_accent(Some(rgb));
                 })
                 .build(k),

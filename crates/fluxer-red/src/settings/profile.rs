@@ -1,15 +1,15 @@
 //! The account's status, its profile and its name in each community.
 
 use fluxer_red_net::{
-    Asset, BadgePreview, Change, CustomStatus, Directory, MemberEdit, NetError, Own, Plans,
-    Profile, Rules, Volume,
+    Asset, BadgeChoice, BadgePreview, Change, CustomStatus, Directory, MemberEdit, NetError, Own,
+    Plans, Profile, Rules, Volume,
 };
 use std::sync::Arc;
 
 use jiff::Timestamp;
 use rune::{Color, El, TextEdit, Tx, col, image::ImageCache, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Field, Kit, Select, SelectAppearance, SelectOption, SelectState,
+    Button, ButtonVariant, Field, Hsv, Kit, Select, SelectAppearance, SelectOption, SelectState,
     TextArea, TextInput,
 };
 
@@ -77,6 +77,8 @@ pub struct Form {
     /// The badges, once the server lists them.
     badges: Option<Result<BadgePreview, ()>>,
     badge_search: TextEdit,
+    /// The color picker's own state: RGB forgets the hue of a gray.
+    picker: Option<Hsv>,
     modal: Option<extras::Modal>,
     crop: Option<crop::Crop>,
     fields: extras::Fields,
@@ -165,6 +167,16 @@ impl Form {
             }
         }
         self.trouble = None;
+    }
+
+    /// The accent on screen, which a community may inherit.
+    fn shown_accent(&self) -> u64 {
+        let everywhere = self.global.look.accent.now;
+        self.look()
+            .accent
+            .now
+            .or(self.scope.as_ref().and(everywhere))
+            .unwrap_or(DEFAULT_ACCENT)
     }
 
     /// What the button would send.
@@ -459,6 +471,19 @@ impl State {
         self.show_avatars();
     }
 
+    fn reset_profile(&mut self) {
+        let form = &mut self.settings.form;
+        let badges = form.scope.is_none() && form.global.badges.changed();
+        form.reset();
+        if badges {
+            // The preview was made for the choice being thrown away.
+            if let Some(Ok(preview)) = &mut form.badges {
+                preview.shown.clear();
+            }
+            self.read_badges();
+        }
+    }
+
     /// Asks which badges there are, and how they would look with the choice on the screen.
     pub fn read_badges(&mut self) {
         if let (
@@ -498,6 +523,12 @@ impl State {
             }
             Err(error) => form.trouble = Some(extras::unconfirmed(&error)),
         }
+    }
+
+    /// Whether an answer about `choice` is for one no longer on the screen.
+    pub fn stale_badges(&self, choice: &BadgeChoice) -> bool {
+        let form = &self.settings.form;
+        form.badges.is_some() && *choice != form.global.badges.now
     }
 
     pub fn on_badges(&mut self, result: Result<BadgePreview, NetError>) {
@@ -1288,7 +1319,7 @@ fn save(form: &Form, dirty: bool, k: &Kit) -> El {
         Button::new("Redefinir")
             .variant(ButtonVariant::Ghost)
             .disabled(busy || !dirty)
-            .on_press(|s: &mut State, _: &mut Tx| s.settings.form.reset())
+            .on_press(|s: &mut State, _: &mut Tx| s.reset_profile())
             .build(k)
             .key("reset"),
     )

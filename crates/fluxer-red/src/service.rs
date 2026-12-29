@@ -666,7 +666,7 @@ impl Service {
         let (work, report) = (self.work.clone(), self.report.clone());
         self.keep(spawn("badges", move || {
             let result = work.call(|instance| instance.badges(&token, &choice));
-            report(attempt, Answer::Badges(result));
+            report(attempt, Answer::Badges(choice, result));
         }));
     }
 
