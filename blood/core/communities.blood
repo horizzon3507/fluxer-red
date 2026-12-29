@@ -1,6 +1,9 @@
 /// The communities the account is in and its direct messages, kept current by gateway events.
 namespace fluxer_red_core
 
+priv const MEMBERS_PAGE_MFA_PERMISSIONS: u64 =
+    MANAGE_GUILD | MANAGE_ROLES | BAN_MEMBERS | MODERATE_MEMBERS | KICK_MEMBERS
+
 @derive(std.Json)
 pub struct Community {
     pub id: str
@@ -205,8 +208,8 @@ pub fn arranged(directory: Directory, reads: Reads) -> Directory {
         c.roles = display_roles(c.titles, c.id)
         let perms = base_permissions(directory.communities[i], reads.me)
         let mfa_ok = guild_mfa_ok(directory.communities[i], reads.me, reads.mfa_enabled)
-        c.can_view_members_page = (perms & MANAGE_NICKNAMES) != 0 ||
-            ((perms & MEMBERS_PAGE_PERMISSIONS) != 0 && mfa_ok)
+        c.can_view_members_page = (perms & MEMBERS_PAGE_PERMISSIONS) != 0 &&
+            (mfa_ok || (perms & MEMBERS_PAGE_MFA_PERMISSIONS) == 0)
         c.can_view_invites = (perms & MANAGE_GUILD) != 0 && mfa_ok
         // Only the member list and permission calculation need them.
         c.titles = Vec.new()

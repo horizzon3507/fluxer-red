@@ -136,6 +136,7 @@ test "community member search and invite details use separate guild permissions"
         ("2", "4", "0", true, false),
         ("2", "134217728", "0", true, false),
         ("2", "134217728", "1", true, false),
+        ("2", "134217732", "1", false, false),
         ("2", "268435456", "0", true, false),
         ("2", "1099511627776", "0", true, false),
         ("2", "0", "0", false, false),
