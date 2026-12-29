@@ -2,11 +2,7 @@
 
 pub mod stars;
 
-use std::{
-    collections::{HashMap, hash_map::DefaultHasher},
-    hash::{Hash, Hasher},
-    time::Duration,
-};
+use std::{borrow::Cow, collections::HashMap, rc::Rc, time::Duration};
 
 use fluxer_red_net::{Channel, Community, Directory};
 use rune::{Cx, El, ScrollSpec, Tx, col, memo, row, text};
@@ -50,6 +46,7 @@ pub struct Home {
     pub stars: stars::Stars,
     pane: PaneState,
     collapsed: std::collections::BTreeSet<String>,
+    collapsed_revision: u64,
 }
 
 impl Home {
@@ -61,6 +58,7 @@ impl Home {
             community: None,
             channels: HashMap::new(),
             collapsed: Default::default(),
+            collapsed_revision: 0,
             pane: PaneState::new(392.0).range(240.0, 420.0),
         }
     }
@@ -72,7 +70,10 @@ impl Home {
         self.community = None;
         self.stars = Default::default();
         self.channels.clear();
-        self.collapsed.clear();
+        if !self.collapsed.is_empty() {
+            self.collapsed.clear();
+            self.collapsed_revision += 1;
+        }
     }
 
     pub fn go_to(&mut self, community: Option<String>) {
@@ -124,18 +125,39 @@ impl Home {
         directory.communities.iter().find(|c| c.id == *id)
     }
 
-    pub fn channel<'a>(&self, directory: &'a Directory) -> Option<&'a Channel> {
-        if self.exploring || self.members_open {
-            return None;
+    pub fn selection<'a>(
+        &self,
+        directory: &'a Directory,
+    ) -> (Option<&'a Community>, Option<&'a Channel>) {
+        if self.exploring {
+            return (None, None);
         }
         if self.stars.active {
-            return chat::find_channel(directory, self.stars.selected.as_deref()?)
-                .map(|(_, ch)| ch);
+            if let Some(id) = &self.stars.selected {
+                for c in &directory.communities {
+                    if let Some(channel) = c.channels.iter().find(|ch| ch.id == *id) {
+                        return (Some(c), (!self.members_open).then_some(channel));
+                    }
+                }
+                let direct = directory.direct.iter().find(|ch| ch.id == *id);
+                return (None, direct.filter(|_| !self.members_open));
+            }
+            return (None, None);
         }
         let community = self.community(directory);
         let list = community.map_or(&directory.direct, |c| &c.channels);
-        let id = self.channels.get(&community.map(|c| c.id.clone()))?;
-        list.iter().find(|c| c.id == *id)
+        let key = if community.is_some() {
+            &self.community
+        } else {
+            &None
+        };
+        let channel = (!self.members_open)
+            .then(|| {
+                let id = self.channels.get(key)?;
+                list.iter().find(|c| c.id == *id)
+            })
+            .flatten();
+        (community, channel)
     }
 }
 
@@ -147,9 +169,9 @@ pub fn view(
     k: &Kit,
     cx: &mut Cx<State>,
 ) -> El {
-    let community = s.home.community(directory);
+    let (community, channel) = s.home.selection(directory);
+    let seen = s.seen_channel_in(community.is_some(), channel);
     let members_open = s.home.members_open && community.is_some_and(|c| c.can_view_members_page);
-    let channel = s.home.channel(directory);
     let exploring = s.home.exploring;
     let starred = s.home.stars.active;
     let welcome = starred && channel.is_none();
@@ -182,7 +204,7 @@ pub fn view(
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .child(rail(s, directory, community, k))
+                .child(rail(s, directory, community, seen, k))
                 .child(
                     col()
                         .key("list")
@@ -206,8 +228,10 @@ pub fn view(
                                 channel,
                                 online,
                                 members_open,
+                                seen,
                                 k,
                                 rune_kit::shell::toolbar_height(&chrome),
+                                cx,
                             )
                         }),
                 ),
@@ -371,54 +395,78 @@ fn fit_panes(width: f32, sidebar: &mut PaneState, members: &mut PaneState) {
     }
 }
 
-fn rail(s: &State, directory: &Directory, open: Option<&Community>, k: &Kit) -> El {
-    let mut h = DefaultHasher::new();
-    k.dark.hash(&mut h);
-    s.prefs.now.hash(&mut h);
-    s.home.exploring.hash(&mut h);
-    s.discovery.disabled.hash(&mut h);
+fn rail_key<'a>(
+    s: &'a State,
+    open: Option<&'a Community>,
+    seen: Option<&'a str>,
+    k: &Kit,
+) -> impl std::hash::Hash + Eq + use<'a> {
+    (
+        s.directory_revision,
+        s.avatars.icon_revision(),
+        seen,
+        (s.prefs.now, k.dark),
+        (
+            s.home.exploring,
+            s.discovery.disabled,
+            s.home.stars.active,
+            open.map(|c| c.id.as_str()),
+        ),
+    )
+}
+
+fn rail(
+    s: &State,
+    directory: &Directory,
+    open: Option<&Community>,
+    seen: Option<&str>,
+    k: &Kit,
+) -> El {
     let starred = s.home.stars.active;
-    starred.hash(&mut h);
-    open.map(|c| c.id.as_str()).hash(&mut h);
-    s.unread(&directory.direct).hash(&mut h);
-    for c in &directory.communities {
-        c.id.hash(&mut h);
-        c.name.hash(&mut h);
-        c.icon.hash(&mut h);
-        c.available.hash(&mut h);
-        s.unread(&c.channels).hash(&mut h);
-        s.avatars
-            .version(avatars::community_asset(c).as_ref())
-            .hash(&mut h);
-    }
-    memo("rail", h.finish(), || {
+    memo("rail", rail_key(s, open, seen, k), || {
         let direct = tile(
             "direct",
             "Mensagens diretas",
             !starred && !s.home.exploring && open.is_none(),
             true,
-            s.unread(&directory.direct),
+            crate::alerts::unread_except(&directory.direct, seen),
             None,
             None,
             k,
         );
         let tiles = directory.communities.iter().map(|c| {
-            let name = place_name(Some(c));
             let selected = !starred && open.is_some_and(|open| open.id == c.id);
-            tile(
-                &format!("community-{}", c.id),
-                name,
-                selected,
-                c.available,
-                s.unread(&c.channels),
-                Some(c.id.clone()),
-                avatars::tile_icon(s, c, selected),
-                k,
+            let unread = crate::alerts::unread_except(&c.channels, seen);
+            let asset = avatars::community_asset(c);
+            memo(
+                format!("community-{}", c.id),
+                (
+                    s.prefs.now,
+                    k.dark,
+                    selected,
+                    unread,
+                    &c.name,
+                    c.available,
+                    &c.icon,
+                    s.avatars.version(asset.as_ref()),
+                ),
+                || {
+                    tile(
+                        &format!("community-{}", c.id),
+                        place_name(Some(c)),
+                        selected,
+                        c.available,
+                        unread,
+                        Some(c.id.clone()),
+                        avatars::tile_icon(s, c, selected),
+                        k,
+                    )
+                    .on_secondary_press({
+                        let id = c.id.clone();
+                        move |s: &mut State, _, _| s.open_loudness(&id, None)
+                    })
+                },
             )
-            .on_secondary_press({
-                let id = c.id.clone();
-                move |s: &mut State, _, _| s.open_loudness(&id, None)
-            })
         });
         let join_invite = rail_dashed(
             "join-invite",
@@ -665,6 +713,36 @@ fn dm_heading(k: &Kit) -> El {
         )
 }
 
+fn sidebar_key<'a>(
+    s: &'a State,
+    community: Option<&'a Community>,
+    open: Option<&'a Channel>,
+    online: bool,
+    members_open: bool,
+    seen: Option<&'a str>,
+    k: &Kit,
+) -> impl std::hash::Hash + Eq + use<'a> {
+    (
+        s.directory_revision,
+        s.channel_rules_revision,
+        s.home.collapsed_revision,
+        if community.is_none() {
+            s.avatars.avatar_revision()
+        } else {
+            0
+        },
+        seen,
+        (s.prefs.now, k.dark),
+        (
+            community.map(|c| c.id.as_str()),
+            open.map(|c| c.id.as_str()),
+            community.is_none() && s.social.friends_open,
+            members_open,
+            online,
+        ),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn channels(
     s: &State,
@@ -673,45 +751,33 @@ fn channels(
     open: Option<&Channel>,
     online: bool,
     members_open: bool,
+    seen: Option<&str>,
     k: &Kit,
     header_height: f32,
+    cx: &Cx<State>,
 ) -> El {
     let list = community.map_or(&directory.direct, |c| &c.channels);
     let friends_open = community.is_none() && s.social.friends_open;
-    let incoming = social::pending_incoming(directory);
-    let mut h = DefaultHasher::new();
-    s.prefs.now.hash(&mut h);
-    k.dark.hash(&mut h);
-    community
-        .map(|c| (&c.id, &c.name, c.available, c.can_view_members_page))
-        .hash(&mut h);
-    open.map(|c| c.id.as_str()).hash(&mut h);
-    friends_open.hash(&mut h);
-    members_open.hash(&mut h);
-    s.home.collapsed.hash(&mut h);
-    incoming.hash(&mut h);
-    if community.is_none() {
-        for rel in &directory.relationships {
-            (&rel.id, rel.kind, &rel.status).hash(&mut h);
+    let version = sidebar_key(s, community, open, online, members_open, seen, k);
+    memo("sidebar", version, || {
+        if let Some(rules) = s
+            .own
+            .as_ref()
+            .and_then(|own| own.rules.get(community.map_or("", |c| &c.id)))
+        {
+            cx.clock_generation();
+            let now = jiff::Timestamp::now();
+            if let Some(expiry) = rules
+                .channels
+                .values()
+                .filter(|r| r.muted)
+                .filter_map(|r| r.until.parse::<jiff::Timestamp>().ok())
+                .filter(|end| *end > now)
+                .min()
+            {
+                cx.wake_at_unix(expiry.as_millisecond().saturating_add(1));
+            }
         }
-    }
-    online.hash(&mut h);
-    for ch in list {
-        ch.id.hash(&mut h);
-        ch.parent.hash(&mut h);
-        ch.kind.hash(&mut h);
-        ch.name.hash(&mut h);
-        ch.url.hash(&mut h);
-        ch.people.hash(&mut h);
-        s.unread([ch]).hash(&mut h);
-        s.is_muted(community.map_or("", |c| &c.id), ch).hash(&mut h);
-        if community.is_none() && ch.kind != NOTES && ch.people.len() == 1 {
-            s.avatars
-                .version(avatars::person_asset(&ch.people[0]).as_ref())
-                .hash(&mut h);
-        }
-    }
-    memo("sidebar", h.finish(), || {
         let mut channel_kit = k.clone();
         channel_kit.c.text_muted = k.c.text_faint;
         channel_kit.c.text_base = k.c.text_faint;
@@ -719,7 +785,6 @@ fn channels(
         unread_kit.c.text_muted = k.c.text_base;
         channel_kit.c.pressed = k.c.layer_03;
         let mut side = Sidebar::new()
-            .label("Canais")
             .header_padding(0., 8.)
             .header(if community.is_none() {
                 row()
@@ -773,8 +838,10 @@ fn channels(
                             .key("community-settings")
                     }))
             });
+        let mut leading = Vec::new();
         if community.is_some_and(|c| c.can_view_members_page) {
-            side = side.child(
+            leading.push((
+                k.text_size(34.) + 20.,
                 col()
                     .key("community-members-wrap")
                     .w_full()
@@ -796,9 +863,10 @@ fn channels(
                             .key("community-members")
                             .no_focus_follows(),
                     ),
-            );
+            ));
         }
         if community.is_none() {
+            let incoming = social::pending_incoming(directory);
             let nav_icon = |glyph: &'static rune::Icon, active: bool| {
                 col()
                     .size(32., 32.)
@@ -816,7 +884,7 @@ fn channels(
                         k.c.icon_base
                     }))
             };
-            side = side.child(row().key("friends-inset").h(8.));
+            leading.push((8., row().key("friends-inset").h(8.)));
             let mut friends = SidebarRow::new("Amigos")
                 .avatar(nav_icon(&glyphs::USERS_THREE, friends_open))
                 .height(40.)
@@ -830,7 +898,7 @@ fn channels(
             if friends_open && !k.dark {
                 line = line.fill(k.c.layer_02);
             }
-            side = side.child(line);
+            leading.push((40., line));
             for channel in list.iter().filter(|c| c.kind == NOTES) {
                 let id = channel.id.clone();
                 let active = !friends_open && open.is_some_and(|ch| ch.id == channel.id);
@@ -853,9 +921,10 @@ fn channels(
                     row = row.fill(k.c.layer_02);
                 }
                 let row = stars::with_menu(row, channel, String::new(), s.prefs.now.hide_favorites);
-                side = side.child(row);
+                leading.push((40., row));
             }
-            side = side.child(
+            leading.push((
+                40.,
                 SidebarRow::new("Premium")
                     .avatar(nav_icon(&glyphs::ATOM, false))
                     .height(40.)
@@ -868,203 +937,378 @@ fn channels(
                     .pl(12.)
                     .gap(14.)
                     .no_focus_follows(),
-            );
-            side = side.child(row().key("dm-inset").h(10.));
-            side = side.child(dm_heading(k));
+            ));
+            leading.push((10., row().key("dm-inset").h(10.)));
+            leading.push((44., dm_heading(k)));
         }
         // Blood emits each category followed by all its channels and threads,
         // including threads whose immediate parent isn't in the list.
         let mut collapsed = false;
-        for channel in list
-            .iter()
-            .filter(|c| community.is_some() || c.kind != NOTES)
-        {
-            let name = channel_name(channel, community.is_some());
-            let active = open.is_some_and(|ch| ch.id == channel.id);
-            if channel.kind == CATEGORY {
-                collapsed = s.home.collapsed.contains(&channel.id);
-            } else if collapsed && !active && s.unread([channel]) == (false, 0) {
+        let height = k.text_size(if community.is_some() { 34. } else { 42. });
+        let mut rows = Vec::new();
+        for (i, channel) in list.iter().enumerate() {
+            if community.is_none() && channel.kind == NOTES {
                 continue;
             }
-            side = side.child(if channel.kind == CATEGORY {
-                let id = channel.id.clone();
-                let closed = collapsed;
-                row()
-                    .key(format!("category-{id}"))
-                    .w_full()
-                    .h(32.)
-                    .px(8.)
-                    .items_center()
-                    .role("button")
-                    .label(name.clone())
-                    .expanded(!closed)
-                    .focus_ring(2., -2., k.c.border_focus)
-                    .on_press(move |s: &mut State, _: &mut Tx| {
-                        if !s.home.collapsed.remove(&id) {
-                            s.home.collapsed.insert(id.clone());
-                        }
-                    })
-                    .focusable(true)
-                    .no_focus_follows()
-                    .child(
-                        text(name)
-                            .font(k.ty.ui_medium)
-                            .color(k.c.text_muted)
-                            .grow(1.)
-                            .min_w(0.)
-                            .truncate(),
-                    )
-                    .child(
-                        rune::icon(
-                            if closed {
-                                &glyphs::CARET_RIGHT
-                            } else {
-                                &glyphs::CARET_DOWN
-                            },
-                            16.,
-                        )
-                        .color(k.c.text_muted),
-                    )
-            } else {
-                let (id, url) = (channel.id.clone(), channel.url.clone());
-                let place = community.map(|c| c.id.clone());
-                let link = channel.kind == LINK;
-                let mut item = SidebarRow::new(
-                    name.trim_start_matches("# ")
-                        .trim_start_matches("    ↳ ")
-                        .to_owned(),
-                )
-                .height(k.text_size(if community.is_some() { 34. } else { 42. }))
-                .title_style(rune::TextStyle {
-                    weight: 500.,
-                    ..k.ty.body
-                })
-                .selected(!friends_open && open.is_some_and(|open| open.id == channel.id))
-                .on_select(move |s: &mut State, tx: &mut Tx| {
-                    if !link {
-                        s.social.friends_open = false;
-                        s.home.open(place.clone(), id.clone());
-                        s.follow_home(tx);
-                    } else if url.starts_with("https://") || url.starts_with("http://") {
-                        let _ = tx.open_url(&url);
-                    }
-                });
-                if community.is_none() && channel.kind != NOTES {
-                    let asset = (channel.people.len() == 1)
-                        .then(|| avatars::person_asset(&channel.people[0]))
-                        .flatten();
-                    let rel = if channel.kind == 1 && channel.people.len() == 1 {
-                        social::relationship_of(directory, &channel.people[0].id)
-                    } else {
-                        None
-                    };
-                    item = item.avatar(social::with_status(
-                        avatars::face(s, asset, &name, 32., k),
-                        rel,
-                        32.,
-                        k.c.page,
-                        k,
-                    ));
-                } else {
-                    item = item.avatar(rune::icon(channel_icon(channel.kind), 20.).color(
-                        if active || s.unread([channel]).0 {
-                            k.c.text_base
-                        } else {
-                            k.c.text_faint
-                        },
-                    ));
-                }
-                if active
-                    && let Some(comm) = community
-                    && comm.available
-                    && can_open(channel)
-                {
-                    let name = comm.name.clone();
-                    let comm_id = comm.id.clone();
-                    let invite_id = channel.id.clone();
-                    let settings_id = channel.id.clone();
-                    let action = |glyph: &'static rune::Icon, label: &'static str| {
-                        rune_kit::IconButton::from_el(rune::icon(glyph, 16.).color(k.c.text_base))
-                            .variant(rune_kit::IconButtonVariant::Ghost)
-                            .label(label)
-                            .help(label)
-                    };
-                    item = item.trailing(
-                        row()
-                            .items_center()
-                            .gap(2.)
-                            .child(
-                                action(&glyphs::USER_PLUS, "Convidar")
-                                    .on_press(move |s: &mut State| {
-                                        s.open_share_invite(name.clone(), invite_id.clone())
-                                    })
-                                    .build(k)
-                                    .no_focus_follows()
-                                    .key("community-invite"),
-                            )
-                            .child(
-                                action(&glyphs::GEAR, "Avisos deste canal")
-                                    .on_press(move |s: &mut State| {
-                                        s.open_loudness(&comm_id, Some(settings_id.clone()))
-                                    })
-                                    .build(k)
-                                    .no_focus_follows()
-                                    .key("channel-settings"),
-                            ),
-                    );
-                }
-                let at = community.map_or("", |c| &c.id).to_owned();
-                if s.is_muted(&at, channel) {
-                    item = item.detail("silenciado");
-                }
-                let (unread, mentions) = s.unread([channel]);
-                if mentions > 0 {
-                    item = item.badge(count(mentions));
-                }
-                if unread {
-                    item = item.title_style(k.ty.body_medium);
-                }
-                let item = item.build(if unread {
-                    &unread_kit
-                } else if active {
-                    k
-                } else {
-                    &channel_kit
-                });
-                let item = if community.is_none() {
-                    item.pl(20.).gap(20.)
-                } else {
-                    item
-                };
-                let item = item
-                    .key(format!("channel-{}", channel.id))
-                    .children((unread && !active).then(|| {
-                        row()
-                            .size(8., 8.)
-                            .radius(4.)
-                            .absolute(
-                                -12.,
-                                k.text_size(if community.is_some() { 17. } else { 21. }) - 4.,
-                            )
-                            .fill(k.c.text_base)
-                            .a11y_hidden()
-                    }))
-                    .focus_ring(2.0, -2.0, k.c.border_focus);
-                let item = if active && community.is_some() {
-                    item.fill(rune::Color::srgb(if k.dark { 0x313035 } else { 0xd5d6da }))
-                } else {
-                    item
-                };
-                let item = if unread && mentions == 0 {
-                    item.description("Não lida")
-                } else {
-                    item
-                };
-                let item = stars::with_menu(item, channel, at, s.prefs.now.hide_favorites);
-                // The arrow keys open what they land on, which must not start the browser.
-                if link { item.no_focus_follows() } else { item }
-            });
+            let active = open.is_some_and(|ch| ch.id == channel.id);
+            let unread = crate::alerts::unread_except([channel], seen);
+            let category = channel.kind == CATEGORY;
+            if category {
+                collapsed = s.home.collapsed.contains(&channel.id);
+            } else if collapsed && !active && unread == (false, 0) {
+                continue;
+            }
+            let kind = if category { "category" } else { "channel" };
+            rows.push((
+                i,
+                format!("{kind}-{}", channel.id),
+                if category { 32. } else { height },
+                active,
+                unread,
+                collapsed,
+            ));
         }
+        let community_index = community.and_then(|c| {
+            directory
+                .communities
+                .iter()
+                .position(|entry| entry.id == c.id)
+        });
+        let leading = Rc::new(leading);
+        let keys_leading = Rc::clone(&leading);
+        let heights_leading = Rc::clone(&leading);
+        let labels_leading = Rc::clone(&leading);
+        let rows = Rc::new(rows);
+        let keys = Rc::clone(&rows);
+        let heights = Rc::clone(&rows);
+        let labels = Rc::clone(&rows);
+        let selected = if friends_open {
+            Some("friends-row".to_owned())
+        } else if members_open && community.is_some_and(|c| c.can_view_members_page) {
+            Some("community-members-wrap".to_owned())
+        } else {
+            open.map(|channel| format!("channel-{}", channel.id))
+        };
+        let row_count = leading.len() + rows.len();
+        let row_kit = k.clone();
+        let list = col()
+            .key("sidebar-list")
+            .role("list")
+            .label("Canais")
+            .focus_group()
+            .focus_follows()
+            .reveal_selected(true)
+            .virtual_selected_row(selected.as_deref())
+            .w_full()
+            .px(8.)
+            .growth(rune::GrowthSpec::default())
+            .instant_changes()
+            .virtual_rows(
+                row_count + 1,
+                height,
+                move |_: &State, i| {
+                    if let Some((_, el)) = keys_leading.get(i) {
+                        Cow::Owned(el.key_ref().unwrap().to_owned())
+                    } else if let Some(entry) = keys.get(i - keys_leading.len()) {
+                        Cow::Owned(entry.1.clone())
+                    } else {
+                        Cow::Borrowed("sidebar-bottom-inset")
+                    }
+                },
+                move |s: &State, i| {
+                    if let Some((_, el)) = leading.get(i) {
+                        return el.clone();
+                    }
+                    let Some(&(index, _, _, active, unread, collapsed)) =
+                        rows.get(i - leading.len())
+                    else {
+                        return row().h(8.);
+                    };
+                    let Some(directory) = s.directory() else {
+                        return row();
+                    };
+                    let community = community_index.and_then(|i| directory.communities.get(i));
+                    let Some(channel) = community
+                        .map_or(&directory.direct, |c| &c.channels)
+                        .get(index)
+                    else {
+                        return row();
+                    };
+                    let k = &row_kit;
+                    if channel.kind == CATEGORY {
+                        let name = channel_name(channel, community.is_some());
+                        let id = channel.id.clone();
+                        let closed = collapsed;
+                        row()
+                            .key(format!("category-{id}"))
+                            .w_full()
+                            .h(32.)
+                            .px(8.)
+                            .items_center()
+                            .role("button")
+                            .label(name.clone())
+                            .expanded(!closed)
+                            .focus_ring(2., -2., k.c.border_focus)
+                            .on_press(move |s: &mut State, _: &mut Tx| {
+                                if !s.home.collapsed.remove(&id) {
+                                    s.home.collapsed.insert(id.clone());
+                                }
+                                s.home.collapsed_revision += 1;
+                            })
+                            .focusable(true)
+                            .no_focus_follows()
+                            .child(
+                                text(name)
+                                    .font(k.ty.ui_medium)
+                                    .color(k.c.text_muted)
+                                    .grow(1.)
+                                    .min_w(0.)
+                                    .truncate(),
+                            )
+                            .child(
+                                rune::icon(
+                                    if closed {
+                                        &glyphs::CARET_RIGHT
+                                    } else {
+                                        &glyphs::CARET_DOWN
+                                    },
+                                    16.,
+                                )
+                                .color(k.c.text_muted),
+                            )
+                    } else {
+                        let muted = s.is_muted(community.map_or("", |c| &c.id), channel);
+                        memo(
+                            format!("channel-{}", channel.id),
+                            (
+                                s.directory_revision,
+                                s.prefs.now,
+                                k.dark,
+                                active,
+                                friends_open,
+                                muted,
+                                unread,
+                                if community.is_none() {
+                                    s.avatars.avatar_revision()
+                                } else {
+                                    0
+                                },
+                            ),
+                            || {
+                                let name = channel_name(channel, community.is_some());
+                                let (id, url) = (channel.id.clone(), channel.url.clone());
+                                let place = community.map(|c| c.id.clone());
+                                let link = channel.kind == LINK;
+                                let mut item =
+                                    SidebarRow::new(sidebar_channel_title(channel, &name))
+                                        .height(k.text_size(if community.is_some() {
+                                            34.
+                                        } else {
+                                            42.
+                                        }))
+                                        .title_style(rune::TextStyle {
+                                            weight: 500.,
+                                            ..k.ty.body
+                                        })
+                                        .selected(!friends_open && active)
+                                        .on_select(move |s: &mut State, tx: &mut Tx| {
+                                            if !link {
+                                                s.social.friends_open = false;
+                                                s.home.open(place.clone(), id.clone());
+                                                s.follow_home(tx);
+                                            } else if url.starts_with("https://")
+                                                || url.starts_with("http://")
+                                            {
+                                                let _ = tx.open_url(&url);
+                                            }
+                                        });
+                                if community.is_none() && channel.kind != NOTES {
+                                    let asset = (channel.people.len() == 1)
+                                        .then(|| avatars::person_asset(&channel.people[0]))
+                                        .flatten();
+                                    let rel = if channel.kind == 1 && channel.people.len() == 1 {
+                                        social::relationship_of(directory, &channel.people[0].id)
+                                    } else {
+                                        None
+                                    };
+                                    item = item.avatar(social::with_status(
+                                        avatars::face(s, asset, &name, 32., k),
+                                        rel,
+                                        32.,
+                                        k.c.page,
+                                        k,
+                                    ));
+                                } else {
+                                    item = item.avatar(
+                                        rune::icon(channel_icon(channel.kind), 20.).color(
+                                            if active || unread.0 {
+                                                k.c.text_base
+                                            } else {
+                                                k.c.text_faint
+                                            },
+                                        ),
+                                    );
+                                }
+                                if active
+                                    && let Some(comm) = community
+                                    && comm.available
+                                    && can_open(channel)
+                                {
+                                    let name = comm.name.clone();
+                                    let comm_id = comm.id.clone();
+                                    let invite_id = channel.id.clone();
+                                    let settings_id = channel.id.clone();
+                                    let action =
+                                        |glyph: &'static rune::Icon, label: &'static str| {
+                                            rune_kit::IconButton::from_el(
+                                                rune::icon(glyph, 16.).color(k.c.text_base),
+                                            )
+                                            .variant(rune_kit::IconButtonVariant::Ghost)
+                                            .label(label)
+                                            .help(label)
+                                        };
+                                    item = item.trailing(
+                                        row()
+                                            .items_center()
+                                            .gap(2.)
+                                            .child(
+                                                action(&glyphs::USER_PLUS, "Convidar")
+                                                    .on_press(move |s: &mut State| {
+                                                        s.open_share_invite(
+                                                            name.clone(),
+                                                            invite_id.clone(),
+                                                        )
+                                                    })
+                                                    .build(k)
+                                                    .no_focus_follows()
+                                                    .key("community-invite"),
+                                            )
+                                            .child(
+                                                action(&glyphs::GEAR, "Avisos deste canal")
+                                                    .on_press(move |s: &mut State| {
+                                                        s.open_loudness(
+                                                            &comm_id,
+                                                            Some(settings_id.clone()),
+                                                        )
+                                                    })
+                                                    .build(k)
+                                                    .no_focus_follows()
+                                                    .key("channel-settings"),
+                                            ),
+                                    );
+                                }
+                                let at = community.map_or("", |c| &c.id).to_owned();
+                                if muted {
+                                    item = item.detail("silenciado");
+                                }
+                                let (unread, mentions) = unread;
+                                if mentions > 0 {
+                                    item = item.badge(count(mentions));
+                                }
+                                if unread {
+                                    item = item.title_style(k.ty.body_medium);
+                                }
+                                let item = item.build(if unread {
+                                    &unread_kit
+                                } else if active {
+                                    k
+                                } else {
+                                    &channel_kit
+                                });
+                                let item = if community.is_none() {
+                                    item.pl(20.).gap(20.)
+                                } else {
+                                    item
+                                };
+                                let item = item
+                                    .key(format!("channel-{}", channel.id))
+                                    .children((unread && !active).then(|| {
+                                        row()
+                                            .size(8., 8.)
+                                            .radius(4.)
+                                            .absolute(
+                                                -12.,
+                                                k.text_size(if community.is_some() {
+                                                    17.
+                                                } else {
+                                                    21.
+                                                }) - 4.,
+                                            )
+                                            .fill(k.c.text_base)
+                                            .a11y_hidden()
+                                    }))
+                                    .focus_ring(2.0, -2.0, k.c.border_focus);
+                                let item = if active && community.is_some() {
+                                    item.fill(rune::Color::srgb(if k.dark {
+                                        0x313035
+                                    } else {
+                                        0xd5d6da
+                                    }))
+                                } else {
+                                    item
+                                };
+                                let item = if unread && mentions == 0 {
+                                    item.description("Não lida")
+                                } else {
+                                    item
+                                };
+                                let item =
+                                    stars::with_menu(item, channel, at, s.prefs.now.hide_favorites);
+                                // The arrow keys open what they land on, which must not start the browser.
+                                if link { item.no_focus_follows() } else { item }
+                            },
+                        )
+                    }
+                },
+            )
+            .virtual_row_labels(move |s: &State, i| {
+                if let Some((_, el)) = labels_leading.get(i) {
+                    return Cow::Owned(el.label_ref().unwrap_or_default().to_owned());
+                }
+                let Some(entry) = labels.get(i - labels_leading.len()) else {
+                    return Cow::Borrowed("");
+                };
+                let Some(directory) = s.directory() else {
+                    return Cow::Borrowed("");
+                };
+                let community = community_index.and_then(|i| directory.communities.get(i));
+                community
+                    .map_or(&directory.direct, |c| &c.channels)
+                    .get(entry.0)
+                    .map_or(Cow::Borrowed(""), |channel| {
+                        let name = channel_name(channel, community.is_some());
+                        let title = sidebar_channel_title(channel, &name);
+                        Cow::Owned(if title.len() == name.len() {
+                            name
+                        } else {
+                            title.to_owned()
+                        })
+                    })
+            })
+            .virtual_overscan(0.5, 0.25)
+            .virtual_row_heights(move |_: &State, i| {
+                heights_leading
+                    .get(i)
+                    .map(|entry| entry.0)
+                    .unwrap_or_else(|| {
+                        heights
+                            .get(i - heights_leading.len())
+                            .map_or(8., |entry| entry.2)
+                    })
+            });
+        side = side.body(
+            col()
+                .key("sidebar-scroll")
+                .scroll(ScrollSpec {
+                    stick_bottom: false,
+                })
+                .scroll_fade(
+                    rune::ScrollFade::strength(k.text_size(28.))
+                        .below_sticky()
+                        .with_end(rune::ScrollFade::strength(16.)),
+                )
+                .child(list),
+        );
         if !online {
             side = side.footer(login::busy("Reconectando…", k).key("reconnecting"));
         }
@@ -1246,6 +1490,14 @@ pub fn channel_name(channel: &Channel, in_community: bool) -> String {
     }
 }
 
+fn sidebar_channel_title<'a>(channel: &Channel, name: &'a str) -> &'a str {
+    if channel.kind == CATEGORY {
+        name
+    } else {
+        name.trim_start_matches("# ").trim_start_matches("    ↳ ")
+    }
+}
+
 /// The first letters of up to two words.
 pub fn initials(name: &str) -> String {
     name.split_whitespace()
@@ -1253,4 +1505,85 @@ pub fn initials(name: &str) -> String {
         .take(2)
         .flat_map(char::to_uppercase)
         .collect()
+}
+
+#[cfg(test)]
+mod memo_tests {
+    use super::*;
+    use crate::session::{Answer, Event, Session};
+    use fluxer_red_net::Relationship;
+    use rune::{Env, Runtime};
+
+    fn keys(s: &State) -> (u64, u64) {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        fn hash(value: impl Hash) -> u64 {
+            let mut h = DefaultHasher::new();
+            value.hash(&mut h);
+            h.finish()
+        }
+        let (community, channel) = s
+            .directory()
+            .map(|d| s.home.selection(d))
+            .unwrap_or_default();
+        let k = crate::theme::kit(true, 1., false);
+        (
+            hash(rail_key(s, community, None, &k)),
+            hash(sidebar_key(
+                s,
+                community,
+                channel,
+                s.online(),
+                false,
+                None,
+                &k,
+            )),
+        )
+    }
+
+    #[test]
+    fn navigation_keys_follow_directory_updates_and_channel_selection() {
+        let spec = crate::app::spec();
+        let mut s = State::new();
+        let empty = keys(&s);
+        spec.scenes
+            .iter()
+            .find(|(name, _)| *name == "signed-in")
+            .unwrap()
+            .1(&mut s);
+        let Session::SignedIn { attempt, .. } = s.session else {
+            unreachable!()
+        };
+        let mut directory = s.directory().unwrap().clone();
+        let mut rt = Runtime::new(s, spec.view, (1080., 720.), Env::new(true, 2.));
+        let mut update = |directory: &Directory, of| {
+            let directory = directory.clone();
+            let before = keys(&rt.state);
+            rt.update(move |s, tx| s.on(Event::Answer(of, Answer::Live(directory)), tx));
+            (before, keys(&rt.state))
+        };
+
+        let (before, after) = update(&directory, attempt);
+        assert_eq!(before, after);
+        assert_ne!(empty, after);
+        directory.direct[0].unread ^= true;
+        let (before, after) = update(&directory, attempt);
+        assert_ne!(before.0, after.0);
+        assert_ne!(before.1, after.1);
+        let (before, after) = update(&directory, attempt);
+        assert_eq!(before, after);
+        directory.relationships[0].status.push('x');
+        let (before, after) = update(&directory, attempt);
+        assert_ne!(before.1, after.1);
+        let rel = &mut directory.relationships[0];
+        rel.kind = if rel.kind == Relationship::INCOMING {
+            Relationship::FRIEND
+        } else {
+            Relationship::INCOMING
+        };
+        let (before, after) = update(&directory, attempt);
+        assert_ne!(before.1, after.1);
+        let before = keys(&rt.state);
+        rt.state.home.open(None, directory.direct[0].id.clone());
+        assert_ne!(before.1, keys(&rt.state).1);
+    }
 }

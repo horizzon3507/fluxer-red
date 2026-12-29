@@ -376,6 +376,7 @@ impl State {
                             message.source = words.clone();
                             message.edited = true;
                             message.blocks = optimistic_blocks(&words);
+                            c.row_prep.get_mut().remove(&id);
                             Some(prev)
                         }
                         _ => None,
@@ -485,6 +486,8 @@ impl State {
             .and_then(|c| match &mut c.page {
                 Loaded::Ready { page, .. } => {
                     let pos = page.messages.iter().position(|m| m.id == id)?;
+                    c.message_revision += 1;
+                    c.row_prep.get_mut().remove(&id);
                     Some((pos, page.messages.remove(pos)))
                 }
                 _ => None,
@@ -515,13 +518,19 @@ impl State {
                 message.source = words.clone();
                 message.edited = true;
                 message.blocks = optimistic_blocks(words);
+                chat.row_prep.get_mut().remove(id);
             }
         }
         if let Some(deletion) = &self.desk.deletion
             && deletion.channel == chat.channel
             && deletion.phase == Phase::Busy
         {
+            let len = page.messages.len();
             page.messages.retain(|m| m.id != deletion.id);
+            if page.messages.len() != len {
+                chat.message_revision += 1;
+                chat.row_prep.get_mut().remove(&deletion.id);
+            }
         }
     }
 
@@ -619,6 +628,7 @@ impl State {
                     message.source = prev.source;
                     message.blocks = prev.blocks;
                     message.edited = prev.edited;
+                    chat.row_prep.get_mut().remove(id);
                 }
             }
             Write::React { id, emoji, .. } => self.on_reacted(channel, id, emoji, None, &result),
@@ -645,6 +655,7 @@ impl State {
                 {
                     let at = pos.min(page.messages.len());
                     page.messages.insert(at, message);
+                    chat.message_revision += 1;
                 }
             }
         }

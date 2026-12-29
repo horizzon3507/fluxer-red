@@ -2,10 +2,14 @@
 
 mod icons;
 
+use std::{cell::RefCell, rc::Rc};
+
 use fluxer_red_net::{
     Directory, InviteAccepted, InviteInfo, NetError, Relationship, parse_invite_code,
 };
-use rune::{Color, El, Icon, ScrollSpec, TextEdit, Tx, col, icon, row, text};
+use rune::{
+    Color, El, GrowthSpec, Icon, Key, KeyEvent, ScrollSpec, TextEdit, Tx, col, icon, row, text,
+};
 use rune_kit::{Button, CopyButton, Dialog, Kit, Menu, MenuItem, TextArea};
 
 use crate::{app::State, avatars, profile::ProfileSeed, session::Session};
@@ -63,6 +67,7 @@ pub struct Social {
     pub tab: FriendsTab,
     search: TextEdit,
     pub quick: Option<TextEdit>,
+    quick_index: RefCell<Option<(u64, Vec<Rc<QuickEntry>>)>>,
     menu: Option<String>,
     pub add_input: TextEdit,
     pub notice: Option<(String, bool)>,
@@ -78,6 +83,7 @@ impl Social {
         self.tab = FriendsTab::Online;
         self.search.clear();
         self.quick = None;
+        self.quick_index.get_mut().take();
         self.menu = None;
         self.add_input.clear();
         self.notice = None;
@@ -86,6 +92,95 @@ impl Social {
         self.pending_dm = None;
         self.pending_community = None;
     }
+}
+
+struct QuickEntry {
+    id: String,
+    key: String,
+    label: String,
+    normalized: String,
+}
+
+fn quick_matches(s: &State, query: &str) -> Vec<Rc<QuickEntry>> {
+    let Some(directory) = s.directory() else {
+        return Vec::new();
+    };
+    let mut index = s.social.quick_index.borrow_mut();
+    if index
+        .as_ref()
+        .is_none_or(|(rev, _)| *rev != s.directory_revision)
+    {
+        let entries = directory
+            .direct
+            .iter()
+            .map(|c| (c, None))
+            .chain(
+                directory
+                    .communities
+                    .iter()
+                    .flat_map(|g| g.channels.iter().map(move |c| (c, Some(&g.name)))),
+            )
+            .filter(|(c, _)| crate::home::can_open(c))
+            .map(|(c, guild)| {
+                let mut label = crate::home::channel_name(c, guild.is_some());
+                if let Some(guild) = guild {
+                    label.push_str(" · ");
+                    label.push_str(guild);
+                }
+                Rc::new(QuickEntry {
+                    id: c.id.clone(),
+                    key: format!("jump-{}", c.id),
+                    normalized: label.to_lowercase(),
+                    label,
+                })
+            })
+            .collect();
+        *index = Some((s.directory_revision, entries));
+    }
+    let query = query.trim().to_lowercase();
+    index
+        .as_ref()
+        .unwrap()
+        .1
+        .iter()
+        .filter(|entry| entry.normalized.contains(&query))
+        .cloned()
+        .collect()
+}
+
+fn quick_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    if !matches!(event.key, Key::Up | Key::Down | Key::Enter) {
+        return false;
+    }
+    if matches!(event.key, Key::Up | Key::Down) && event.mods != rune::Mods::NONE {
+        return false;
+    }
+    let Some(search) = &s.social.quick else {
+        return false;
+    };
+    let focused = tx.focused();
+    let list = quick_matches(s, &search.text);
+    if list.is_empty() {
+        return true;
+    }
+    let current = list
+        .iter()
+        .position(|entry| Some(entry.key.as_str()) == focused);
+    let next = match event.key {
+        Key::Up => current.map_or(list.len() - 1, |i| i.saturating_sub(1)),
+        Key::Down => current.map_or(0, |i| (i + 1).min(list.len() - 1)),
+        Key::Enter => {
+            let id = &list[current.unwrap_or(0)].id;
+            s.social.quick = None;
+            s.go_to_channel(id, tx);
+            return true;
+        }
+        _ => unreachable!(),
+    };
+    let key = &list[next].key;
+    tx.scroll_into_view(key);
+    tx.focus_when_shown(key, true);
+    true
 }
 
 pub fn pending_incoming(directory: &Directory) -> u64 {
@@ -1411,45 +1506,51 @@ fn invite_recipients(s: &State, modal: &ShareInviteModal, k: &Kit, height: f32) 
 
 pub fn overlays(s: &State, k: &Kit, height: f32, layer: &mut Vec<El>) {
     if let Some(search) = &s.social.quick {
-        let query = search.text.trim().to_lowercase();
-        let mut matches = col().w_full().max_h(320.).scroll(ScrollSpec::default());
-        if let Some(dir) = s.directory() {
-            for (c, guild) in dir.direct.iter().map(|c| (c, None)).chain(
-                dir.communities
-                    .iter()
-                    .flat_map(|g| g.channels.iter().map(move |c| (c, Some(&g.name)))),
-            ) {
-                if !crate::home::can_open(c) {
-                    continue;
-                }
-                let mut name = crate::home::channel_name(c, guild.is_some());
-                if let Some(community) = guild {
-                    name.push_str(" · ");
-                    name.push_str(community);
-                }
-                if !name.to_lowercase().contains(&query) {
-                    continue;
-                }
-                let id = c.id.clone();
-                matches = matches.child(
-                    control(&name, k)
-                        .key(format!("jump-{id}"))
-                        .w_full()
-                        .h(36.)
-                        .child(text(name).font(k.ty.ui).color(k.c.text_base).truncate())
-                        .on_press(move |s: &mut State, tx: &mut Tx| {
-                            s.social.quick = None;
-                            s.go_to_channel(&id, tx);
-                        }),
-                );
-            }
-        }
+        let entries = Rc::new(quick_matches(s, &search.text));
+        let keys = entries.clone();
+        let kit = k.clone();
+        let matches = col()
+            .w_full()
+            .h((entries.len() as f32 * 36.).min(320.))
+            .scroll(ScrollSpec::default())
+            .child(
+                col()
+                    .w_full()
+                    .shrink_by(0.)
+                    .growth(GrowthSpec {
+                        edge: rune::edge::NO_MASK,
+                        ..GrowthSpec::default()
+                    })
+                    .virtual_rows_key_with(
+                        entries.len(),
+                        36.,
+                        move |_: &State, i, emit| emit(&keys[i].key),
+                        move |_: &State, i| {
+                            let entry = entries[i].clone();
+                            control(&entry.label, &kit)
+                                .key(entry.key.clone())
+                                .w_full()
+                                .h(36.)
+                                .child(
+                                    text(entry.label.clone())
+                                        .font(kit.ty.ui)
+                                        .color(kit.c.text_base)
+                                        .truncate(),
+                                )
+                                .on_press(move |s: &mut State, tx: &mut Tx| {
+                                    s.social.quick = None;
+                                    s.go_to_channel(&entry.id, tx);
+                                })
+                        },
+                    ),
+            );
         invite_dialog(
             "quick-dialog",
             "Navegação rápida",
             col()
                 .gap(8.)
                 .w_full()
+                .on_key_preview(quick_key)
                 .child(
                     TextArea::new(search)
                         .label("Pesquisar conversas e canais")
@@ -1822,6 +1923,60 @@ mod tests {
         press(&mut rt, "jump-200");
         assert!(rt.state.social.quick.is_none());
         assert!(!rt.state.social.friends_open);
+    }
+
+    #[test]
+    fn quick_switcher_leaves_modified_arrows_to_the_search_field() {
+        let mut rt = scene("friends");
+        press(&mut rt, "place");
+        rt.update(|s, tx| {
+            assert!(!quick_matches(s, "").is_empty());
+            for mods in [
+                rune::Mods::CMD,
+                rune::Mods::CTRL,
+                rune::Mods::ALT,
+                rune::Mods::SHIFT,
+            ] {
+                for key in [Key::Up, Key::Down] {
+                    assert!(!quick_key(s, &KeyEvent { key, mods }, tx));
+                }
+            }
+            assert!(quick_key(s, &KeyEvent::from(Key::Down), tx));
+        });
+    }
+
+    #[test]
+    fn quick_switcher_uses_keyboard_and_ignores_empty_results() {
+        let mut rt = scene("friends");
+        press(&mut rt, "place");
+        rt.update(|s, tx| {
+            s.social.quick = Some(TextEdit::new("nothing matches"));
+            tx.focus("quick-search", true);
+        });
+        rt.frame(1. / 60.);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some("input")));
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.frame(1. / 60.);
+        assert!(rt.state.social.quick.is_some());
+        rt.update(|s, tx| {
+            s.social.quick = Some(TextEdit::new("Fluxer em Português"));
+            tx.focus("quick-search", true);
+        });
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent::from(Key::Down));
+        rt.frame(1. / 60.);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some("jump-100")));
+        rt.key(KeyEvent::from(Key::Down));
+        rt.frame(1. / 60.);
+        rt.update(|_, tx| assert_eq!(tx.focused(), Some("jump-102")));
+        rt.key(KeyEvent::from(Key::Down));
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent::from(Key::Up));
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent::from(Key::Enter));
+        rt.frame(1. / 60.);
+        assert!(rt.state.social.quick.is_none());
+        assert_eq!(rt.state.chat.as_ref().unwrap().channel, "102");
     }
 
     #[test]

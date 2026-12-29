@@ -41,6 +41,7 @@ pub struct People {
     place: Option<ScrollAnchor>,
     /// Rows currently on screen in the member list.
     visible: Range<usize>,
+    pub mention_revision: u64,
 }
 
 impl People {
@@ -56,11 +57,14 @@ impl People {
             late: false,
             place: None,
             visible: 0..0,
+            mention_revision: 0,
         }
     }
 
     pub fn forget(&mut self) {
+        let revision = self.mention_revision + 1;
         *self = Self::new();
+        self.mention_revision = revision;
     }
 
     pub fn on(&mut self, mut list: Members) {
@@ -69,6 +73,7 @@ impl People {
             // The core can still have pages from before the list was closed, which are old.
             list.rows.truncate((pages * PAGE) as usize);
             self.list = Some(list);
+            self.mention_revision += 1;
             self.late = false;
         }
     }
@@ -100,6 +105,7 @@ impl People {
             return false;
         }
         self.visible = seen;
+        self.mention_revision += 1;
         true
     }
 
@@ -120,6 +126,7 @@ impl People {
     #[cfg(test)]
     pub fn set_list(&mut self, list: Members) {
         self.list = Some(list);
+        self.mention_revision += 1;
     }
 
     pub fn color_of(&self, user_id: &str) -> u64 {
@@ -187,31 +194,32 @@ impl State {
 
     /// The list is in the place of the messages.
     pub fn people_cover(&self) -> bool {
-        let shown = || {
-            let directory = self.directory()?;
-            let in_community = self.home.community(directory).is_some();
-            Some(has_list(self.home.channel(directory)?, in_community))
-        };
-        self.people.mode == Mode::Over && shown() == Some(true)
+        self.people.mode == Mode::Over
+            && self.directory().is_some_and(|d| {
+                let (community, channel) = self.home.selection(d);
+                self.people_cover_channel(channel, community.is_some())
+            })
     }
 
-    /// The open community, and the channel in it to show the list of.
-    fn listed(&self) -> Option<(String, Option<String>)> {
-        let directory = self.directory()?;
-        let community = self.home.community(directory)?;
-        let channel = self.home.channel(directory).filter(|c| has_list(c, true));
-        let channel = channel.filter(|_| self.people.mode != Mode::Closed);
-        Some((community.id.clone(), channel.map(|c| c.id.clone())))
+    pub fn people_cover_channel(&self, channel: Option<&Channel>, in_community: bool) -> bool {
+        self.people.mode == Mode::Over && channel.is_some_and(|c| has_list(c, in_community))
+    }
+
+    pub fn listed_channel(&self, channel: Option<&Channel>, in_community: bool) -> Option<String> {
+        if !in_community || self.people.mode == Mode::Closed {
+            return None;
+        }
+        channel.filter(|c| has_list(c, true)).map(|c| c.id.clone())
     }
 
     /// Starts over when the list is of another channel.
-    pub fn follow_people(&mut self, tx: &mut Tx) {
-        let channel = self.listed().and_then(|(_, channel)| channel);
+    pub fn follow_people(&mut self, channel: Option<String>, tx: &mut Tx) {
         let people = &mut self.people;
         if people.asked.as_ref().map(|(id, ..)| id) == channel.as_ref() {
             return;
         }
         people.list = None;
+        people.mention_revision += 1;
         people.visible = 0..0;
         people.late = false;
         people.place = None;
@@ -223,16 +231,24 @@ impl State {
     }
 
     /// What the server has to know is on the screen.
-    pub fn focus(&self) -> Focus {
+    pub fn people_focus(&self, community: String) -> Focus {
         let (list, pages) = match &self.people.asked {
             Some((id, pages, _)) => (id.clone(), *pages),
             None => (String::new(), 0),
         };
         Focus {
-            community: self.listed().unwrap_or_default().0,
+            community,
             list,
             pages,
         }
+    }
+
+    fn focus(&self) -> Focus {
+        let community = self
+            .directory()
+            .and_then(|d| self.home.community(d))
+            .map_or_else(String::new, |c| c.id.clone());
+        self.people_focus(community)
     }
 
     /// Asks for more of the list when the end of what came is near.
