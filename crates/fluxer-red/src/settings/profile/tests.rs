@@ -212,3 +212,15 @@ fn escape_closes_a_profile_dialog_before_the_settings() {
         );
     }
 }
+
+#[test]
+fn an_emoji_goes_into_the_biography() {
+    let mut rt = scene("settings-profile", TALL);
+    press(&mut rt, "bio-emoji");
+    press(&mut rt, "emoji-search");
+    write(&mut rt, "grinning");
+    press(&mut rt, "emoji-😀");
+    assert!(rt.find("emoji-search").is_none());
+    let bio = sent_edit(&mut rt).bio.unwrap();
+    assert!(bio.contains('😀'), "{bio}");
+}

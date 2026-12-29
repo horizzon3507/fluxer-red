@@ -1,7 +1,7 @@
 //! Writing: the field below the messages, what is on its way, and the actions of a message.
 
 mod attach;
-mod emoji;
+pub(crate) mod emoji;
 mod emoticons;
 pub mod expressions;
 mod reactions;
@@ -15,6 +15,7 @@ use fluxer_red_net::{
     Attachment, Block, BlockKind, Draft, Message, NetError, Run, RunKind, Transfer,
 };
 use jiff::Timestamp;
+pub(crate) use reactions::normalize;
 pub use reactions::{
     emoji_panel, open_reactors as sample_reactors, sample as sample_reactions, view as reactions,
 };

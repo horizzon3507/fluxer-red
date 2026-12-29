@@ -8,11 +8,12 @@ use rune_kit::{
 
 use crate::{
     app::State,
+    compose::{emoji::CHOICES, normalize},
     settings::{divider, field, heading, hint, switch_control},
 };
 
 use super::{
-    DEFAULT_ACCENT, Form, button,
+    BIO_LIMIT, DEFAULT_ACCENT, Form, button,
     editor::{Global, Mode, Slot},
 };
 
@@ -28,6 +29,7 @@ const SWATCHES: [u64; 6] = [
     0x8E44AD,
 ];
 /// How many time zones the list shows at once.
+const EMOJIS: usize = 160;
 const ZONES: usize = 60;
 /// From how many badges on there is a filter.
 const MANY_BADGES: usize = 20;
@@ -36,12 +38,14 @@ const MANY_BADGES: usize = 20;
 pub(super) enum Modal {
     Rename,
     TimeZone,
+    Emoji,
 }
 
 /// What is written in the dialogs.
 #[derive(Debug, Default)]
 pub(super) struct Fields {
     username: TextEdit,
+    emoji: TextEdit,
     discriminator: TextEdit,
     password: TextEdit,
     code: TextEdit,
@@ -439,6 +443,81 @@ fn rename(s: &mut State) {
     s.change(change);
 }
 
+pub(super) fn emoji_button(k: &Kit) -> El {
+    Button::new("Abrir seletor de emoji")
+        .variant(ButtonVariant::Ghost)
+        .build(k)
+        .key("bio-emoji")
+        .on_press(|s: &mut State, _: &mut Tx| {
+            s.settings.form.fields.emoji = TextEdit::default();
+            s.settings.form.modal = Some(Modal::Emoji);
+        })
+}
+
+fn emoji_body(form: &Form, k: &Kit) -> El {
+    let search = &form.fields.emoji;
+    let query = normalize(search.text.trim());
+    let found: Vec<_> = CHOICES
+        .iter()
+        .filter(|choice| !choice.tone && choice.search.contains(&query))
+        .take(EMOJIS)
+        .collect();
+    let mut grid = col()
+        .key("emoji-list")
+        .w_full()
+        .h(240.)
+        .scroll(ScrollSpec::default());
+    for line in found.chunks(8) {
+        let mut shown = row().w_full().shrink_by(0.).gap(4.);
+        for choice in line {
+            let glyph = choice.glyph;
+            shown = shown.child(
+                col()
+                    .key(format!("emoji-{glyph}"))
+                    .w(40.)
+                    .h(40.)
+                    .center()
+                    .radius(6.)
+                    .role("button")
+                    .label(choice.name)
+                    .focusable(true)
+                    .focus_ring(2., -2., k.c.border_focus)
+                    .hover(k.c.layer_03)
+                    .child(match crate::twemoji::image(glyph, 24.) {
+                        Some(image) => image,
+                        None => text(glyph).font(k.ty.ui).color(k.c.text_base),
+                    })
+                    .on_press(move |s: &mut State, _: &mut Tx| pick_emoji(s, glyph)),
+            );
+        }
+        grid = grid.child(shown);
+    }
+    col()
+        .w_full()
+        .gap(12.)
+        .child(
+            TextInput::new(search)
+                .label("Buscar emoji")
+                .placeholder("Buscar emoji")
+                .width(None)
+                .on_edit(|s: &mut State| &mut s.settings.form.fields.emoji)
+                .build(k)
+                .key("emoji-search"),
+        )
+        .child(grid)
+}
+
+fn pick_emoji(s: &mut State, glyph: &str) {
+    close(s);
+    let bio = &mut s.settings.form.look_mut().bio.edit;
+    if bio.text.chars().count() + glyph.chars().count() > BIO_LIMIT {
+        s.settings.form.trouble =
+            Some("A bio está longa demais. Encurte o texto e tente de novo.".into());
+        return;
+    }
+    bio.insert(glyph);
+}
+
 fn close(s: &mut State) {
     s.settings.form.modal = None;
     s.settings.form.trouble = None;
@@ -633,6 +712,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         None => return,
         Some(Modal::Rename) => ("Alterar nome de usuário", rename_body(form, k)),
         Some(Modal::TimeZone) => ("Horário local do perfil", zone_body(form, k)),
+        Some(Modal::Emoji) => ("Inserir emoji", emoji_body(form, k)),
     };
     Dialog::new("profile-modal")
         .open(true)

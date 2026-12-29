@@ -3,7 +3,7 @@
 use rune::Icon;
 use std::sync::LazyLock;
 
-pub(super) struct Choice {
+pub(crate) struct Choice {
     pub group: &'static str,
     pub tone: bool,
     pub glyph: &'static str,
@@ -12,7 +12,7 @@ pub(super) struct Choice {
     pub search: String,
 }
 
-pub(super) static CHOICES: LazyLock<Vec<Choice>> = LazyLock::new(|| {
+pub(crate) static CHOICES: LazyLock<Vec<Choice>> = LazyLock::new(|| {
     include_str!("../../assets/emoji.tsv")
         .lines()
         .map(|line| {

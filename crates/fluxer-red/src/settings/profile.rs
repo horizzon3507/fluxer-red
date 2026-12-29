@@ -931,7 +931,8 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
             .child(hint(
                 &format!("Você pode usar links, emoji e Markdown. {count}/{BIO_LIMIT}"),
                 k,
-            )),
+            ))
+            .child(row().child(extras::emoji_button(k))),
     );
     if community.is_none() {
         let now = s
