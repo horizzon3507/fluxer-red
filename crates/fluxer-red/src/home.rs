@@ -1338,6 +1338,47 @@ fn deleted_dm_preview_uses_previous_message_or_hides_until_new_gateway_message()
     );
 }
 
+#[test]
+fn an_edit_replaces_the_cached_preview_of_a_closed_dm() {
+    use crate::session::{Answer, Event, Link, Session};
+
+    let mut state = State::new();
+    crate::app::spec()
+        .scenes
+        .iter()
+        .find(|(name, _)| *name == "chat")
+        .unwrap()
+        .1(&mut state);
+    let Session::SignedIn {
+        attempt,
+        link: Link::Live(directory),
+        ..
+    } = &mut state.session
+    else {
+        panic!("expected a signed-in scene");
+    };
+    let attempt = *attempt;
+    let channel = &mut directory.direct[0];
+    channel.last = "20".into();
+    channel.preview = "Bia: Original".into();
+    state
+        .dm_previews
+        .insert(channel.id.clone(), ("20".into(), channel.preview.clone()));
+    let mut edited = directory.clone();
+    edited.direct[0].preview = "Bia: Editada".into();
+    state.chat = None;
+    state.prefs.now.dm_preview_mode = DmPreviewMode::All;
+    state.on(
+        Event::Answer(attempt, Answer::Live(edited)),
+        &mut Tx::default(),
+    );
+    let channel = &state.directory().unwrap().direct[0];
+    assert_eq!(
+        dm_preview(&state, channel, false).as_deref(),
+        Some("Bia: Editada")
+    );
+}
+
 pub fn channel_name(channel: &Channel, in_community: bool) -> String {
     if matches!(channel.kind, 10..=12) {
         return format!("    ↳ {}", channel.name);

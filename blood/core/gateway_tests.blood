@@ -1,5 +1,17 @@
 namespace fluxer_red_core
 
+test "an edit refreshes only the latest direct message preview" {
+    let g = new_gateway()
+    assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"user\":{\"id\":\"1\"},\"guilds\":[],\"private_channels\":[{\"id\":\"200\",\"type\":1}]}}", 0)? == .Ready
+    assert receive(mut g, b"{\"op\":0,\"s\":2,\"t\":\"MESSAGE_CREATE\",\"d\":{\"id\":\"900\",\"channel_id\":\"200\",\"content\":\"Original\",\"author\":{\"id\":\"2\",\"username\":\"bia\"}}}", 0)? == .Directory
+    assert receive(mut g, b"{\"op\":0,\"s\":3,\"t\":\"MESSAGE_UPDATE\",\"d\":{\"id\":\"899\",\"channel_id\":\"200\",\"content\":\"Outra\"}}", 0)? == .Event
+    assert receive(mut g, b"{\"op\":0,\"s\":4,\"t\":\"MESSAGE_UPDATE\",\"d\":{\"id\":\"900\",\"channel_id\":\"200\",\"embeds\":[]}}", 0)? == .Event
+    assert g.directory.direct[0].preview == "bia: Original"
+    assert receive(mut g, b"{\"op\":0,\"s\":5,\"t\":\"MESSAGE_UPDATE\",\"d\":{\"id\":\"900\",\"channel_id\":\"200\",\"content\":\"Editada\",\"author\":{\"id\":\"2\",\"username\":\"bia\"}}}", 0)? == .Directory
+    assert g.directory.direct[0].last == "900"
+    assert g.directory.direct[0].preview == "bia: Editada"
+}
+
 test "a session starts, beats and resumes" {
     let g = new_gateway()
     assert receive(mut g, b"{\"op\":10,\"d\":{\"heartbeat_interval\":41250}}", 0)? == .Hello(41250)

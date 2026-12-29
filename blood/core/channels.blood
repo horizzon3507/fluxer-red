@@ -226,6 +226,19 @@ pub fn update_channels(mut directory: Directory, event: str, frame: str) -> bool
             return true
         }
         false
+    } else if event == "MESSAGE_UPDATE" {
+        let message = std.json.decode<NewMessageFrame>(frame)?
+        if find_channel(directory.direct, message.d.channel_id) is Some(at) {
+            if directory.direct[at].last == message.d.id
+                && (message.d.content is Some(_) || message.d.attachments is Some(_) || message.d.sticker_items is Some(_)) {
+                let preview = direct_preview(message.d)
+                if preview != directory.direct[at].preview {
+                    directory.direct[at].preview = move preview
+                    return true
+                }
+            }
+        }
+        false
     } else if event == "MESSAGE_CREATE" {
         let message = std.json.decode<NewMessageFrame>(frame)?
         if find_channel(directory.direct, message.d.channel_id) is Some(at) {

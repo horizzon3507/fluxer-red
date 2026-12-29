@@ -175,13 +175,32 @@ impl State {
                 ..
             } = &self.session
             && *a == *attempt
-            && let Some(old_community) = self.home.community(old_dir)
-            && let Some(new_community) = new_dir
-                .communities
-                .iter()
-                .find(|c| c.id == old_community.id)
         {
-            self.people.sync_colors(old_community, new_community);
+            if let Some(old_community) = self.home.community(old_dir)
+                && let Some(new_community) = new_dir
+                    .communities
+                    .iter()
+                    .find(|c| c.id == old_community.id)
+            {
+                self.people.sync_colors(old_community, new_community);
+            }
+            for channel in &new_dir.direct {
+                if self
+                    .chat
+                    .as_ref()
+                    .is_none_or(|chat| chat.channel != channel.id)
+                    && self.dm_previews.get(&channel.id).is_some_and(|(id, _)| {
+                        (id.len(), id.as_str()) <= (channel.last.len(), channel.last.as_str())
+                    })
+                    && old_dir.direct.iter().any(|old| {
+                        old.id == channel.id
+                            && old.last == channel.last
+                            && old.preview != channel.preview
+                    })
+                {
+                    self.dm_previews.remove(&channel.id);
+                }
+            }
         }
         let effects = self.session.step(&mut self.seq, event);
         if !matches!(self.session, Session::SignedIn { .. }) {
