@@ -265,7 +265,7 @@ pub fn view(
     if s.chat.is_some() && !friends_open && !members_open {
         trailing.push(crate::search::button(s, width > 620., k));
     }
-    if !welcome && !friends_open && !members_open {
+    if !welcome && !friends_open {
         trailing.push(crate::favorites::button(s, k));
     }
     if !trailing.is_empty() {

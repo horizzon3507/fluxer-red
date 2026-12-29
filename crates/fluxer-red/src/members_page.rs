@@ -9,7 +9,8 @@ use rune_kit::{IconButton, IconButtonVariant, Kit, Menu, MenuItem, TextInput};
 
 use crate::{app::State, avatars, glyphs, profile::ProfileSeed, session::Session};
 
-const SEARCH: &str = "Buscar por nome de usuário ou ID";
+const SEARCH: &str = "Pesquisar por nome de usuário ou ID";
+const JOIN_METHOD: &str = "Método de entrada";
 const MAX_QUERY_UTF16_UNITS: usize = 100;
 const MAX_ROLE_FILTERS: usize = 10;
 const MIN_TABLE_WIDTH: f32 = 662.;
@@ -38,6 +39,11 @@ const CROWN: Icon = Icon {
     name: "members-crown",
     view: 24.,
     body: r#"<path d="M2 6l5 4 5-7 5 7 5-4-3 13H5z" fill="currentColor"/>"#,
+};
+const DOTS: Icon = Icon {
+    name: "member-actions",
+    view: 24.,
+    body: r#"<circle cx="12" cy="5" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="19" r="1.5" fill="currentColor"/>"#,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +100,7 @@ pub struct MembersPage {
     size: u32,
     phase: Phase,
     menu: Option<Pick>,
+    scene_now: Option<i64>,
 }
 
 impl Default for MembersPage {
@@ -115,6 +122,7 @@ impl Default for MembersPage {
             size: 25,
             phase: Phase::Loading,
             menu: None,
+            scene_now: None,
         }
     }
 }
@@ -322,6 +330,21 @@ fn ink(content: impl Into<String>, font: TextStyle, color: Color) -> El {
         .min_w(0.)
 }
 
+fn compact_text(k: &Kit) -> TextStyle {
+    TextStyle {
+        size: 13. * k.text_scale(),
+        ..k.ty.ui_compact
+    }
+}
+
+fn table_fill(k: &Kit) -> Color {
+    if k.dark { k.c.layer_01 } else { k.c.layer_02 }
+}
+
+fn control_fill(k: &Kit) -> Color {
+    if k.dark { k.c.layer_02 } else { k.c.layer_01 }
+}
+
 fn menu_trigger(s: &State, pick: Pick, button: El, k: &Kit) -> El {
     Menu::new(pick.key())
         .open(s.members_page.menu.as_ref() == Some(&pick))
@@ -343,9 +366,9 @@ fn button(label: &'static str, content: El, k: &Kit) -> El {
         .gap(6.)
         .items_center()
         .radius(6.)
-        .fill(k.c.layer_01)
-        .hover_fill(k.c.layer_02)
-        .border(1., k.c.border_muted)
+        .fill(control_fill(k))
+        .hover_fill(k.c.layer_03)
+        .border(1., k.c.border_base)
         .role("button")
         .label(label)
         .focusable(true)
@@ -377,7 +400,7 @@ fn toolbar(s: &State, width: f32, k: &Kit) -> El {
         let label = if total == 1 { "membro" } else { "membros" };
         left = left.child(ink(
             format!("Mostrando {displayed} de {total} {label} no total"),
-            k.ty.ui_compact,
+            compact_text(k),
             k.c.text_muted,
         ));
     }
@@ -385,28 +408,30 @@ fn toolbar(s: &State, width: f32, k: &Kit) -> El {
         .label(SEARCH)
         .placeholder(SEARCH)
         .width(None)
-        .height(32.)
+        .height(44.)
         .text_style(k.ty.ui_compact)
         .leading_icon(&glyphs::MAGNIFYING_GLASS)
         .on_edit(|s: &mut State| &mut s.members_page.input)
         .on_change(State::edit_members_query)
         .on_submit(|s: &mut State, tx| s.refresh_members(1, tx))
         .build(k)
+        .fill(control_fill(k))
+        .border(1., k.c.border_base)
         .key("members-search");
     let sort = row()
         .gap(6.)
         .items_center()
         .child(icon(&SORT, 16.).color(k.c.text_muted))
-        .child(ink("Ordenar", k.ty.ui_compact, k.c.text_base));
+        .child(ink("Ordenar", k.ty.ui_medium, k.c.text_base));
     let controls = row()
         .items_center()
         .gap(8.)
         .shrink_by(0.)
-        .child(row().w((width - 110.).clamp(120., 280.)).child(search))
+        .child(row().w((width - 110.).clamp(120., 224.)).child(search))
         .child(menu_trigger(
             s,
             Pick::Sort,
-            button("Ordenar", sort, k).h(32.),
+            button("Ordenar", sort, k).h(44.).px(12.),
             k,
         ));
     if width < 610. {
@@ -426,16 +451,18 @@ struct Columns {
     date: f32,
     invite: f32,
     roles: f32,
+    actions: f32,
 }
 
 impl Columns {
     fn new(width: f32) -> Self {
         let extra = width - MIN_TABLE_WIDTH;
         Self {
-            name: 155. + extra * 0.48,
-            date: 113. + extra * 0.10,
-            invite: 141. + extra * 0.13,
-            roles: 104. + extra * 0.19,
+            name: 153. + extra * 0.445,
+            date: 110. + extra * 0.08,
+            invite: 141. + extra * 0.06,
+            roles: 104. + extra * 0.21,
+            actions: 44. + extra * 0.125,
         }
     }
 }
@@ -444,7 +471,7 @@ fn cell(width: f32, content: El) -> El {
     row()
         .w(width)
         .shrink_by(0.)
-        .px(7.)
+        .px(14.)
         .items_center()
         .min_w(0.)
         .clip_x()
@@ -459,7 +486,7 @@ fn header(s: &State, c: &Community, widths: &Columns, k: &Kit) -> El {
                 weight: 600.,
                 ..k.ty.small
             },
-            k.c.text_muted,
+            k.c.text_faint,
         )
     };
     let filter = |name, pick, active| {
@@ -494,7 +521,7 @@ fn header(s: &State, c: &Community, widths: &Columns, k: &Kit) -> El {
     let p = &s.members_page;
     row()
         .w_full()
-        .h(33.)
+        .h(29.)
         .shrink_by(0.)
         .items_center()
         .key("members-table-header")
@@ -511,30 +538,29 @@ fn header(s: &State, c: &Community, widths: &Columns, k: &Kit) -> El {
         .child(cell(
             widths.invite,
             if c.can_view_invites {
-                filter("Forma de entrada", Pick::Invite, p.invite.is_some())
+                filter(JOIN_METHOD, Pick::Invite, p.invite.is_some())
             } else {
-                label("Forma de entrada")
+                label(JOIN_METHOD)
             },
         ))
         .child(cell(
             widths.roles,
             filter("Cargos", Pick::Roles, !p.roles.is_empty()),
         ))
-        .child(cell(36., row().label("Ações")))
+        .child(row().w(widths.actions).shrink_by(0.).label("Ações"))
 }
 
 fn role_color(role: &Role, k: &Kit) -> Color {
-    if role.color == 0 {
-        k.c.text_faint
-    } else {
-        avatars::role_color(role.color, k)
+    match role.color {
+        1..=0xff_ffff => Color::srgb(role.color as u32),
+        _ => k.c.text_faint,
     }
 }
 
 fn dot(role: &Role, k: &Kit) -> El {
     row()
-        .size(8., 8.)
-        .radius(4.)
+        .size(9., 9.)
+        .radius(4.5)
         .shrink_by(0.)
         .fill(role_color(role, k))
 }
@@ -595,20 +621,35 @@ fn seed(s: &State, c: &Community, member: &SearchableMember) -> ProfileSeed {
     }
 }
 
-fn date(s: &State, seconds: i64) -> String {
-    Timestamp::from_second(seconds).map_or_else(
-        |_| "—".into(),
-        |time| {
-            let date = time.to_zoned_datetime(s.zone.clone()).date();
-            format!("{:02}/{:02}/{:04}", date.day(), date.month(), date.year())
+fn relative_date(seconds: i64, now: i64) -> String {
+    if Timestamp::from_second(seconds).is_err() {
+        return "—".into();
+    }
+    let elapsed = now.saturating_sub(seconds).max(0);
+    let days = elapsed / 86_400;
+    match days {
+        365..=729 => "ano passado".into(),
+        730.. => format!("há {} anos", days / 365),
+        30..=59 => "mês passado".into(),
+        60..=364 => format!("há {} meses", days / 30),
+        7..=13 => "semana passada".into(),
+        14..=29 => format!("há {} semanas", days / 7),
+        1 => "ontem".into(),
+        2 => "anteontem".into(),
+        3..=6 => format!("há {days} dias"),
+        _ => match elapsed / 60 {
+            0..=1 => "há 1 minuto".into(),
+            2..=59 => format!("há {} minutos", elapsed / 60),
+            60..=119 => "há 1 hora".into(),
+            _ => format!("há {} horas", elapsed / 3600),
         },
-    )
+    }
 }
 
-fn account_date(s: &State, id: &str) -> String {
+fn account_date(id: &str, now: i64) -> String {
     id.parse::<u64>().ok().map_or_else(
         || "—".into(),
-        |id| date(s, ((id >> 22) / 1000) as i64 + 1_420_070_400),
+        |id| relative_date(((id >> 22) / 1000) as i64 + 1_420_070_400, now),
     )
 }
 
@@ -624,7 +665,7 @@ fn join_source(member: &SearchableMember) -> String {
         }
         Some(2) => "URL personalizada",
         Some(3) => "Convite de bot",
-        Some(4) => "Admin da plataforma",
+        Some(4) => "Administrador da plataforma",
         Some(6) => "Explorar",
         _ => "—",
     }
@@ -635,12 +676,22 @@ fn pill(content: El, k: &Kit) -> El {
     row()
         .min_w(0.)
         .min_h(22.)
-        .px(5.)
+        .px(8.)
         .gap(4.)
         .items_center()
-        .radius(11.)
-        .fill(k.c.layer_02)
+        .radius(8.)
+        .fill(k.c.page)
         .child(content)
+}
+
+fn role_badge_fill(role: &Role, k: &Kit) -> Color {
+    if !(1..=0xff_ffff).contains(&role.color) {
+        return k.c.page;
+    }
+    let bg = table_fill(k).premul_srgb(1.);
+    let fg = role_color(role, k).premul_srgb(1.);
+    let channel = |i: usize| ((0.8 * bg[i] + 0.2 * fg[i]) * 255.).round() as u8;
+    Color::srgb_u8(channel(0), channel(1), channel(2))
 }
 
 fn member_row(
@@ -649,12 +700,13 @@ fn member_row(
     member: &SearchableMember,
     widths: &Columns,
     k: &Kit,
+    now: i64,
+    last: bool,
 ) -> El {
     let profile = seed(s, c, member);
-    let name_color = if profile.color == 0 {
-        k.c.text_base
-    } else {
-        avatars::role_color(profile.color, k)
+    let name_color = match profile.color {
+        1..=0xff_ffff => Color::srgb(profile.color as u32),
+        _ => k.c.text_base,
     };
     let mut name = row().items_center().min_w(0.).gap(4.).child(ink(
         profile.name.clone(),
@@ -670,7 +722,7 @@ fn member_row(
                 .key("members-owner"),
         );
     }
-    let tag = if member.discriminator == "0000" || member.discriminator.is_empty() {
+    let tag = if member.discriminator.is_empty() {
         format!("@{}", member.username)
     } else {
         format!("{}#{}", member.username, member.discriminator)
@@ -679,23 +731,33 @@ fn member_row(
         .gap(8.)
         .min_w(0.)
         .items_center()
-        .child(avatars::face(s, profile.avatar.clone(), &profile.name, 32., k).shrink_by(0.))
+        .child(avatars::member_face(
+            s,
+            profile.avatar.clone(),
+            &member.user_id,
+            32.,
+        ))
         .child(
             col()
                 .min_w(0.)
                 .child(name)
-                .child(ink(tag, k.ty.ui_compact, k.c.text_muted)),
+                .child(ink(tag, k.ty.small, k.c.text_faint)),
         );
     let mut role_cell = row().w_full().gap(4.).items_center().min_w(0.);
     let mut roles = member_roles(c, member);
     if let Some(role) = roles.next() {
         let label = row()
-            .gap(4.)
+            .gap(6.)
             .min_w(0.)
             .items_center()
             .child(dot(role, k))
             .child(ink(role.name.clone(), k.ty.small, k.c.text_base));
-        role_cell = role_cell.child(pill(label, k).min_w(0.));
+        role_cell = role_cell.child(
+            pill(label, k)
+                .radius(4.)
+                .fill(role_badge_fill(role, k))
+                .key(format!("member-top-role-{}", member.user_id)),
+        );
         let extra = roles.count();
         if extra > 0 {
             role_cell = role_cell.child(
@@ -703,6 +765,8 @@ fn member_row(
                     s,
                     Pick::RowRoles(member.user_id.clone()),
                     pill(ink(format!("+{extra}"), k.ty.small, k.c.text_base), k)
+                        .px(6.)
+                        .radius(4.)
                         .hover_fill(k.c.layer_03)
                         .role("button")
                         .label("Ver todos os cargos")
@@ -713,8 +777,6 @@ fn member_row(
                 .shrink_by(0.),
             );
         }
-    } else {
-        role_cell = role_cell.child(ink("—", k.ty.ui, k.c.text_muted));
     }
     let join = if c.can_view_invites {
         join_source(member)
@@ -724,20 +786,27 @@ fn member_row(
     let join = if join == "—" {
         ink(join, k.ty.ui, k.c.text_muted)
     } else {
-        pill(ink(join, k.ty.small, k.c.text_muted), k).min_w(0.)
+        pill(ink(join.clone(), k.ty.small_medium, k.c.text_muted), k).label(join)
     };
-    let actions = IconButton::from_el(ink("⋮", k.ty.body_medium, k.c.text_muted))
-        .size_px(26., 26.)
-        .variant(IconButtonVariant::Ghost)
+    let actions = row()
+        .size(28., 28.)
+        .radius(14.)
+        .center()
+        .fill(k.c.page)
+        .hover_fill(k.c.layer_03)
+        .role("button")
         .label("Ações do membro")
-        .build(k);
+        .focusable(true)
+        .focus_ring(2., 0., k.c.border_focus)
+        .child(icon(&DOTS, 16.).color(k.c.text_muted));
     row()
         .key(format!("member-{}", member.user_id))
         .w_full()
-        .h(56.)
+        .min_h(49.)
+        .py(6.)
         .shrink_by(0.)
         .items_center()
-        .border_sides([0., 0., 1., 0.], k.c.border_muted)
+        .border_sides([0., 0., if last { 0. } else { 1. }, 0.], k.c.border_muted)
         .hover_fill(k.c.surface_hover)
         .role("button")
         .label(format!("Ver perfil de {}", profile.name))
@@ -747,41 +816,58 @@ fn member_row(
         .child(cell(widths.name, name_cell))
         .child(cell(
             widths.date,
-            ink(date(s, member.joined_at), k.ty.ui, k.c.text_base),
+            ink(
+                relative_date(member.joined_at, now),
+                compact_text(k),
+                k.c.text_muted,
+            ),
         ))
         .child(cell(
             widths.date,
-            ink(account_date(s, &member.user_id), k.ty.ui, k.c.text_base),
+            ink(
+                account_date(&member.user_id, now),
+                compact_text(k),
+                k.c.text_muted,
+            ),
         ))
         .child(cell(widths.invite, join))
         .child(cell(widths.roles, role_cell))
-        .child(cell(
-            36.,
-            menu_trigger(s, Pick::Actions(member.user_id.clone()), actions, k),
-        ))
+        .child(
+            row()
+                .w(widths.actions)
+                .shrink_by(0.)
+                .center()
+                .child(menu_trigger(
+                    s,
+                    Pick::Actions(member.user_id.clone()),
+                    actions,
+                    k,
+                )),
+        )
 }
 
 fn footer(s: &State, total: u64, k: &Kit) -> El {
     let p = &s.members_page;
     let size = row()
+        .w_full()
         .items_center()
-        .gap(5.)
         .child(ink(p.size.to_string(), k.ty.ui_compact, k.c.text_base))
+        .child(row().grow(1.))
         .child(icon(&glyphs::CARET_DOWN, 12.).color(k.c.text_muted));
     let mut bar = row()
         .key("members-footer")
         .w_full()
-        .min_h(48.)
-        .px(12.)
+        .min_h(69.)
+        .px(14.)
         .gap(8.)
         .items_center()
         .shrink_by(0.)
         .border_sides([1., 0., 0., 0.], k.c.border_muted)
-        .child(ink("Linhas por página", k.ty.ui_compact, k.c.text_muted))
+        .child(ink("Linhas por página", compact_text(k), k.c.text_muted))
         .child(menu_trigger(
             s,
             Pick::Size,
-            button("Linhas por página", size, k),
+            button("Linhas por página", size, k).w(88.).h(44.).px(16.),
             k,
         ))
         .child(row().grow(1.));
@@ -828,6 +914,7 @@ pub fn view(s: &State, community: &Community, width: f32, k: &Kit, _cx: &mut Cx<
     let table_width = (width - 2. * padding - 2.).max(MIN_TABLE_WIDTH);
     let widths = Columns::new(table_width);
     let p = &s.members_page;
+    let now = p.scene_now.unwrap_or_else(|| Timestamp::now().as_second());
     let mut table = col()
         .w(table_width)
         .h_full()
@@ -871,12 +958,17 @@ pub fn view(s: &State, community: &Community, width: f32, k: &Kit, _cx: &mut Cx<
                 .grow(1.)
                 .min_h(0.)
                 .scroll(ScrollSpec::default())
-                .children(
-                    answer
-                        .members
-                        .iter()
-                        .map(|member| member_row(s, community, member, &widths, k)),
-                ),
+                .children(answer.members.iter().enumerate().map(|(i, member)| {
+                    member_row(
+                        s,
+                        community,
+                        member,
+                        &widths,
+                        k,
+                        now,
+                        i + 1 == answer.members.len(),
+                    )
+                })),
         );
     }
     let mut card = col()
@@ -885,7 +977,7 @@ pub fn view(s: &State, community: &Community, width: f32, k: &Kit, _cx: &mut Cx<
         .grow(1.)
         .min_h(0.)
         .clip_rounded(8.)
-        .fill(k.c.surface_base)
+        .fill(table_fill(k))
         .border(1., k.c.border_muted)
         .child(
             row()
@@ -1145,6 +1237,7 @@ pub fn sample(s: &mut State) {
     s.members_page = MembersPage {
         guild: guild.clone(),
         invite_permission: true,
+        scene_now: Some(1_798_502_400),
         invite_codes: members
             .iter()
             .filter_map(|m| m.supplemental.source_invite_code.clone())
@@ -1215,6 +1308,41 @@ mod tests {
         for _ in 0..8 {
             rt.frame(1. / 60.);
         }
+    }
+
+    #[test]
+    fn relative_dates_match_the_official_pt_br_labels() {
+        let now = 1_798_502_400;
+        let day = 86_400;
+        for (ago, label) in [
+            (0, "há 1 minuto"),
+            (120, "há 2 minutos"),
+            (3600, "há 1 hora"),
+            (7200, "há 2 horas"),
+            (day, "ontem"),
+            (day * 3, "há 3 dias"),
+            (day * 7, "semana passada"),
+            (day * 30, "mês passado"),
+            (day * 60, "há 2 meses"),
+            (day * 365, "ano passado"),
+        ] {
+            assert_eq!(relative_date(now - ago, now), label);
+        }
+        assert_eq!(relative_date(i64::MIN, now), "—");
+        assert_eq!(account_date("not-a-snowflake", now), "—");
+        assert_eq!(account_date("1", now), "há 12 anos");
+        assert_eq!(account_date("1465387622400000000", now), "há 11 meses");
+    }
+
+    #[test]
+    fn scene_has_an_empty_role_cell_for_davi_and_a_working_inbox() {
+        let mut rt = scene();
+        assert!(rt.find("member-1465387622400000000").is_some());
+        assert!(rt.find("member-top-role-1465387622400000000").is_none());
+        assert!(rt.find("member-top-role-1").is_some());
+        click(&mut rt, "favorites-button");
+        assert!(rt.state.favorites.open);
+        assert!(rt.state.home.members_open);
     }
 
     #[test]
