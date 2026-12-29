@@ -152,6 +152,9 @@ fn quick_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
     if !matches!(event.key, Key::Up | Key::Down | Key::Enter) {
         return false;
     }
+    if matches!(event.key, Key::Up | Key::Down) && event.mods != rune::Mods::NONE {
+        return false;
+    }
     let Some(search) = &s.social.quick else {
         return false;
     };
@@ -1920,6 +1923,26 @@ mod tests {
         press(&mut rt, "jump-200");
         assert!(rt.state.social.quick.is_none());
         assert!(!rt.state.social.friends_open);
+    }
+
+    #[test]
+    fn quick_switcher_leaves_modified_arrows_to_the_search_field() {
+        let mut rt = scene("friends");
+        press(&mut rt, "place");
+        rt.update(|s, tx| {
+            assert!(!quick_matches(s, "").is_empty());
+            for mods in [
+                rune::Mods::CMD,
+                rune::Mods::CTRL,
+                rune::Mods::ALT,
+                rune::Mods::SHIFT,
+            ] {
+                for key in [Key::Up, Key::Down] {
+                    assert!(!quick_key(s, &KeyEvent { key, mods }, tx));
+                }
+            }
+            assert!(quick_key(s, &KeyEvent::from(Key::Down), tx));
+        });
     }
 
     #[test]
