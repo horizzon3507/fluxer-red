@@ -260,13 +260,13 @@ fn build(
     }
     for (i, embed) in message.embeds.iter().enumerate() {
         if embeds::visible(s, embed) {
-            words = words.child(embeds::embed_view(s, embed, i, k));
+            words = words.child(embeds::embed_view(s, &message.id, embed, i, k));
         }
     }
     if !message.stickers.is_empty() {
         let mut shelf = row().gap(8.0).items_end();
         for (i, sticker) in message.stickers.iter().enumerate() {
-            shelf = shelf.child(embeds::sticker_view(s, sticker, i, k));
+            shelf = shelf.child(embeds::sticker_view(s, &message.id, sticker, i, k));
         }
         words = words.child(shelf);
     }

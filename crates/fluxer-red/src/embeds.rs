@@ -165,6 +165,11 @@ pub enum Playback {
     Still,
 }
 
+pub struct HoveredMedia {
+    key: String,
+    control: AnimationControl,
+}
+
 impl Playback {
     pub fn gif(s: &State, picker: bool) -> Self {
         let auto = if picker {
@@ -192,21 +197,42 @@ impl Playback {
         }
     }
 
-    pub fn draw(self, view: El, img: &Image, fit: SurfaceFit) -> El {
+    pub fn draw(self, s: &State, key: String, view: El, img: &Image, fit: SurfaceFit) -> El {
         if self == Self::Auto || !img.is_animated() {
             return view.pixels_fit(img.pixels(), fit);
         }
-        let control = AnimationControl::new();
-        control.pause();
-        control.seek_frame(0);
+        let key = format!("{key}/{}", img.pixels().id());
+        let control = s
+            .hovered_media
+            .as_ref()
+            .filter(|hover| self == Self::Hover && hover.key == key)
+            .map_or_else(
+                || {
+                    let control = AnimationControl::new();
+                    control.pause();
+                    control.seek_frame(0);
+                    control
+                },
+                |hover| hover.control.clone(),
+            );
         let view = view.pixels_fit(&img.controlled(&control), fit);
         if self == Self::Hover {
-            view.on_hover_change_any(move |hovered, _| {
+            view.on_hover_change(move |s: &mut State, hovered, _| {
                 if hovered {
                     control.play();
+                    s.hovered_media = Some(HoveredMedia {
+                        key: key.clone(),
+                        control: control.clone(),
+                    });
                 } else {
                     control.pause();
                     control.seek_frame(0);
+                    if s.hovered_media
+                        .as_ref()
+                        .is_some_and(|hover| hover.key == key)
+                    {
+                        s.hovered_media = None;
+                    }
                 }
             })
         } else {
@@ -236,9 +262,10 @@ pub fn only_media_link(s: &State, message: &fluxer_red_net::Message) -> bool {
 }
 
 /// Renders one embed card.
-pub fn embed_view(s: &State, embed: &Embed, index: usize, k: &Kit) -> El {
+pub fn embed_view(s: &State, message: &str, embed: &Embed, index: usize, k: &Kit) -> El {
+    let key = format!("message/{message}/embed/{index}");
     if let Some(media) = standalone(embed) {
-        return embed_image(s, media, k).key(format!("embed-{index}"));
+        return embed_image(s, key, media, k).key(format!("embed-{index}"));
     }
     let stripe = if embed.color != 0 && embed.color <= 0xFF_FFFF {
         Color::srgb(embed.color as u32)
@@ -314,6 +341,8 @@ pub fn embed_view(s: &State, embed: &Embed, index: usize, k: &Kit) -> El {
         if let Some(img) = s.pictures.image(&media_key(&thumb.url)) {
             header = header.child(
                 Playback::gif(s, false).draw(
+                    s,
+                    format!("{key}/thumbnail"),
                     el().w(THUMB_SIZE)
                         .h(THUMB_SIZE)
                         .shrink_by(0.0)
@@ -329,7 +358,7 @@ pub fn embed_view(s: &State, embed: &Embed, index: usize, k: &Kit) -> El {
     }
 
     if let Some(media) = &embed.image {
-        content = content.child(embed_image(s, media, k));
+        content = content.child(embed_image(s, key, media, k));
     }
 
     let footer_text = embed_footer_text(embed, &s.zone);
@@ -404,7 +433,7 @@ fn field_cell(field: &fluxer_red_net::EmbedField, inline: bool, k: &Kit) -> El {
     cell
 }
 
-fn embed_image(s: &State, media: &EmbedMedia, k: &Kit) -> El {
+fn embed_image(s: &State, playback_key: String, media: &EmbedMedia, k: &Kit) -> El {
     let [w, h] = fit_media(media, EMBED_IMAGE_MAX_W, EMBED_IMAGE_MAX_H);
     let key = media_key(&media.url);
     let frame = el().w(w).h(h).radius(k.radius.sm).fill(k.c.bg_base);
@@ -424,7 +453,7 @@ fn embed_image(s: &State, media: &EmbedMedia, k: &Kit) -> El {
             .focusable(true)
             .focus_ring(2.0, 2.0, k.c.border_focus)
             .on_press(move |s: &mut State, _: &mut Tx| s.open_lightbox(item.clone()));
-        frame = Playback::gif(s, false).draw(frame, img, SurfaceFit::Fit);
+        frame = Playback::gif(s, false).draw(s, playback_key, frame, img, SurfaceFit::Fit);
         if img.is_animated() {
             frame = frame.child(
                 col()
@@ -484,7 +513,7 @@ fn embed_footer_text(embed: &Embed, zone: &TimeZone) -> String {
 }
 
 /// Renders one sticker.
-pub fn sticker_view(s: &State, sticker: &Sticker, index: usize, k: &Kit) -> El {
+pub fn sticker_view(s: &State, message: &str, sticker: &Sticker, index: usize, k: &Kit) -> El {
     let label = if sticker.name.is_empty() {
         "Figurinha".to_owned()
     } else {
@@ -494,6 +523,8 @@ pub fn sticker_view(s: &State, sticker: &Sticker, index: usize, k: &Kit) -> El {
         && let Some(img) = s.avatars.get(&asset)
     {
         return Playback::sticker(s).draw(
+            s,
+            format!("message/{message}/sticker/{index}"),
             el().key(format!("sticker-{index}"))
                 .w(STICKER_SIZE)
                 .h(STICKER_SIZE)
@@ -651,6 +682,41 @@ pub fn sample_scene(s: &mut State) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hovered_media_keeps_the_same_control_after_rebuilding() {
+        let image = rune::image::ImageCache::new(std::sync::Arc::new(|| {}))
+            .load(include_bytes!("service/formats/motion.gif").as_slice());
+        image.wait().unwrap();
+        let mut state = State::new();
+        state.pictures.put("preview".into(), image);
+        let mut rt = rune::Runtime::new(
+            state,
+            |s, _| {
+                col().child(Playback::Hover.draw(
+                    s,
+                    "preview".into(),
+                    el().key("preview").w(40.).h(40.),
+                    s.pictures.image("preview").unwrap(),
+                    SurfaceFit::Fit,
+                ))
+            },
+            (100., 100.),
+            rune::Env::new(true, 1.),
+        );
+        rt.frame(1. / 60.);
+        assert!(rt.state.hovered_media.is_none());
+        rt.pointer_move(20., 20.);
+        rt.frame(1. / 60.);
+        let control = rt.state.hovered_media.as_ref().unwrap().control.clone();
+        assert!(control.is_playing());
+        rt.update(|_, _| {});
+        rt.pointer_move(80., 80.);
+        rt.frame(1. / 60.);
+        assert!(rt.state.hovered_media.is_none());
+        assert!(!control.is_playing());
+        assert_eq!(control.current_frame(), 0);
+    }
 
     #[test]
     fn media_and_website_previews_use_independent_settings() {

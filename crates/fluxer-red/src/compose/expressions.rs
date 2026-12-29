@@ -513,7 +513,13 @@ fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
                 tile = preview(tile, asset);
             }
             if let Some(img) = img {
-                tile = Playback::gif(s, true).draw(tile, img, SurfaceFit::Fill);
+                tile = Playback::gif(s, true).draw(
+                    s,
+                    format!("gif-picker/{}", i * 2 + j),
+                    tile,
+                    img,
+                    SurfaceFit::Fill,
+                );
             }
             let mut caption = row().w_full().h_full().center().gap(4.).radius(6.);
             let mut color = k.c.text_base;
@@ -561,9 +567,15 @@ fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
     grid
 }
 
-fn sticker_image(s: &State, v: &Sticker, size: f32, k: &Kit) -> El {
+fn sticker_image(s: &State, v: &Sticker, size: f32, surface: &str, k: &Kit) -> El {
     match s.avatars.get(&sticker_asset(v)) {
-        Some(img) => Playback::sticker(s).draw(el().w(size).h(size), img, SurfaceFit::Fit),
+        Some(img) => Playback::sticker(s).draw(
+            s,
+            format!("{surface}/{}", v.id),
+            el().w(size).h(size),
+            img,
+            SurfaceFit::Fit,
+        ),
         None => text(v.name.clone())
             .font(k.ty.small)
             .color(k.c.text_muted)
@@ -653,7 +665,7 @@ fn sticker_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
                     .w(size)
                     .h(size)
                     .key(format!("sticker-{}", v.id))
-                    .child(sticker_image(s, v, size, k));
+                    .child(sticker_image(s, v, size, "sticker-picker", k));
                 b = preview(b, sticker_asset(v));
                 if p.selected.as_ref() == Some(v) {
                     b = b.fill(k.c.layer_04);
@@ -681,12 +693,14 @@ fn sticker_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
     }
     let mut inspector = row().fill(surface).h(48.).px(16.).gap(8.).items_center();
     if let Some(v) = &p.selected {
-        inspector = inspector.child(sticker_image(s, v, 32., k)).child(
-            text(v.name.clone())
-                .font(k.ty.body)
-                .color(k.c.text_base)
-                .truncate(),
-        );
+        inspector = inspector
+            .child(sticker_image(s, v, 32., "sticker-inspector", k))
+            .child(
+                text(v.name.clone())
+                    .font(k.ty.body)
+                    .color(k.c.text_base)
+                    .truncate(),
+            );
     }
     row().child(rail).child(col().child(grid).child(inspector))
 }
