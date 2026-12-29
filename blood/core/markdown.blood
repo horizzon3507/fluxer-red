@@ -372,6 +372,7 @@ priv fn read_shortcode(source: str, at: u64, to: u64) -> Option<Special> {
         let c = source.byte(end)
         if c == ':' && end > at + 1 {
             if end == at + 2 && is_digit(source.byte(at + 1)) { return .None }
+            if source.byte(at + 1) == 'h' && address_end(source, at + 1, to) > at + 1 { return .None }
             return special("shortcode", move source[at..end + 1].clone(), "", end + 1)
         }
         if !is_name(c) && c != '+' && c != '-' { break }
