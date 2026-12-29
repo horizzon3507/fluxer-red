@@ -237,7 +237,7 @@ impl Default for Prefs {
             render_embeds: true,
             render_reactions: true,
             render_spoilers: SpoilerMode::OnClick,
-            convert_emoticons: true,
+            convert_emoticons: false,
             saturation: 100,
             always_underline_links: false,
             dim_strikethrough: true,
@@ -423,7 +423,8 @@ mod tests {
         let mut store = Store::at(&dir);
         let p = store.now;
         assert!(p.inline_embed_media && p.inline_attachment_media);
-        assert!(p.render_embeds && p.render_reactions && p.convert_emoticons);
+        assert!(p.render_embeds && p.render_reactions);
+        assert!(!p.convert_emoticons);
         assert_eq!(p.render_spoilers, SpoilerMode::OnClick);
         assert_eq!(p.saturation, 100);
         assert!(!p.always_underline_links && p.dim_strikethrough);
@@ -441,7 +442,7 @@ mod tests {
             p.render_embeds = false;
             p.render_reactions = false;
             p.render_spoilers = SpoilerMode::Moderator;
-            p.convert_emoticons = false;
+            p.convert_emoticons = true;
             p.saturation = 37;
             p.always_underline_links = true;
             p.dim_strikethrough = false;
