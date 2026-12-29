@@ -29,7 +29,7 @@ pub(crate) struct State {
     pub url: String,
     sessions: HashMap<String, Session>,
     sessions_made: usize,
-    guilds: Vec<Value>,
+    pub(crate) guilds: Vec<Value>,
     direct: Vec<Value>,
     relationships: Vec<Value>,
     presences: Vec<Value>,
@@ -43,7 +43,7 @@ pub(crate) struct State {
     /// The status the last client said it has.
     pub shown_status: Option<String>,
     /// The people of the first community, as ID, name and status.
-    members: Vec<(String, String, String)>,
+    pub(crate) members: Vec<(String, String, String)>,
     /// Milliseconds, as Hello says it.
     interval: u64,
     seen: Seen,
@@ -81,8 +81,8 @@ impl Default for State {
         let everyone = "101440";
         // The same and CHANGE_NICKNAME (1 << 26)
         let named = "274945117248"; // Also SEND_MESSAGES_IN_THREADS
-        // MANAGE_MESSAGES (8192)
-        let moderator = "8192";
+        // MANAGE_MESSAGES (8192) | MANAGE_GUILD (32)
+        let moderator = "8224";
         Self {
             url: String::new(),
             sessions: HashMap::new(),
@@ -102,7 +102,7 @@ impl Default for State {
                     ],
                     "members": [
                         { "user": { "id": "1", "username": "marina", "global_name": "Marina", "avatar": "ava-marina" }, "roles": ["90"] },
-                        { "user": { "id": "2", "username": "bia", "global_name": "Bia", "avatar": "ava-bia" }, "roles": ["91"] },
+                        { "user": { "id": "2", "username": "bia", "global_name": "Bia", "avatar": "ava-bia" }, "roles": ["91"], "nick": "Bia (Design)" },
                     ],
                     "threads": [channel("106", 11, "Revisão do projeto", Some("102"), 0)],
                     "channels": [

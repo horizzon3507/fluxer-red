@@ -94,6 +94,7 @@ pub enum FileNews {
     ),
     DiscoveryJoin(u64, String, bool),
     Search(u64, Option<fluxer_red_net::SearchOutcome>),
+    MembersSearch(u64, Option<fluxer_red_net::MemberSearchResponse>),
     /// Pinned messages of a channel, or `None` if loading failed.
     Pins {
         channel: String,
@@ -699,6 +700,20 @@ impl Service {
         spawn("pins", move || {
             let messages = work.file(|instance| instance.pins(&token, &channel));
             files(FileNews::Pins { channel, messages });
+        });
+    }
+
+    pub fn search_members(
+        &self,
+        request: u64,
+        token: Secret,
+        guild: String,
+        params: fluxer_red_net::MemberSearchParams,
+    ) {
+        let (work, files) = (self.work.clone(), self.files.clone());
+        spawn("members-search", move || {
+            let result = work.file(|instance| instance.search_members(&token, &guild, &params));
+            files(FileNews::MembersSearch(request, result));
         });
     }
 

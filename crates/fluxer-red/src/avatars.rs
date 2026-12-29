@@ -7,7 +7,7 @@ use std::{
 
 use fluxer_red_net::{Asset, Community, MemberRow, Person, User};
 use rune::{
-    Color, El, col, el,
+    Color, El, Shape, canvas, col, el,
     image::{Image, ImageCache, SurfaceFit},
     text,
 };
@@ -207,6 +207,9 @@ impl State {
         if self.home.exploring {
             self.discovery.assets().for_each(&mut push);
         }
+        if self.home.members_open {
+            crate::members_page::assets(self).for_each(&mut push);
+        }
         let open_community = self.directory().and_then(|d| self.home.community(d));
         if let Some(community) = open_community
             && let Some(asset) = community_asset(community)
@@ -343,19 +346,39 @@ pub fn member_asset(community_id: &str, row: &MemberRow) -> Option<Asset> {
     }
 }
 
+fn photo(s: &State, asset: Option<Asset>, size: f32) -> Option<El> {
+    let image = s.avatars.get(&asset?)?;
+    Some(
+        el().size(size, size)
+            .shrink_by(0.)
+            .radius(size / 2.)
+            .pixels_fit(image.pixels(), SurfaceFit::Fill)
+            .a11y_hidden(),
+    )
+}
+
+pub fn member_face(s: &State, asset: Option<Asset>, id: &str, size: f32) -> El {
+    const PALETTE: [u32; 6] = [0x4641d9, 0xf0b100, 0x00bba7, 0x2b7fff, 0xad46ff, 0x6a7282];
+    photo(s, asset, size).unwrap_or_else(|| {
+        let index = id.parse::<u64>().unwrap_or_default() % PALETTE.len() as u64;
+        canvas(
+            Shape::new()
+                .view_box(512., 512.)
+                .fill_svg(include_str!("../assets/fluxer-waves.path"), Color::WHITE),
+        )
+        .size(size, size)
+        .shrink_by(0.)
+        .radius(size / 2.)
+        .fill(Color::srgb(PALETTE[index as usize]))
+        .a11y_hidden()
+    })
+}
+
 /// Renders a circular user avatar, falling back to initials when no image is ready.
 pub fn face(s: &State, asset: Option<Asset>, name: &str, size: f32, k: &Kit) -> El {
     let radius = size / 2.0;
-    if let Some(asset) = asset
-        && let Some(image) = s.avatars.get(&asset)
-    {
-        return el()
-            .w(size)
-            .h(size)
-            .shrink_by(0.0)
-            .radius(radius)
-            .pixels_fit(image.pixels(), SurfaceFit::Fill)
-            .a11y_hidden();
+    if let Some(photo) = photo(s, asset, size) {
+        return photo;
     }
     let font = if size <= 20.0 {
         k.ty.caption()
@@ -561,6 +584,7 @@ mod tests {
                 colors: Default::default(),
                 emojis: vec![],
                 stickers: vec![],
+                ..Community::default()
             })
             .collect();
         s.session = Session::SignedIn {
@@ -602,6 +626,7 @@ mod tests {
                 .collect(),
             emojis: vec![],
             stickers: vec![],
+            ..Community::default()
         };
         let mut new = old.clone();
         new.colors.remove("2");
@@ -652,6 +677,7 @@ mod tests {
                     colors: Default::default(),
                     emojis: vec![],
                     stickers: vec![],
+                    ..Community::default()
                 }],
                 direct: vec![],
                 relationships: vec![],
@@ -713,6 +739,7 @@ mod tests {
                         colors: Default::default(),
                         emojis: vec![],
                         stickers: vec![],
+                        ..Community::default()
                     },
                     Community {
                         id: "20".into(),
@@ -723,6 +750,7 @@ mod tests {
                         colors: Default::default(),
                         emojis: vec![],
                         stickers: vec![],
+                        ..Community::default()
                     },
                 ],
                 direct: vec![fluxer_red_net::Channel {

@@ -12,6 +12,7 @@ mod favorites;
 mod glyphs;
 mod home;
 mod login;
+mod members_page;
 mod message;
 mod panels;
 mod people;

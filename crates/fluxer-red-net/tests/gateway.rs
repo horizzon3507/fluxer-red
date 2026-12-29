@@ -89,6 +89,42 @@ fn it_connects_follows_events_and_says_goodbye() {
 }
 
 #[test]
+fn directory_exports_member_page_permissions_and_roles_after_role_changes() {
+    let mock = Mock::start();
+    let token = mock.sign_in();
+    let bench = Bench::new(mock, token);
+    let News::Live(list) = bench.next() else {
+        panic!("expected ready directory");
+    };
+    let guild = &list.communities[0];
+    assert_eq!(guild.owner, "2");
+    assert!(guild.can_view_members_page);
+    assert!(guild.can_view_invites);
+    assert!(!list.communities[1].can_view_members_page);
+    assert_eq!(
+        guild
+            .roles
+            .iter()
+            .map(|role| role.id.as_str())
+            .collect::<Vec<_>>(),
+        ["90", "91"]
+    );
+
+    bench.mock.dispatch(
+        "GUILD_ROLE_UPDATE",
+        json!({
+            "guild_id": "10",
+            "role": {"id": "90", "name": "Equipe", "color": 0xE06C75, "position": 2, "permissions": "2"},
+        }),
+    );
+    let News::Live(list) = bench.next() else {
+        panic!("expected updated directory");
+    };
+    assert!(list.communities[0].can_view_members_page);
+    assert!(!list.communities[0].can_view_invites);
+}
+
+#[test]
 fn a_drop_resumes_without_missing_an_event() {
     let bench = Bench::live();
     bench.mock.cut(None);

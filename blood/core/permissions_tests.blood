@@ -122,3 +122,40 @@ test "moderation requires mfa when the community enforces mfa_level" {
     let d2 = arranged(g_mfa.directory, g_mfa.reads)
     assert d2.communities[0].channels[0].can_delete
 }
+
+priv fn member_page_guild(owner: str, permissions: str, mfa: str) -> str {
+    "{\"id\":\"10\",\"properties\":{\"name\":\"Com\",\"owner_id\":\"${owner}\",\"mfa_level\":${mfa}},\"roles\":[{\"id\":\"10\",\"name\":\"@everyone\",\"permissions\":\"1024\"},{\"id\":\"90\",\"name\":\"Staff\",\"permissions\":\"${permissions}\",\"position\":1},{\"id\":\"91\",\"name\":\"Other\",\"color\":255,\"position\":2}],\"members\":[{\"user\":{\"id\":\"1\"},\"roles\":[\"90\"]}]}"
+}
+
+test "community member search and invite details use separate guild permissions" {
+    let cases = [
+        ("1", "0", "1", true, true),
+        ("2", "8", "0", true, true),
+        ("2", "32", "0", true, true),
+        ("2", "2", "0", true, false),
+        ("2", "4", "0", true, false),
+        ("2", "134217728", "0", true, false),
+        ("2", "134217728", "1", true, false),
+        ("2", "134217732", "1", false, false),
+        ("2", "268435456", "0", true, false),
+        ("2", "1099511627776", "0", true, false),
+        ("2", "0", "0", false, false),
+        ("2", "32", "1", false, false)
+    ]
+    for (owner, permissions, mfa, members, invites) in cases {
+        let g = new_gateway()
+        let guild = member_page_guild(owner, permissions, mfa)
+        assert receive(mut g, ready_frame("\"guilds\":[${guild}]"), 1000)? == .Ready
+        let dir = arranged(g.directory, g.reads)
+        let c = dir.communities[0]
+        assert c.owner == owner
+        assert c.can_view_members_page == members
+        assert c.can_view_invites == invites
+        assert c.roles.len() == 2
+        assert c.roles[0].id == "91"
+        assert c.roles[0].name == "Other"
+        assert c.roles[0].color == 255
+        assert c.roles[0].position == 2
+        assert c.roles[1].id == "90"
+    }
+}

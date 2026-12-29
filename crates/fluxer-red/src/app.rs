@@ -41,6 +41,7 @@ pub struct State {
     pub pins: crate::pins::Pins,
     pub discovery: crate::discovery::Discovery,
     pub search: crate::search::Search,
+    pub members_page: crate::members_page::MembersPage,
     pub favorites: crate::favorites::Favorites,
     pub autocomplete: crate::autocomplete::Autocomplete,
     pub profile: Option<ProfileCard>,
@@ -75,6 +76,7 @@ impl State {
             pins: crate::pins::Pins::default(),
             discovery: Default::default(),
             search: Default::default(),
+            members_page: Default::default(),
             favorites: Default::default(),
             autocomplete: crate::autocomplete::Autocomplete::default(),
             profile: None,
@@ -233,6 +235,7 @@ impl State {
 
     /// Opens the messages of the channel on the screen, or closes them if there is none.
     pub fn follow_home(&mut self, tx: &mut Tx) {
+        self.reconcile_members_page(tx);
         if !self.home.exploring {
             self.discovery.leave();
         }
@@ -384,7 +387,7 @@ impl State {
     }
 }
 
-fn view(s: &State, cx: &mut Cx<State>) -> El {
+pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.press_on_return();
     let prefs = s.prefs.now;
     cx.zoom(s.zoom_factor());
@@ -408,6 +411,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::search::overlay(s, &k, &mut layer);
         crate::favorites::overlay(s, &k, &mut layer);
         crate::discovery::overlay(s, &k, &mut layer);
+        crate::members_page::overlay(s, &k, &mut layer);
         settings::overlay(s, &k, cx, &mut layer);
         profile::overlays(s, &k, cx, &mut layer);
         social::overlays(s, &k, cx.window_height(), &mut layer);
@@ -465,12 +469,13 @@ pub fn spec() -> AppSpec<State> {
     AppSpec::<State> {
         min_size: Some((360.0, 480.0)),
         on_key: Some(on_key),
-        poll: Some(|s, clock, _| {
+        poll: Some(|s, clock, tx| {
             s.sync_badge();
             let typing = s.poll_typing(clock);
             let people = s.people.poll(clock);
             let highlight = s.poll_highlight(clock);
-            s.copied.poll(clock) || typing || people || highlight
+            let members = s.poll_members(clock, tx);
+            s.copied.poll(clock) || typing || people || highlight || members
         }),
         scenes: &[
             ("signed-out", |_| {}),
@@ -513,6 +518,10 @@ pub fn spec() -> AppSpec<State> {
                 signed_in(s, "Marina", true, Link::Live(directory()));
                 s.home.go_to(Some("10".into()));
                 s.home.open(Some("10".into()), "102".into());
+            }),
+            ("members", |s| {
+                signed_in(s, "Marina", true, Link::Live(directory()));
+                crate::members_page::sample(s);
             }),
             ("chat", |s| {
                 in_channel(s);
@@ -981,6 +990,8 @@ fn directory() -> Directory {
             colors,
             emojis,
             stickers: vec![],
+            can_view_members_page: id == "10",
+            ..Community::default()
         };
     Directory {
         communities: vec![
@@ -1165,6 +1176,7 @@ mod tests {
                 let page = rt
                     .presented("favorites-welcome")
                     .or_else(|| rt.presented("page"))
+                    .or_else(|| rt.presented("members-page"))
                     .or_else(|| rt.presented("people"));
                 assert!(page.is_some(), "{name}: nothing is drawn");
                 continue;
@@ -1271,9 +1283,11 @@ mod tests {
         press(&mut rt, "channel-102");
         assert!(!rt.state.people.pane.is_open());
         press(&mut rt, "community-members");
-        assert!(rt.state.people.pane.is_open());
-        press(&mut rt, "community-members");
+        assert!(rt.state.home.members_open);
+        assert!(rt.find("members-page").is_some());
         assert!(!rt.state.people.pane.is_open());
+        press(&mut rt, "channel-102");
+        assert!(!rt.state.home.members_open);
 
         assert!(rt.state.settings.open.is_none());
         press(&mut rt, "channel-settings");
@@ -1334,8 +1348,9 @@ mod tests {
         for _ in 0..60 {
             rt.frame(1. / 60.);
         }
-        let (x, _) = rt.find("people").expect("people list is drawn");
+        let (x, _) = rt.find("members-page").expect("members page is drawn");
         assert!(x < 500.);
+        assert!(rt.find("people").is_none());
         assert!(!shown(&rt));
     }
 

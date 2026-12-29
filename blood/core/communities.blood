@@ -1,6 +1,9 @@
 /// The communities the account is in and its direct messages, kept current by gateway events.
 namespace fluxer_red_core
 
+priv const MEMBERS_PAGE_MFA_PERMISSIONS: u64 =
+    MANAGE_GUILD | MANAGE_ROLES | BAN_MEMBERS | MODERATE_MEMBERS | KICK_MEMBERS
+
 @derive(std.Json)
 pub struct Community {
     pub id: str
@@ -12,7 +15,9 @@ pub struct Community {
     pub available: bool
     pub channels: Vec<Channel>
     /// The roles the account has here.
-    pub roles: Vec<str>
+    pub account_roles: Vec<str>
+    /// Roles for the Members page, in descending order, excluding @everyone.
+    pub roles: Vec<Role>
     /// When the account joined, as the server writes it, or empty.
     pub joined: str
     /// The notification level for who never chose one.
@@ -27,6 +32,8 @@ pub struct Community {
     pub colors: std.Map<str, u64>
     /// The community owner's user ID, or empty.
     pub owner: str
+    pub can_view_members_page: bool
+    pub can_view_invites: bool
     /// When the account's timeout ends, as RFC 3339, or empty.
     pub timed_out: str
     /// 1 when the community requires MFA for moderation actions.
@@ -39,6 +46,9 @@ pub struct Community {
 /// A custom emoji belonging to a community.
 @derive(std.Json)
 pub struct GuildEmoji { pub id: str, pub name: str, pub animated: bool }
+
+@derive(std.Json)
+pub struct Role { pub id: str, pub name: str, pub color: u64, pub position: i64 }
 
 @derive(std.Json)
 priv struct WireGuildEmoji {
@@ -195,6 +205,12 @@ pub fn arranged(directory: Directory, reads: Reads) -> Directory {
         c.channels = arrange(c.channels)
         set_permissions(mut c.channels, directory.communities[i], reads.me, reads.now, reads.mfa_enabled)
         c.colors = member_colors(c.titles, c.id, c.member_roles)
+        c.roles = display_roles(c.titles, c.id)
+        let perms = base_permissions(directory.communities[i], reads.me)
+        let mfa_ok = guild_mfa_ok(directory.communities[i], reads.me, reads.mfa_enabled)
+        c.can_view_members_page = (perms & MEMBERS_PAGE_PERMISSIONS) != 0 &&
+            (mfa_ok || (perms & MEMBERS_PAGE_MFA_PERMISSIONS) == 0)
+        c.can_view_invites = (perms & MANAGE_GUILD) != 0 && mfa_ok
         // Only the member list and permission calculation need them.
         c.titles = Vec.new()
         c.member_roles = std.Map.new()
@@ -241,7 +257,7 @@ pub fn update_communities(mut list: Vec<Community>, event: str, frame: str, me: 
             let any = false
             if changed.d.roles is Some(roles) {
                 list[at].member_roles.insert(changed.d.user.id.clone(), roles.clone())
-                if changed.d.user.id == me { list[at].roles = roles.clone() }
+                if changed.d.user.id == me { list[at].account_roles = roles.clone() }
                 any = true
             }
             if changed.d.user.id == me {
@@ -300,6 +316,21 @@ priv fn read_role(wire: WireRole) -> Title {
         color: wire.color ?? 0
         position: wire.position ?? 0
     }
+}
+
+priv fn display_roles(titles: Vec<Title>, guild: str) -> Vec<Role> {
+    let roles: Vec<Role> = Vec.new()
+    for title in titles {
+        if title.id != guild {
+            roles.push(Role {
+                id: title.id.clone(), name: title.name.clone(), color: title.color, position: title.position
+            })
+        }
+    }
+    roles.sort_by(|a: Role, b: Role| -> std.Ordering {
+        if a.position != b.position { b.position.cmp(a.position) } else { compare_ids(a.id, b.id) }
+    })
+    roles
 }
 
 /// The color of the highest colored role among `roles`, falling back to `@everyone` (`default_role`), or `0` when none has a color.
@@ -391,7 +422,7 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
     let emojis: Vec<GuildEmoji> = Vec.new()
     let stickers: Vec<Sticker> = Vec.new()
     if at is Some(i) {
-        roles = list[i].roles.clone()
+        roles = list[i].account_roles.clone()
         joined = list[i].joined.clone()
         level = list[i].level
         large = list[i].large
@@ -436,7 +467,8 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         icon: icon
         available: !down
         channels: move channels
-        roles: move roles
+        account_roles: move roles
+        roles: Vec.new()
         joined: joined
         level: level
         large: large
@@ -444,6 +476,8 @@ priv fn put(mut list: Vec<Community>, guild: Guild, me: str) {
         member_roles: move member_roles
         colors: std.Map.new()
         owner: owner
+        can_view_members_page: false
+        can_view_invites: false
         timed_out: timed_out
         mfa_level: mfa_level
         emojis: move emojis
