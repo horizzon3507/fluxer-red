@@ -312,7 +312,7 @@ impl State {
 
     pub fn on_room(&mut self, attempt: Attempt, news: RoomNews, tx: &mut Tx) {
         let online = self.online();
-        if let Some(chat) = &mut self.chat
+        if let Some(chat) = &self.chat
             && chat.attempt == attempt
         {
             if let RoomNews::Typing(person) = news {
@@ -332,12 +332,13 @@ impl State {
                         .filter(|m| previous.is_none_or(|id| (m.id.len(), m.id.as_str()) > id))
                     {
                         tx.announce(
-                            crate::message::announcement(incoming),
+                            crate::message::announcement(self, incoming),
                             rune::LiveRegion::Polite,
                         );
                     }
                 }
             }
+            let chat = self.chat.as_mut().unwrap();
             if online && matches!(news, RoomNews::Page(_)) {
                 chat.fresh = true;
             }

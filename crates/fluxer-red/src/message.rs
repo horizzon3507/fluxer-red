@@ -122,6 +122,8 @@ fn row_version(
                         )
                     });
                 target.hash(&mut h);
+            } else if run.kind == RunKind::Role {
+                role_name(s, &run.target).hash(&mut h);
             } else if run.kind == RunKind::Time && run.text == "R" {
                 let formatted =
                     embeds::format_timestamp(&run.target, &run.text, Timestamp::now(), &s.zone);
@@ -802,6 +804,15 @@ fn styled_text(words: &str, mut style: Span, k: &Kit, spans: &mut Vec<Span>) {
     }
 }
 
+fn role_name<'a>(s: &'a State, id: &str) -> &'a str {
+    s.directory()
+        .into_iter()
+        .flat_map(|directory| &directory.communities)
+        .flat_map(|community| &community.roles)
+        .find(|role| role.id == id && !role.name.is_empty())
+        .map_or("cargo", |role| &role.name)
+}
+
 fn append_run_text(s: &State, message: &Message, run: &Run, words: &mut String) -> bool {
     let place = match run.kind {
         RunKind::Channel => s
@@ -811,7 +822,10 @@ fn append_run_text(s: &State, message: &Message, run: &Run, words: &mut String) 
     };
     match run.kind {
         RunKind::User => words.push_str(&format!("@{}", person(message, &run.target))),
-        RunKind::Role => words.push_str("@cargo"),
+        RunKind::Role => {
+            words.push('@');
+            words.push_str(role_name(s, &run.target));
+        }
         RunKind::Channel => match place {
             Some((community, channel)) => {
                 words.push_str(&home::channel_name(channel, community.is_some()));
@@ -1093,8 +1107,7 @@ pub fn display_name(person: &Person) -> &str {
     }
 }
 
-/// What a system message says.
-pub fn announcement(message: &Message) -> String {
+pub fn announcement(s: &State, message: &Message) -> String {
     let mut summary = String::new();
     for block in &message.blocks {
         for run in &block.runs {
@@ -1103,7 +1116,7 @@ pub fn announcement(message: &Message) -> String {
                     summary.push_str(" [spoiler] ");
                 }
             } else {
-                summary.push_str(&run.text);
+                append_run_text(s, message, run, &mut summary);
             }
         }
         summary.push(' ');
@@ -1123,9 +1136,10 @@ pub fn announcement(message: &Message) -> String {
         }
         .into();
     }
-    format!("{}: {content}", message.author.name)
+    format!("{}: {content}", display_name(&message.author))
 }
 
+/// What a system message says.
 fn system(message: &Message) -> String {
     let author = display_name(&message.author);
     let other = message
@@ -1202,6 +1216,68 @@ mod tests {
     use super::*;
     use crate::chat::Loaded;
     use jiff::civil::date;
+
+    #[test]
+    fn announcement_formats_mentions_and_timestamps_without_reading_spoilers() {
+        let mut state = State::new();
+        let spec = crate::app::spec();
+        let (_, setup) = spec
+            .scenes
+            .iter()
+            .find(|(name, _)| *name == "chat")
+            .unwrap();
+        setup(&mut state);
+        state.zone = TimeZone::UTC;
+        state.directory_mut().unwrap().communities[0]
+            .roles
+            .push(fluxer_red_net::Role {
+                id: "90".into(),
+                name: "Equipe".into(),
+                color: 0,
+                position: 0,
+                permissions: 0,
+                managed: false,
+            });
+        let mut message = crate::chat::sample("1", "Texto");
+        message.author.name = "Marina".into();
+        message.people.push(Person {
+            id: "12".into(),
+            name: "Bia".into(),
+            avatar: String::new(),
+            mention: 0,
+        });
+        let run = |kind, text: &str, target: &str| Run {
+            kind,
+            text: text.into(),
+            target: target.into(),
+            style: 0,
+        };
+        message.blocks[0].runs = vec![
+            run(RunKind::User, "", "12"),
+            run(RunKind::Plain, " em ", ""),
+            run(RunKind::Channel, "", "102"),
+            run(RunKind::Plain, " com ", ""),
+            run(RunKind::Role, "", "90"),
+            run(RunKind::Plain, " às ", ""),
+            run(RunKind::Time, "t", "3660"),
+            Run {
+                style: Run::SPOILER,
+                ..run(RunKind::User, "", "12")
+            },
+        ];
+        assert_eq!(
+            announcement(&state, &message),
+            "Marina: @Bia em # geral com @Equipe às 01:01 [spoiler]"
+        );
+        let mut missing = State::new();
+        missing.zone = TimeZone::UTC;
+        assert_eq!(
+            announcement(&missing, &message),
+            "Marina: @Bia em #canal desconhecido com @cargo às 01:01 [spoiler]"
+        );
+        message.blocks.clear();
+        assert_eq!(announcement(&state, &message), "Marina: Nova mensagem");
+    }
 
     fn chat_runtime() -> rune::Runtime<State> {
         let spec = crate::app::spec();
