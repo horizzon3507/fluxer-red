@@ -16,7 +16,8 @@ const SEARCH: &str = "Pesquisar por nome de usuário ou ID";
 const JOIN_METHOD: &str = "Método de entrada";
 const MAX_QUERY_UTF16_UNITS: usize = 100;
 const MAX_ROLE_FILTERS: usize = 10;
-const MIN_TABLE_WIDTH: f32 = 662.;
+const MIN_TABLE_WIDTH: f32 = 646.;
+const CELL_PADDING: f32 = 6.;
 const SIZES: [u32; 4] = [12, 25, 50, 100];
 const DATE_RANGES: [(&str, Option<i64>); 8] = [
     ("Todos", None),
@@ -456,7 +457,8 @@ fn toolbar(s: &State, width: f32, k: &Kit) -> El {
 
 struct Columns {
     name: f32,
-    date: f32,
+    joined: f32,
+    created: f32,
     invite: f32,
     roles: f32,
     actions: f32,
@@ -466,11 +468,12 @@ impl Columns {
     fn new(width: f32) -> Self {
         let extra = width - MIN_TABLE_WIDTH;
         Self {
-            name: 153. + extra * 0.445,
-            date: 110. + extra * 0.08,
-            invite: 141. + extra * 0.06,
-            roles: 104. + extra * 0.21,
-            actions: 44. + extra * 0.125,
+            name: 140. + extra * 0.445,
+            joined: 108. + extra * 0.08,
+            created: 116. + extra * 0.08,
+            invite: 124. + extra * 0.06,
+            roles: 118. + extra * 0.21,
+            actions: 40. + extra * 0.125,
         }
     }
 }
@@ -479,7 +482,7 @@ fn cell(width: f32, content: El) -> El {
     row()
         .w(width)
         .shrink_by(0.)
-        .px(14.)
+        .px(CELL_PADDING)
         .items_center()
         .min_w(0.)
         .clip_x()
@@ -491,13 +494,14 @@ fn header(s: &State, c: &Community, widths: &Columns, k: &Kit) -> El {
         ink(
             name,
             TextStyle {
+                size: k.ty.small.size * 0.9,
                 weight: 600.,
                 ..k.ty.small
             },
             k.c.text_faint,
         )
     };
-    let filter = |name, pick, active| {
+    let filter = |name, pick: Pick, active| {
         let color = if active {
             k.c.border_focus
         } else {
@@ -508,7 +512,12 @@ fn header(s: &State, c: &Community, widths: &Columns, k: &Kit) -> El {
             .gap(4.)
             .items_center()
             .child(label(name))
-            .child(icon(&FUNNEL, 13.).color(color).shrink_by(0.));
+            .child(
+                icon(&FUNNEL, 13.)
+                    .key(format!("{}-funnel", pick.key()))
+                    .color(color)
+                    .shrink_by(0.),
+            );
         menu_trigger(
             s,
             pick,
@@ -536,11 +545,11 @@ fn header(s: &State, c: &Community, widths: &Columns, k: &Kit) -> El {
         .border_sides([0., 0., 1., 0.], k.c.border_muted)
         .child(cell(widths.name, label("Nome")))
         .child(cell(
-            widths.date,
+            widths.joined,
             filter("Membro desde", Pick::Joined, p.joined != 0),
         ))
         .child(cell(
-            widths.date,
+            widths.created,
             filter("Entrou no Fluxer", Pick::Created, p.created != 0),
         ))
         .child(cell(
@@ -745,22 +754,23 @@ fn member_row(
         );
     }
     let tag = member_tag(member);
-    let name_cell = row()
-        .gap(8.)
-        .min_w(0.)
-        .items_center()
-        .child(avatars::member_face(
-            s,
-            profile.avatar.clone(),
-            &member.user_id,
-            32.,
-        ))
-        .child(
-            col()
-                .min_w(0.)
-                .child(name)
-                .child(ink(tag, k.ty.small, k.c.text_faint)),
-        );
+    let name_cell =
+        row()
+            .w_full()
+            .gap(8.)
+            .min_w(0.)
+            .items_center()
+            .child(avatars::member_face(
+                s,
+                profile.avatar.clone(),
+                &member.user_id,
+                32.,
+            ))
+            .child(col().min_w(0.).shrink().child(name).child(ink(
+                tag,
+                k.ty.small,
+                k.c.text_faint,
+            )));
     let mut role_cell = row().w_full().gap(4.).items_center().min_w(0.);
     let mut roles = member_roles(c, member);
     if let Some(role) = roles.next() {
@@ -782,14 +792,19 @@ fn member_row(
                 menu_trigger(
                     s,
                     Pick::RowRoles(member.user_id.clone()),
-                    pill(ink(format!("+{extra}"), k.ty.small, k.c.text_base), k)
-                        .px(6.)
-                        .radius(4.)
-                        .hover_fill(k.c.layer_03)
-                        .role("button")
-                        .label("Ver todos os cargos")
-                        .focusable(true)
-                        .focus_ring(2., 0., k.c.border_focus),
+                    pill(
+                        text(format!("+{extra}"))
+                            .font(k.ty.small)
+                            .color(k.c.text_base),
+                        k,
+                    )
+                    .px(6.)
+                    .radius(4.)
+                    .hover_fill(k.c.layer_03)
+                    .role("button")
+                    .label("Ver todos os cargos")
+                    .focusable(true)
+                    .focus_ring(2., 0., k.c.border_focus),
                     k,
                 )
                 .shrink_by(0.),
@@ -804,7 +819,9 @@ fn member_row(
     let join = if join == "—" {
         ink(join, k.ty.ui, k.c.text_muted)
     } else {
-        pill(ink(join.clone(), k.ty.small_medium, k.c.text_muted), k).label(join)
+        pill(ink(join.clone(), k.ty.small_medium, k.c.text_muted), k)
+            .max_w(widths.invite - 2. * CELL_PADDING)
+            .label(join)
     };
     let actions = row()
         .size(28., 28.)
@@ -833,7 +850,7 @@ fn member_row(
         .on_press(move |s: &mut State, _: &mut Tx| s.open_profile(profile.clone()))
         .child(cell(widths.name, name_cell))
         .child(cell(
-            widths.date,
+            widths.joined,
             ink(
                 relative_date(member.joined_at, now),
                 compact_text(k),
@@ -841,7 +858,7 @@ fn member_row(
             ),
         ))
         .child(cell(
-            widths.date,
+            widths.created,
             ink(
                 account_date(&member.user_id, now),
                 compact_text(k),
@@ -1301,6 +1318,36 @@ mod tests {
         let mut rt = Runtime::new(s, crate::app::view, size, Env::new(true, 1.));
         rt.frame(0.);
         rt
+    }
+
+    #[test]
+    fn members_table_keeps_controls_inside_their_columns_at_capture_width() {
+        let rt = scene_at((1080., 720.));
+        let rect = |key: &str| {
+            let ([x, _, width, _], _) = rt.presented(key).unwrap();
+            (x, x + width)
+        };
+        let (left, right) = rect("members-table");
+        let widths = Columns::new((right - left - 2.).max(MIN_TABLE_WIDTH));
+        let roles_end = rect("members-table-header").0
+            + widths.name
+            + widths.joined
+            + widths.created
+            + widths.invite
+            + widths.roles;
+        let (_, badge_right) = rect("member-roles-1");
+        assert!(badge_right <= roles_end - CELL_PADDING);
+        let (_, actions_right) = rect("member-actions-1");
+        assert!(right - actions_right >= 6.);
+        for (key, width) in [
+            ("members-joined", widths.joined),
+            ("members-created", widths.created),
+            ("members-invite", widths.invite),
+        ] {
+            let (filter_left, _) = rect(key);
+            let (_, funnel_right) = rect(&format!("{key}-funnel"));
+            assert!(funnel_right <= filter_left + width - CELL_PADDING * 2.);
+        }
     }
 
     #[test]
