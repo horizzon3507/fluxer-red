@@ -38,7 +38,7 @@ pub enum Step {
     Members,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Hash, Deserialize)]
 pub struct Community {
     pub id: String,
     /// Empty when the server never said it, as for one that is down since the start.
@@ -58,6 +58,22 @@ pub struct Community {
     pub emojis: Vec<ServerEmoji>,
     #[serde(default)]
     pub stickers: Vec<crate::Sticker>,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub roles: Vec<Role>,
+    #[serde(default)]
+    pub can_view_members_page: bool,
+    #[serde(default)]
+    pub can_view_invites: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+pub struct Role {
+    pub id: String,
+    pub name: String,
+    pub color: u64,
+    pub position: i64,
 }
 
 /// A custom emoji belonging to a community.

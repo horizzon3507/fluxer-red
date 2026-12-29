@@ -10,6 +10,7 @@ mod handoff;
 mod http;
 mod inbox;
 mod instance;
+mod members_search;
 mod own;
 mod profile;
 mod room;
@@ -26,7 +27,7 @@ pub use files::Attachment;
 pub use fluxer_red_core::{
     Block, BlockKind, Channel, Community, CoreError, CustomStatus, Directory, Embed, EmbedField,
     EmbedMedia, File, Focus, MemberRow, Members, Message, Notice, Own, Page, Person, Reaction,
-    Relationship, Reply, Rules, Run, RunKind, ServerEmoji, Sticker, Volume,
+    Relationship, Reply, Role, Rules, Run, RunKind, ServerEmoji, Sticker, Volume,
 };
 pub use gateway::{End, News, Pace, Watch};
 pub use gifs::{Gif, GifAction, GifPage};
@@ -34,6 +35,9 @@ pub use handoff::{Handoff, HandoffStatus};
 pub use http::NetError;
 pub use inbox::{InboxRequest, MENTION_LIMIT, MentionFilters};
 pub use instance::{Asset, Instance};
+pub use members_search::{
+    MemberSearchParams, MemberSearchResponse, MemberSupplemental, SearchableMember,
+};
 pub use own::Change;
 pub use profile::{GuildMemberProfile, MutualGuild, Profile, ProfileDetails, ProfileUser};
 pub use room::{Ask, RoomNews};

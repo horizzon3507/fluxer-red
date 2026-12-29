@@ -289,6 +289,7 @@ mod tests {
                 colors: Default::default(),
                 emojis: vec![],
                 stickers: vec![],
+                ..Community::default()
             }],
             direct: vec![],
             relationships: vec![],

@@ -4,6 +4,7 @@
 mod account;
 mod files;
 mod gateway;
+mod members_search;
 mod messages;
 
 use std::{
@@ -325,6 +326,9 @@ fn api(
                     (200, state.gateway.user_settings.clone())
                 }
                 (Method::Patch, ["users" | "guilds", ..]) => account::patch(rest, body, state),
+                (Method::Post, ["guilds", guild, "members-search"]) => {
+                    members_search::api(guild, body, &state.gateway)
+                }
                 (Method::Post, ["users", "@me", "relationships"]) => {
                     let username = body["username"].as_str().unwrap_or_default().to_lowercase();
                     let found = ["2", "3", "4"].into_iter().find_map(|id| {

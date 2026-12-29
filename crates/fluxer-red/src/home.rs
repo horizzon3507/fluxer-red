@@ -42,6 +42,7 @@ const TILE: f32 = 44.0;
 /// What is on the screen. It can name places that are gone, which count as nothing.
 pub struct Home {
     pub exploring: bool,
+    pub members_open: bool,
     /// The open community, or `None` for direct messages.
     community: Option<String>,
     /// The channel last open in each community, with direct messages under `None`.
@@ -55,6 +56,7 @@ impl Home {
     pub fn new() -> Self {
         Self {
             exploring: false,
+            members_open: false,
             stars: Default::default(),
             community: None,
             channels: HashMap::new(),
@@ -66,6 +68,7 @@ impl Home {
     /// Forgets where one account was, for the next one.
     pub fn forget(&mut self) {
         self.exploring = false;
+        self.members_open = false;
         self.community = None;
         self.stars = Default::default();
         self.channels.clear();
@@ -74,6 +77,7 @@ impl Home {
 
     pub fn go_to(&mut self, community: Option<String>) {
         self.exploring = false;
+        self.members_open = false;
         self.stars.active = false;
         self.community = community;
     }
@@ -81,6 +85,7 @@ impl Home {
     /// Opens a channel of the community on the screen, which isn't the chosen one if that is gone.
     pub fn open(&mut self, community: Option<String>, channel: String) {
         self.exploring = false;
+        self.members_open = false;
         self.stars.active = false;
         self.channels.insert(community.clone(), channel);
         self.community = community;
@@ -90,12 +95,18 @@ impl Home {
 
     pub fn explore(&mut self) {
         self.stars.active = false;
+        self.members_open = false;
         self.exploring = true;
         self.pane.end_peek();
     }
 
     pub fn toggle_list(&mut self) {
         self.pane.toggle();
+    }
+
+    pub fn open_members(&mut self) {
+        self.members_open = true;
+        self.pane.end_peek();
     }
 
     pub fn community<'a>(&self, directory: &'a Directory) -> Option<&'a Community> {
@@ -114,7 +125,7 @@ impl Home {
     }
 
     pub fn channel<'a>(&self, directory: &'a Directory) -> Option<&'a Channel> {
-        if self.exploring {
+        if self.exploring || self.members_open {
             return None;
         }
         if self.stars.active {
@@ -137,6 +148,7 @@ pub fn view(
     cx: &mut Cx<State>,
 ) -> El {
     let community = s.home.community(directory);
+    let members_open = s.home.members_open && community.is_some_and(|c| c.can_view_members_page);
     let channel = s.home.channel(directory);
     let exploring = s.home.exploring;
     let starred = s.home.stars.active;
@@ -152,10 +164,14 @@ pub fn view(
     // SplitView sizes its toolbar around a 28 pt control. Grow the chrome
     // to 36 pt without rescaling the contents of the panes.
     let chrome = k.with_text_scale(k.text_scale() + 8. / 28.);
-    let title = channel.map_or_else(
-        || place_name(community).to_owned(),
-        |c| channel_name(c, community.is_some()),
-    );
+    let title = if members_open {
+        "Membros".to_owned()
+    } else {
+        channel.map_or_else(
+            || place_name(community).to_owned(),
+            |c| channel_name(c, community.is_some()),
+        )
+    };
     let side = col()
         .w_full()
         .h_full()
@@ -189,8 +205,7 @@ pub fn view(
                                 community,
                                 channel,
                                 online,
-                                listed,
-                                narrow,
+                                members_open,
                                 k,
                                 rune_kit::shell::toolbar_height(&chrome),
                             )
@@ -199,7 +214,9 @@ pub fn view(
         )
         .child(account_bar(s, account, community, online, k));
     let mut heading = row().items_center().gap(8.).min_w(0.);
-    if let (Some(_), Some(ch)) = (community, channel) {
+    if members_open {
+        heading = heading.child(rune::icon(&glyphs::USERS, 22.).color(k.c.text_muted));
+    } else if let (Some(_), Some(ch)) = (community, channel) {
         heading = heading.child(rune::icon(channel_icon(ch.kind), 22.).color(k.c.text_muted));
     }
     heading = heading.child(
@@ -245,10 +262,10 @@ pub fn view(
     if listed && !friends_open {
         trailing.push(people::button(s, narrow, k));
     }
-    if s.chat.is_some() && !friends_open {
+    if s.chat.is_some() && !friends_open && !members_open {
         trailing.push(crate::search::button(s, width > 620., k));
     }
-    if !welcome && !friends_open {
+    if !welcome && !friends_open && !members_open {
         trailing.push(crate::favorites::button(s, k));
     }
     if !trailing.is_empty() {
@@ -259,7 +276,15 @@ pub fn view(
                 .children(trailing),
         );
     }
-    let page = if exploring {
+    let page = if let Some(community) = community.filter(|_| members_open) {
+        crate::members_page::view(
+            s,
+            community,
+            if width < PAGE_MIN { window } else { width },
+            k,
+            cx,
+        )
+    } else if exploring {
         let overlay = !sidebar.is_open() || width < PAGE_MIN;
         let inset = if overlay {
             cx.titlebar_inset() + 52.
@@ -298,7 +323,8 @@ pub fn view(
     if !friends_open && !welcome && !exploring {
         split = split.toolbar(toolbar);
     }
-    if listed && !friends_open && !exploring && !s.people_cover() && !s.search.open {
+    if listed && !members_open && !friends_open && !exploring && !s.people_cover() && !s.search.open
+    {
         split = split.inspector(
             &members,
             |s: &mut State| &mut s.people.pane,
@@ -646,8 +672,7 @@ fn channels(
     community: Option<&Community>,
     open: Option<&Channel>,
     online: bool,
-    listed: bool,
-    narrow: bool,
+    members_open: bool,
     k: &Kit,
     header_height: f32,
 ) -> El {
@@ -658,12 +683,11 @@ fn channels(
     s.prefs.now.hash(&mut h);
     k.dark.hash(&mut h);
     community
-        .map(|c| (&c.id, &c.name, c.available))
+        .map(|c| (&c.id, &c.name, c.available, c.can_view_members_page))
         .hash(&mut h);
     open.map(|c| c.id.as_str()).hash(&mut h);
     friends_open.hash(&mut h);
-    listed.hash(&mut h);
-    narrow.hash(&mut h);
+    members_open.hash(&mut h);
     s.home.collapsed.hash(&mut h);
     incoming.hash(&mut h);
     if community.is_none() {
@@ -749,7 +773,7 @@ fn channels(
                             .key("community-settings")
                     }))
             });
-        if community.is_some() && listed {
+        if community.is_some_and(|c| c.can_view_members_page) {
             side = side.child(
                 col()
                     .key("community-members-wrap")
@@ -760,16 +784,14 @@ fn channels(
                     .border_sides([0., 0., 1., 0.], k.c.border_muted)
                     .child(
                         SidebarRow::new("Membros")
+                            .selected(members_open)
                             .avatar(rune::icon(&glyphs::USERS, 18.).color(k.c.text_faint))
                             .height(k.text_size(34.))
                             .title_style(rune::TextStyle {
                                 weight: 500.,
                                 ..k.ty.body
                             })
-                            .on_select(move |s: &mut State, tx: &mut Tx| {
-                                s.home.pane.end_peek();
-                                s.toggle_people(narrow, tx);
-                            })
+                            .on_select(State::open_members_page)
                             .build(&channel_kit)
                             .key("community-members")
                             .no_focus_follows(),

@@ -375,7 +375,7 @@ pub fn take_message(mut reads: Reads, directory: Directory, frame: str) -> Optio
         if find_channel(community.channels, message.channel_id) is Some(at) {
             guild = community.id.clone()
             parent = community.channels[at].parent.clone()
-            roles = community.roles.clone()
+            roles = community.account_roles.clone()
             usual = community.level
         }
     }

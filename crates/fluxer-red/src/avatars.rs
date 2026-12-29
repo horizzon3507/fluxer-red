@@ -207,6 +207,9 @@ impl State {
         if self.home.exploring {
             self.discovery.assets().for_each(&mut push);
         }
+        if self.home.members_open {
+            crate::members_page::assets(self).for_each(&mut push);
+        }
         let open_community = self.directory().and_then(|d| self.home.community(d));
         if let Some(community) = open_community
             && let Some(asset) = community_asset(community)
@@ -561,6 +564,7 @@ mod tests {
                 colors: Default::default(),
                 emojis: vec![],
                 stickers: vec![],
+                ..Community::default()
             })
             .collect();
         s.session = Session::SignedIn {
@@ -602,6 +606,7 @@ mod tests {
                 .collect(),
             emojis: vec![],
             stickers: vec![],
+            ..Community::default()
         };
         let mut new = old.clone();
         new.colors.remove("2");
@@ -652,6 +657,7 @@ mod tests {
                     colors: Default::default(),
                     emojis: vec![],
                     stickers: vec![],
+                    ..Community::default()
                 }],
                 direct: vec![],
                 relationships: vec![],
@@ -713,6 +719,7 @@ mod tests {
                         colors: Default::default(),
                         emojis: vec![],
                         stickers: vec![],
+                        ..Community::default()
                     },
                     Community {
                         id: "20".into(),
@@ -723,6 +730,7 @@ mod tests {
                         colors: Default::default(),
                         emojis: vec![],
                         stickers: vec![],
+                        ..Community::default()
                     },
                 ],
                 direct: vec![fluxer_red_net::Channel {
