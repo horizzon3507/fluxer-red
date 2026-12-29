@@ -53,7 +53,7 @@ impl Instance {
         tell: &mut dyn FnMut(RoomNews),
     ) -> Result<(), CoreError> {
         let mut reader = Reader {
-            instance: self,
+            instance: self.clone(),
             token,
             channel,
             asks,
@@ -120,7 +120,7 @@ fn bad(error: CoreError) -> Result<NetError, CoreError> {
 }
 
 struct Reader<'a> {
-    instance: &'a Instance,
+    instance: Instance,
     token: &'a Secret,
     channel: &'a str,
     asks: &'a Receiver<Ask>,
@@ -154,6 +154,13 @@ impl Reader<'_> {
                 _ => Duration::ZERO,
             };
             if wait.is_zero() {
+                if answer.is_err()
+                    && let Ok(now) = self.instance.rediscover()
+                    && now.api != self.instance.api
+                {
+                    self.instance = now;
+                    continue;
+                }
                 let closed = loop {
                     match self.asks.try_recv() {
                         Ok(ask) => self.waiting.push(ask),
