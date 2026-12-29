@@ -44,6 +44,13 @@ test "an address can end in any letter" {
     assert sketch("__https://a.b/x__ ||https://a.b||") == "text0[https://a.b/x/4:link>https://a.b/x  /0 https://a.b/16:link>https://a.b ]"
 }
 
+test "shortcode tokens are only emitted in message text" {
+    assert sketch(":face_with_peeking_eye:") == "text0[:face_with_peeking_eye:/0:shortcode> ]"
+    assert sketch("\\:face_with_peeking_eye:") == "text0[:face_with_peeking_eye:/0 ]"
+    assert sketch("`:face_with_peeking_eye:`") == "text0[:face_with_peeking_eye:/32 ]"
+    assert sketch("[:face_with_peeking_eye:](https://a.b)") == "text0[:face_with_peeking_eye:/0:link>https://a.b ]"
+}
+
 test "blocks take whole lines" {
     assert sketch("# T\na\nb\n> q\n> r\n- i\n  2. j") == "heading1[T/0 ]text0[a\nb/0 ]quote0[q\nr/0 ]item0[i/0 ]item12.[j/0 ]"
     assert sketch("a\n```rust\nlet *x*;\n```\nb") == "text0[a/0 ]code0[let *x*;/32 ]text0[b/0 ]"

@@ -570,6 +570,16 @@ pub fn spec() -> AppSpec<State> {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
             }),
+            ("chat-emoji-shortcode", |s| {
+                in_channel(s);
+                let shortcode = ":face_with_peeking_eye:";
+                let mut message = chat::sample("1", shortcode);
+                message.blocks[0].runs[0] = serde_json::from_value(serde_json::json!({
+                    "text": shortcode, "style": 0, "kind": "shortcode", "target": "",
+                }))
+                .unwrap();
+                s.chat = Some(sample_chat(vec![message]));
+            }),
             ("chat-files", |s| {
                 in_channel(s);
                 let message = pictures::sample(s);

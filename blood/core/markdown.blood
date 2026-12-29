@@ -352,6 +352,7 @@ priv fn read_special(source: str, at: u64, to: u64) -> Option<Special> {
     let c = source.byte(at)
     if c == '<' { return read_angle(source, at, to) }
     if c == '[' { return read_link(source, at, to) }
+    if c == ':' { return read_shortcode(source, at, to) }
     if c == '@' {
         for name in ["@everyone", "@here"] {
             if has_at(source, name, at, to) { return special("everyone", move name.clone(), "", at + name.len()) }
@@ -361,6 +362,20 @@ priv fn read_special(source: str, at: u64, to: u64) -> Option<Special> {
     if c == 'h' && (at == 0 || source.byte(at - 1) == '_' || !is_name(source.byte(at - 1))) {
         let end = address_end(source, at, to)
         if end > at { return special("link", move source[at..end].clone(), move source[at..end].clone(), end) }
+    }
+    .None
+}
+
+priv fn read_shortcode(source: str, at: u64, to: u64) -> Option<Special> {
+    let end = at + 1
+    while end < to {
+        let c = source.byte(end)
+        if c == ':' && end > at + 1 {
+            if end == at + 2 && is_digit(source.byte(at + 1)) { return .None }
+            return special("shortcode", move source[at..end + 1].clone(), "", end + 1)
+        }
+        if !is_name(c) && c != '+' && c != '-' { break }
+        end += 1
     }
     .None
 }

@@ -1,6 +1,8 @@
 //! The messages of one channel. `blood/core/room.blood` has the rules; this owns its handle.
 
-use serde::Deserialize;
+use std::{collections::HashMap, sync::LazyLock};
+
+use serde::{Deserialize, Deserializer, de::IntoDeserializer};
 
 use crate::{CoreError, Person, ffi, whole};
 
@@ -167,7 +169,7 @@ pub enum BlockKind {
 }
 
 /// Text that is drawn the same way from end to end.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Run {
     /// Empty for a mention of a person, a role or a channel.
     pub text: String,
@@ -176,6 +178,57 @@ pub struct Run {
     pub kind: RunKind,
     /// The address of a link, or the ID of what the others name.
     pub target: String,
+}
+
+static EMOJI_SHORTCODES: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
+    include_str!("../../fluxer-red/assets/emoji.tsv")
+        .lines()
+        .flat_map(|line| {
+            let mut fields = line.split('\t').skip(2);
+            let glyph = fields.next().unwrap();
+            fields
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .filter(|alias| alias.starts_with(':') && alias.ends_with(':'))
+                .map(move |alias| (alias, glyph))
+        })
+        .collect()
+});
+
+impl<'de> Deserialize<'de> for Run {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct WireRun {
+            text: String,
+            style: u64,
+            kind: String,
+            target: String,
+        }
+
+        let WireRun {
+            mut text,
+            style,
+            kind,
+            target,
+        } = WireRun::deserialize(deserializer)?;
+        let kind = if kind == "shortcode" {
+            if let Some(&glyph) = EMOJI_SHORTCODES.get(text.as_str()) {
+                text = glyph.to_owned();
+                RunKind::Emoji
+            } else {
+                RunKind::Plain
+            }
+        } else {
+            RunKind::deserialize(kind.as_str().into_deserializer())?
+        };
+        Ok(Self {
+            text,
+            style,
+            kind,
+            target,
+        })
+    }
 }
 
 impl Run {
@@ -282,6 +335,92 @@ mod tests {
                 .iter()
                 .any(|r| r.kind == RunKind::Time && r.text == "R" && r.target == "1735135200")
         );
+    }
+
+    #[test]
+    fn known_shortcodes_use_standard_emoji_runs_and_keep_the_source() {
+        let mut room = Room::new("7", "1").unwrap();
+        let source = "Oi **:face_with_peeking_eye:** :+1::piñata: <:custom:9>";
+        room.put_newest(&format!("[{}]", message(1, source)), 50)
+            .unwrap();
+        let page = room.read().unwrap();
+        let message = &page.messages[0];
+        assert_eq!(message.source, source);
+        let emojis: Vec<_> = message.blocks[0]
+            .runs
+            .iter()
+            .filter(|run| run.kind == RunKind::Emoji)
+            .map(|run| (run.text.as_str(), run.style, run.target.as_str()))
+            .collect();
+        assert_eq!(
+            emojis,
+            [
+                ("🫣", Run::STRONG, ""),
+                ("👍", 0, ""),
+                ("🪅", 0, ""),
+                (":custom:", 0, "9"),
+            ]
+        );
+    }
+
+    #[test]
+    fn shortcodes_stay_literal_when_unknown_escaped_or_in_code_and_links() {
+        let mut room = Room::new("7", "1").unwrap();
+        let cases = [
+            ("", "", None),
+            (
+                ":not_a_real_emoji:",
+                ":not_a_real_emoji:",
+                Some((RunKind::Plain, 0)),
+            ),
+            (
+                r"\:face_with_peeking_eye:",
+                ":face_with_peeking_eye:",
+                Some((RunKind::Plain, 0)),
+            ),
+            (
+                "`:face_with_peeking_eye:`",
+                ":face_with_peeking_eye:",
+                Some((RunKind::Plain, Run::CODE)),
+            ),
+            (
+                "```\n:face_with_peeking_eye:\n```",
+                ":face_with_peeking_eye:",
+                Some((RunKind::Plain, Run::CODE)),
+            ),
+            (
+                "https://example.org/:face_with_peeking_eye:/x",
+                "https://example.org/:face_with_peeking_eye:/x",
+                Some((RunKind::Link, 0)),
+            ),
+            (
+                "[:face_with_peeking_eye:](https://example.org/:face_with_peeking_eye:)",
+                ":face_with_peeking_eye:",
+                Some((RunKind::Link, 0)),
+            ),
+        ];
+        for (source, displayed, expected) in cases {
+            room.put_newest(&format!("[{}]", message(1, source)), 50)
+                .unwrap();
+            let page = room.read().unwrap();
+            let message = &page.messages[0];
+            assert_eq!(message.source, source);
+            let runs: Vec<_> = message
+                .blocks
+                .iter()
+                .flat_map(|block| &block.runs)
+                .collect();
+            if let Some((kind, style)) = expected {
+                assert_eq!(runs.len(), 1, "{source}");
+                assert_eq!(
+                    (runs[0].kind, runs[0].style, runs[0].text.as_str()),
+                    (kind, style, displayed),
+                    "{source}"
+                );
+            } else {
+                assert!(runs.is_empty());
+            }
+        }
     }
 
     #[test]
