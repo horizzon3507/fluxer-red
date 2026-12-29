@@ -8,7 +8,7 @@ use rune::{
 use rune_kit::{Kit, Placement, Popover, TextArea};
 
 use super::{Draft, FIELD, Outgoing, Session, State, Timestamp};
-use crate::glyphs;
+use crate::{embeds::Playback, glyphs};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -513,7 +513,7 @@ fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
                 tile = preview(tile, asset);
             }
             if let Some(img) = img {
-                tile = tile.pixels_fit(img.pixels(), SurfaceFit::Fill);
+                tile = Playback::gif(s, true).draw(tile, img, SurfaceFit::Fill);
             }
             let mut caption = row().w_full().h_full().center().gap(4.).radius(6.);
             let mut color = k.c.text_base;
@@ -563,10 +563,7 @@ fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
 
 fn sticker_image(s: &State, v: &Sticker, size: f32, k: &Kit) -> El {
     match s.avatars.get(&sticker_asset(v)) {
-        Some(img) => el()
-            .w(size)
-            .h(size)
-            .pixels_fit(img.pixels(), SurfaceFit::Fit),
+        Some(img) => Playback::sticker(s).draw(el().w(size).h(size), img, SurfaceFit::Fit),
         None => text(v.name.clone())
             .font(k.ty.small)
             .color(k.c.text_muted)

@@ -25,6 +25,7 @@ fn channel(id: &str, last: &str, seen: &str) -> Channel {
         can_write: true,
         can_mention_everyone: false,
         can_delete: false,
+        can_manage_messages: false,
         can_pin: false,
     }
 }

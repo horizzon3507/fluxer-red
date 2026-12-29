@@ -119,13 +119,18 @@ impl State {
         let mut wants: Vec<(String, String, u32)> = Vec::new();
         for m in window.iter().filter(|message| message::is_normal(message)) {
             for file in &m.files {
-                if is_picture(file) && (!file.covered || is_revealed(self, m)) {
+                if self.prefs.now.inline_attachment_media
+                    && is_picture(file)
+                    && (!file.covered || is_revealed(self, m))
+                {
                     let width = (size(file)[0] * SHARPNESS).min(file.width as f32).ceil() as u32;
                     wants.push((file.id.clone(), file.url.clone(), width));
                 }
             }
             for embed in &m.embeds {
-                embed_wants(embed, &mut wants);
+                if crate::embeds::visible(self, embed) {
+                    embed_wants(embed, &mut wants);
+                }
             }
         }
         let mut near_ids: Vec<String> = wants.iter().map(|(id, _, _)| id.clone()).collect();
@@ -349,11 +354,14 @@ pub fn overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
 
     let stage_h = (cx.window_height() - 180.0).clamp(120.0, 420.0);
     let stage = if let Some(img) = image {
-        el().w_full()
-            .h(stage_h)
-            .radius(k.radius.md)
-            .fill(k.c.bg_deep)
-            .pixels_fit(img.pixels(), SurfaceFit::Fit)
+        crate::embeds::Playback::gif(s, false).draw(
+            el().w_full()
+                .h(stage_h)
+                .radius(k.radius.md)
+                .fill(k.c.bg_deep),
+            img,
+            SurfaceFit::Fit,
+        )
     } else {
         col().w_full().h(stage_h.min(320.0)).center().child(
             text("Carregando imagem…")
@@ -418,7 +426,7 @@ fn size(file: &File) -> [f32; 2] {
 pub fn view(s: &State, message: &Message, file: &File, k: &Kit) -> El {
     let shown = if file.covered && !is_revealed(s, message) {
         covered(message, file, k)
-    } else if !is_picture(file) {
+    } else if !s.prefs.now.inline_attachment_media || !is_picture(file) {
         other(file, k)
     } else {
         picture(s, file, k)

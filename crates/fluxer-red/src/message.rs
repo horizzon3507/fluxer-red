@@ -80,6 +80,7 @@ fn row_version(
 ) -> u64 {
     let mut h = DefaultHasher::new();
     s.prefs.now.hash(&mut h);
+    s.allow_unfocused_interaction().hash(&mut h);
     message.hash(&mut h);
     goes_on.hash(&mut h);
     day_label.hash(&mut h);
@@ -258,7 +259,9 @@ fn build(
         words = words.child(pictures::view(s, message, file, k));
     }
     for (i, embed) in message.embeds.iter().enumerate() {
-        words = words.child(embeds::embed_view(s, embed, i, k));
+        if embeds::visible(s, embed) {
+            words = words.child(embeds::embed_view(s, embed, i, k));
+        }
     }
     if !message.stickers.is_empty() {
         let mut shelf = row().gap(8.0).items_end();
@@ -277,7 +280,9 @@ fn build(
             k,
         ));
     }
-    words = words.children(compose::reactions(s, message, k));
+    if s.prefs.now.render_reactions {
+        words = words.children(compose::reactions(s, message, k));
+    }
     if message.edited {
         words = words.child(
             text("editada")
@@ -506,6 +511,13 @@ impl State {
 pub fn is_revealed(s: &State, message: &Message) -> bool {
     let chat = s.chat.as_ref();
     chat.is_some_and(|chat| chat.revealed.contains(&message.id))
+        || match s.prefs.now.render_spoilers {
+            crate::prefs::SpoilerMode::OnClick => false,
+            crate::prefs::SpoilerMode::Moderator => {
+                s.open_channel().is_some_and(|c| c.can_manage_messages)
+            }
+            crate::prefs::SpoilerMode::Always => true,
+        }
 }
 
 /// What a press on part of a message does. It goes through the text as a string.
@@ -970,16 +982,19 @@ fn render_runs(
                 });
             }
             RunKind::User | RunKind::Role | RunKind::Everyone | RunKind::Channel => {
-                let accent = if k.dark {
-                    rune::Color::srgb(0x6ccff9)
-                } else {
-                    rune::Color::srgb(0x099ddc)
-                };
+                let accent = k.c.text_accent;
                 style = style.color(accent).weight(600.0).bg(accent.alpha(0.20), 3.);
                 if can_open {
                     links.push(Link::new(range, Press::GoTo(&run.target).write()));
                 }
             }
+        }
+        if s.prefs.now.always_underline_links && run.kind == RunKind::Link {
+            style.underline = Some(k.c.text_accent);
+        }
+        if s.prefs.now.dim_strikethrough && run.is(Run::STRIKE) {
+            let color = style.color.unwrap_or(k.c.text_base);
+            style = style.color(color.alpha(0.55));
         }
         if matches!(run.kind, RunKind::Plain | RunKind::Emoji) && !run.is(Run::CODE) {
             styled_text(&run.text, style, k, &mut spans);
@@ -1041,6 +1056,38 @@ pub fn display_name(person: &Person) -> &str {
 }
 
 /// What a system message says.
+pub fn announcement(message: &Message) -> String {
+    let mut summary = String::new();
+    for block in &message.blocks {
+        for run in &block.runs {
+            if run.is(Run::SPOILER) {
+                if !summary.ends_with(" [spoiler] ") {
+                    summary.push_str(" [spoiler] ");
+                }
+            } else {
+                summary.push_str(&run.text);
+            }
+        }
+        summary.push(' ');
+    }
+    let mut chars = summary.trim().chars();
+    let mut content: String = chars.by_ref().take(160).collect();
+    if chars.next().is_some() {
+        content.push('…');
+    }
+    if content.is_empty() {
+        content = if !message.stickers.is_empty() {
+            "Figurinha"
+        } else if !message.files.is_empty() {
+            "Anexo"
+        } else {
+            "Nova mensagem"
+        }
+        .into();
+    }
+    format!("{}: {content}", message.author.name)
+}
+
 fn system(message: &Message) -> String {
     let author = display_name(&message.author);
     let other = message

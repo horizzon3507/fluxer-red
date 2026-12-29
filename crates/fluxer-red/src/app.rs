@@ -322,6 +322,19 @@ impl State {
                 && old.messages.last().is_none_or(|m| m.id != last.id)
             {
                 self.desk.typing.sent(&last.author.id);
+                if online && chat.fresh && self.prefs.now.announce_new_messages {
+                    let previous = old.messages.last().map(|m| (m.id.len(), m.id.as_str()));
+                    for incoming in new
+                        .messages
+                        .iter()
+                        .filter(|m| previous.is_none_or(|id| (m.id.len(), m.id.as_str()) > id))
+                    {
+                        tx.announce(
+                            crate::message::announcement(incoming),
+                            rune::LiveRegion::Polite,
+                        );
+                    }
+                }
             }
             if online && matches!(news, RoomNews::Page(_)) {
                 chat.fresh = true;
@@ -401,6 +414,12 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
     cx.press_on_return();
     let prefs = s.prefs.now;
     cx.zoom(s.zoom_factor());
+    if !prefs.sync_reduced_motion {
+        cx.reduced_motion(prefs.reduced_motion);
+    }
+    if !s.allow_unfocused_interaction() {
+        cx.time_scale(0.);
+    }
     if let Session::SignedIn { account, link, .. } = &s.session
         && let Link::Live(directory) | Link::Lost(directory) = link
     {
@@ -408,6 +427,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
             prefs.theme.is_dark(cx.system_dark()),
             prefs.font.scale(),
             prefs.system_font,
+            s.saturation(),
         )
         .with_touch_controls(cx.touch_controls());
         let online = matches!(link, Link::Live(_));
@@ -432,6 +452,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         prefs.theme.is_dark(true),
         prefs.font.scale(),
         prefs.system_font,
+        s.saturation(),
     );
     login::view(s, &k, cx.window_width(), cx.window_height())
 }
@@ -808,6 +829,16 @@ pub fn spec() -> AppSpec<State> {
                 s.on_own(settings::profile::sample());
                 s.settings.open = Some(Tab::Notices);
             }),
+            ("settings-chat", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                s.settings.open = Some(Tab::Chat);
+            }),
+            ("settings-a11y", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                s.settings.open = Some(Tab::Accessibility);
+            }),
             ("settings-profile", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
@@ -976,6 +1007,7 @@ fn directory() -> Directory {
         can_write: true,
         can_mention_everyone: false,
         can_delete: false,
+        can_manage_messages: false,
         can_pin: false,
     };
     let direct = |id: &str, kind, people: &[(&str, &str, &str)]| Channel {

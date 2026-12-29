@@ -582,7 +582,7 @@ fn tile(
             .px(5.0)
             .center()
             .radius(9.0)
-            .fill(crate::theme::badge_red())
+            .fill(crate::theme::badge_red(k))
             .child(text(count(mentions)).font(k.ty.ui_medium).color(k.c.white))
     } else {
         return tile;

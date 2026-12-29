@@ -2,6 +2,7 @@
 
 mod attach;
 mod emoji;
+mod emoticons;
 pub mod expressions;
 mod reactions;
 mod sending;
@@ -344,6 +345,7 @@ impl State {
             return;
         };
         let can_write = self.can_write();
+        let convert_emoticons = self.prefs.now.convert_emoticons;
         let Some(compose) = self.compose() else {
             return;
         };
@@ -395,6 +397,11 @@ impl State {
         if !can_write {
             return;
         }
+        let words = if convert_emoticons {
+            emoticons::convert(&words)
+        } else {
+            words
+        };
         compose.text.clear();
         compose.trouble = None;
         compose.previews.clear();
@@ -848,7 +855,18 @@ pub fn view(s: &State, chat: &Chat, name: &str, k: &Kit) -> Option<El> {
                     .py(8.)
                     .radius(10.)
                     .fill(k.c.layer_01)
-                    .border(1., k.c.border_muted)
+                    .border(
+                        if s.prefs.now.chat_focus_ring && compose.text.focused {
+                            2.
+                        } else {
+                            1.
+                        },
+                        if s.prefs.now.chat_focus_ring && compose.text.focused {
+                            k.c.border_focus
+                        } else {
+                            k.c.border_muted
+                        },
+                    )
                     .gap(4.0)
                     .items_center()
                     .children(clip)

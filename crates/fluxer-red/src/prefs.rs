@@ -74,6 +74,24 @@ impl Density {
     pub const ALL: [Self; 2] = [Self::Cozy, Self::Compact];
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpoilerMode {
+    #[default]
+    OnClick,
+    Moderator,
+    Always,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StickerAnimation {
+    #[default]
+    Always,
+    Interact,
+    Never,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -104,6 +122,26 @@ pub struct Prefs {
     pub zoom: u16,
     /// Whether the interface uses the operating system's font instead of Fluxer Sans.
     pub system_font: bool,
+    pub inline_embed_media: bool,
+    pub inline_attachment_media: bool,
+    pub render_embeds: bool,
+    pub render_reactions: bool,
+    #[serde(deserialize_with = "known")]
+    pub render_spoilers: SpoilerMode,
+    pub convert_emoticons: bool,
+    #[serde(deserialize_with = "saturation")]
+    pub saturation: u8,
+    pub always_underline_links: bool,
+    pub dim_strikethrough: bool,
+    pub announce_new_messages: bool,
+    pub chat_focus_ring: bool,
+    pub gif_auto_play: bool,
+    pub gif_picker_auto_play: bool,
+    #[serde(deserialize_with = "known")]
+    pub sticker_animation: StickerAnimation,
+    pub sync_reduced_motion: bool,
+    pub reduced_motion: bool,
+    pub keep_interaction_unfocused: bool,
 }
 
 impl Prefs {
@@ -120,6 +158,7 @@ impl Prefs {
     }
 
     fn normalize(&mut self) {
+        self.saturation = self.saturation.min(100);
         self.zoom = self.zoom.clamp(Self::ZOOM_MIN, Self::ZOOM_MAX);
         for value in [
             &mut self.group_spacing_cozy,
@@ -150,6 +189,23 @@ impl Default for Prefs {
             show_compact_avatars: false,
             zoom: 100,
             system_font: false,
+            inline_embed_media: true,
+            inline_attachment_media: true,
+            render_embeds: true,
+            render_reactions: true,
+            render_spoilers: SpoilerMode::OnClick,
+            convert_emoticons: true,
+            saturation: 100,
+            always_underline_links: false,
+            dim_strikethrough: true,
+            announce_new_messages: false,
+            chat_focus_ring: false,
+            gif_auto_play: true,
+            gif_picker_auto_play: true,
+            sticker_animation: StickerAnimation::Always,
+            sync_reduced_motion: true,
+            reduced_motion: false,
+            keep_interaction_unfocused: false,
         }
     }
 }
@@ -161,6 +217,11 @@ where
 {
     let value = serde_json::Value::deserialize(from)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+fn saturation<'de, D: serde::Deserializer<'de>>(from: D) -> Result<u8, D::Error> {
+    let value = serde_json::Value::deserialize(from)?;
+    Ok(value.as_f64().map_or(100, |v| v.clamp(0., 100.) as u8))
 }
 
 /// The preferences and the file they are in. Tests and headless runs have no file.
@@ -211,6 +272,7 @@ impl Store {
     pub fn change(&mut self, change: impl FnOnce(&mut Prefs)) {
         let old = self.now;
         change(&mut self.now);
+        self.now.saturation = self.now.saturation.min(100);
         if self.now == old && !self.unsaved {
             return;
         }
@@ -302,6 +364,57 @@ mod tests {
         assert_eq!(Store::at(&dir).now, expected);
         fs::write(&file, "{").unwrap();
         assert_eq!(Store::at(&dir).now, Prefs::default());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn chat_and_accessibility_preferences_survive_reopening() {
+        let dir = temporary("prefs-chat-a11y");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        fs::write(&file, "{}").unwrap();
+        let mut store = Store::at(&dir);
+        let p = store.now;
+        assert!(p.inline_embed_media && p.inline_attachment_media);
+        assert!(p.render_embeds && p.render_reactions && p.convert_emoticons);
+        assert_eq!(p.render_spoilers, SpoilerMode::OnClick);
+        assert_eq!(p.saturation, 100);
+        assert!(!p.always_underline_links && p.dim_strikethrough);
+        assert!(!p.announce_new_messages && !p.chat_focus_ring);
+        assert!(p.gif_auto_play && p.gif_picker_auto_play);
+        assert_eq!(p.sticker_animation, StickerAnimation::Always);
+        assert!(p.sync_reduced_motion && !p.reduced_motion && !p.keep_interaction_unfocused);
+
+        store.change(|p| {
+            p.inline_embed_media = false;
+            p.inline_attachment_media = false;
+            p.render_embeds = false;
+            p.render_reactions = false;
+            p.render_spoilers = SpoilerMode::Moderator;
+            p.convert_emoticons = false;
+            p.saturation = 37;
+            p.always_underline_links = true;
+            p.dim_strikethrough = false;
+            p.announce_new_messages = true;
+            p.chat_focus_ring = true;
+            p.gif_auto_play = false;
+            p.gif_picker_auto_play = false;
+            p.sticker_animation = StickerAnimation::Interact;
+            p.sync_reduced_motion = false;
+            p.reduced_motion = true;
+            p.keep_interaction_unfocused = true;
+        });
+        assert!(!store.unsaved);
+        assert_eq!(Store::at(&dir).now, store.now);
+
+        for (raw, expected) in [("-12", 0), ("300", 100), ("\"bad\"", 100)] {
+            fs::write(&file, format!(r#"{{"saturation":{raw},"chat_focus_ring":true,"render_spoilers":"new","sticker_animation":"new"}}"#)).unwrap();
+            let p = Store::at(&dir).now;
+            assert_eq!(p.saturation, expected);
+            assert!(p.chat_focus_ring);
+            assert_eq!(p.render_spoilers, SpoilerMode::OnClick);
+            assert_eq!(p.sticker_animation, StickerAnimation::Always);
+        }
         fs::remove_dir_all(dir).unwrap();
     }
 

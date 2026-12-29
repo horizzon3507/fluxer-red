@@ -1,5 +1,6 @@
 //! The settings window.
 
+mod chat_accessibility;
 pub mod loudness;
 pub mod profile;
 
@@ -26,15 +27,19 @@ pub enum Tab {
     Profile,
     Community,
     Themes,
+    Chat,
+    Accessibility,
 }
 
 impl Tab {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 7] = [
         Self::Look,
         Self::Notices,
         Self::Profile,
         Self::Community,
         Self::Themes,
+        Self::Chat,
+        Self::Accessibility,
     ];
 
     fn glyph(self) -> &'static Icon {
@@ -44,6 +49,8 @@ impl Tab {
             Self::Notices => &crate::glyphs::BELL,
             Self::Profile => &USER,
             Self::Community => &crate::glyphs::USERS,
+            Self::Chat => &crate::glyphs::CHAT_CIRCLE,
+            Self::Accessibility => &ACCESSIBILITY,
         }
     }
 
@@ -54,6 +61,8 @@ impl Tab {
             Self::Notices => "Notificações",
             Self::Profile => "Perfil",
             Self::Community => "Comunidade",
+            Self::Chat => "Chat",
+            Self::Accessibility => "Acessibilidade",
         }
     }
 }
@@ -66,6 +75,7 @@ pub struct Settings {
     pub(crate) form: profile::Form,
     zoom: Option<u16>,
     group_spacing: Option<u8>,
+    saturation: Option<u8>,
 }
 
 impl State {
@@ -79,6 +89,7 @@ impl State {
     }
 
     pub fn open_tab(&mut self, tab: Tab) {
+        self.settings.saturation = None;
         self.settings.open = Some(tab);
         if tab == Tab::Community {
             self.default_place();
@@ -86,6 +97,7 @@ impl State {
     }
 
     pub fn dismiss_settings(&mut self) {
+        self.settings.saturation = None;
         self.settings.open = None;
         self.settings.search = TextEdit::default();
     }
@@ -105,7 +117,16 @@ impl State {
     }
 
     pub fn change_prefs(&mut self, change: impl FnOnce(&mut Prefs), tx: &mut Tx) {
+        let before = self.prefs.now;
         self.prefs.change(change);
+        let after = self.prefs.now;
+        if before.inline_embed_media != after.inline_embed_media
+            || before.inline_attachment_media != after.inline_attachment_media
+            || before.render_embeds != after.render_embeds
+            || before.render_spoilers != after.render_spoilers
+        {
+            self.show_pictures();
+        }
         tx.set_color_scheme(self.prefs.now.theme.scheme());
         if !self.prefs.now.notify {
             self.alerts.clear_notices();
@@ -125,6 +146,12 @@ impl State {
             return value;
         }
         self.prefs.now.group_spacing(density)
+    }
+
+    pub fn saturation(&self) -> u8 {
+        self.settings
+            .saturation
+            .unwrap_or(self.prefs.now.saturation)
     }
 }
 
@@ -178,6 +205,8 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
             .child(heading("Tema base", k))
             .child(themes(s.prefs.now.theme, k)),
         Tab::Notices => notices(s, k),
+        Tab::Chat => chat_accessibility::chat(s, k),
+        Tab::Accessibility => chat_accessibility::accessibility(s, k, cx.system_reduced_motion()),
         Tab::Profile => profile::page(s, k, cx.window_width(), &mut popups),
         Tab::Community => profile::community(s, k, &mut popups),
     };
@@ -270,7 +299,7 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
             .flat()
             .label("Seções")
             .icon_size(20.)
-            .segment_size(52., 36.)
+            .segment_size(((panel_w - 36.) / tabs.len() as f32).min(52.).floor(), 36.)
             .width(None);
         for (i, (name, _)) in tabs.iter().enumerate() {
             nav = nav
@@ -321,6 +350,12 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
 }
 
 // Phosphor Icons (MIT, see assets/LICENSE-Phosphor.txt).
+static ACCESSIBILITY: Icon = Icon {
+    name: "settings-accessibility",
+    view: 24.,
+    body: r#"<path fill="currentColor" d="M12 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM3 7h18v2h-7v4l3 8-2 .8-3-7-3 7-2-.8 3-8V9H3Z"/>"#,
+};
+
 static USER: Icon = Icon {
     name: "settings-user",
     view: 256.,
@@ -394,6 +429,8 @@ fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
                     Tab::Notices,
                     "avisos geral mensagens ativar notificações no computador prévia da mensagem",
                 ),
+                (Tab::Chat, "exibição mídia midia links prévias previas reações reacoes spoiler entrada emoticons emojis"),
+                (Tab::Accessibility, "visual saturação saturacao links sublinhar tachado leitor de tela teclado foco animação animacao gifs figurinhas movimento"),
             ]
             .as_slice(),
         ),
@@ -858,6 +895,17 @@ fn switch(
     toggle: fn(&mut State, &mut Tx),
     k: &Kit,
 ) -> El {
+    switch_control(key, name, about, on, Some(toggle), k)
+}
+
+fn switch_control(
+    key: &str,
+    name: &str,
+    about: &str,
+    on: bool,
+    toggle: Option<impl Fn(&mut State, &mut Tx) + 'static>,
+    k: &Kit,
+) -> El {
     let color = if on {
         k.c.bg_accent
     } else {
@@ -900,11 +948,12 @@ fn switch(
         .gap(16.0)
         .child(words.a11y_hidden())
         .child(track.a11y_hidden());
-    Switch::new(on, control)
-        .label(name)
-        .description(about)
-        .on_toggle_tx(toggle)
-        .build()
+    let switch = Switch::new(on, control).label(name).description(about);
+    if let Some(toggle) = toggle {
+        switch.on_toggle_tx(toggle).build()
+    } else {
+        switch.disabled(true).build()
+    }
 }
 
 fn field(name: &str, control: El, k: &Kit) -> El {
