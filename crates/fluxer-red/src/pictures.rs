@@ -354,7 +354,7 @@ pub fn overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
 
     let stage_h = (cx.window_height() - 180.0).clamp(120.0, 420.0);
     let stage = if let Some(img) = image {
-        crate::embeds::Playback::gif(s, false).draw(
+        crate::embeds::Playback::gif(s, false, cx.is_reduced_motion()).draw(
             s,
             format!("lightbox/{}", item.id),
             el().w_full()

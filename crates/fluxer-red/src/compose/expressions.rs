@@ -247,7 +247,8 @@ pub fn buttons(s: &State, k: &Kit, editing: bool) -> El {
     bar
 }
 
-pub fn overlay(s: &State, k: &Kit, w: f32, h: f32, layer: &mut Vec<El>) {
+pub fn overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
+    let (w, h) = (cx.window_width(), cx.window_height());
     let p = &s.desk.expressions;
     let editing = s.compose_ref().is_some_and(|c| c.edit.is_some());
     let Some(tab) = p.tab.filter(|t| {
@@ -393,9 +394,21 @@ pub fn overlay(s: &State, k: &Kit, w: f32, h: f32, layer: &mut Vec<El>) {
             .child(nav)
             .child(search);
         let content = if tab == Tab::Stickers {
-            sticker_grid(s, k, width, height - 108.)
+            sticker_grid(
+                s,
+                k,
+                width,
+                height - 108.,
+                Playback::sticker(s, cx.is_reduced_motion()),
+            )
         } else {
-            gif_grid(s, k, width, height - 108.)
+            gif_grid(
+                s,
+                k,
+                width,
+                height - 108.,
+                Playback::gif(s, true, cx.is_reduced_motion()),
+            )
         };
         col().w(width).h(height).child(header).child(content)
     };
@@ -465,7 +478,7 @@ fn visible_gifs(p: &Picker) -> Vec<&Gif> {
         .collect()
 }
 
-fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
+fn gif_grid(s: &State, k: &Kit, width: f32, height: f32, playback: Playback) -> El {
     let p = &s.desk.expressions;
     let mut grid = col()
         .key(format!("gif-grid-{:?}", p.page))
@@ -513,7 +526,7 @@ fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
                 tile = preview(tile, asset);
             }
             if let Some(img) = img {
-                tile = Playback::gif(s, true).draw(
+                tile = playback.draw(
                     s,
                     format!("gif-picker/{}", i * 2 + j),
                     tile,
@@ -567,9 +580,16 @@ fn gif_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
     grid
 }
 
-fn sticker_image(s: &State, v: &Sticker, size: f32, surface: &str, k: &Kit) -> El {
+fn sticker_image(
+    s: &State,
+    v: &Sticker,
+    size: f32,
+    surface: &str,
+    k: &Kit,
+    playback: Playback,
+) -> El {
     match s.avatars.get(&sticker_asset(v)) {
-        Some(img) => Playback::sticker(s).draw(
+        Some(img) => playback.draw(
             s,
             format!("{surface}/{}", v.id),
             el().w(size).h(size),
@@ -583,7 +603,7 @@ fn sticker_image(s: &State, v: &Sticker, size: f32, surface: &str, k: &Kit) -> E
     }
 }
 
-fn sticker_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
+fn sticker_grid(s: &State, k: &Kit, width: f32, height: f32, playback: Playback) -> El {
     let p = &s.desk.expressions;
     let surface = Color::srgb(if k.dark { 0x0c0b0e } else { 0xfbfbfc });
     let mut rail = col()
@@ -665,7 +685,7 @@ fn sticker_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
                     .w(size)
                     .h(size)
                     .key(format!("sticker-{}", v.id))
-                    .child(sticker_image(s, v, size, "sticker-picker", k));
+                    .child(sticker_image(s, v, size, "sticker-picker", k, playback));
                 b = preview(b, sticker_asset(v));
                 if p.selected.as_ref() == Some(v) {
                     b = b.fill(k.c.layer_04);
@@ -694,7 +714,7 @@ fn sticker_grid(s: &State, k: &Kit, width: f32, height: f32) -> El {
     let mut inspector = row().fill(surface).h(48.).px(16.).gap(8.).items_center();
     if let Some(v) = &p.selected {
         inspector = inspector
-            .child(sticker_image(s, v, 32., "sticker-inspector", k))
+            .child(sticker_image(s, v, 32., "sticker-inspector", k, playback))
             .child(
                 text(v.name.clone())
                     .font(k.ty.body)

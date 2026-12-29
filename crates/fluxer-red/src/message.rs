@@ -37,7 +37,14 @@ const TOGETHER: i64 = 7 * 60;
 const DEFAULT: u64 = 0;
 const REPLY: u64 = 19;
 
-pub fn view(s: &State, message: &Message, before: Option<&Message>, today: Date, k: &Kit) -> El {
+pub fn view(
+    s: &State,
+    message: &Message,
+    before: Option<&Message>,
+    today: Date,
+    k: &Kit,
+    reduced_motion: bool,
+) -> El {
     let time = local(message, &s.zone);
     let earlier = before.and_then(|m| local(m, &s.zone));
     let new_day = match (&time, &earlier) {
@@ -62,12 +69,26 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, today: Date,
             timestamp(t, today)
         })
         .unwrap_or_default();
-    let version =
-        row_version(s, message, goes_on, day_label.as_deref(), &clock) ^ u64::from(k.dark);
+    let version = row_version(
+        s,
+        message,
+        goes_on,
+        day_label.as_deref(),
+        &clock,
+        reduced_motion,
+    ) ^ u64::from(k.dark);
     memo(message.id.as_str(), version, || {
         #[cfg(test)]
         ROW_BUILDS.set(ROW_BUILDS.get() + 1);
-        build(s, message, goes_on, day_label.as_deref(), &clock, k)
+        build(
+            s,
+            message,
+            goes_on,
+            day_label.as_deref(),
+            &clock,
+            k,
+            reduced_motion,
+        )
     })
 }
 
@@ -77,10 +98,12 @@ fn row_version(
     goes_on: bool,
     day_label: Option<&str>,
     clock: &str,
+    reduced_motion: bool,
 ) -> u64 {
     let mut h = DefaultHasher::new();
     s.prefs.now.hash(&mut h);
     s.allow_unfocused_interaction().hash(&mut h);
+    reduced_motion.hash(&mut h);
     message.hash(&mut h);
     goes_on.hash(&mut h);
     day_label.hash(&mut h);
@@ -154,6 +177,7 @@ fn build(
     day_label: Option<&str>,
     clock: &str,
     k: &Kit,
+    reduced_motion: bool,
 ) -> El {
     let mut out = col().w_full().role("listitem");
     if let Some(label) = day_label {
@@ -260,13 +284,27 @@ fn build(
     }
     for (i, embed) in message.embeds.iter().enumerate() {
         if embeds::visible(s, embed) {
-            words = words.child(embeds::embed_view(s, &message.id, embed, i, k));
+            words = words.child(embeds::embed_view(
+                s,
+                &message.id,
+                embed,
+                i,
+                k,
+                reduced_motion,
+            ));
         }
     }
     if !message.stickers.is_empty() {
         let mut shelf = row().gap(8.0).items_end();
         for (i, sticker) in message.stickers.iter().enumerate() {
-            shelf = shelf.child(embeds::sticker_view(s, &message.id, sticker, i, k));
+            shelf = shelf.child(embeds::sticker_view(
+                s,
+                &message.id,
+                sticker,
+                i,
+                k,
+                reduced_motion,
+            ));
         }
         words = words.child(shelf);
     }

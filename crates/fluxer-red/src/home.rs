@@ -308,7 +308,7 @@ pub fn view(
                 .child(friends.grow(1.).min_h(0.))
         }
     } else {
-        let chat = main(s, account, community, channel, k);
+        let chat = main(s, account, community, channel, k, cx.is_reduced_motion());
         if s.search.open && width >= PAGE_MIN + crate::search::WIDTH {
             row()
                 .w_full()
@@ -1170,6 +1170,7 @@ fn main(
     community: Option<&Community>,
     channel: Option<&Channel>,
     k: &Kit,
+    reduced_motion: bool,
 ) -> El {
     if community.is_none_or(|c| c.available)
         && let Some(channel) = channel
@@ -1177,7 +1178,7 @@ fn main(
         && chat.channel == channel.id
     {
         let name = channel_name(channel, community.is_some());
-        let page = chat::view(s, chat, name, k);
+        let page = chat::view(s, chat, name, k, reduced_motion);
         if account.saved {
             return page;
         }
