@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
+    ops::Range,
     sync::Arc,
 };
 
@@ -30,6 +31,15 @@ pub struct Avatars {
     next_rev: u64,
     icon_revision: u64,
     avatar_revision: u64,
+    chat_scan: Option<ChatScan>,
+}
+
+#[derive(PartialEq, Eq)]
+struct ChatScan {
+    attempt: rune::machine::Attempt,
+    messages: u64,
+    directory: u64,
+    rows: Range<usize>,
 }
 
 enum Slot {
@@ -87,6 +97,7 @@ impl Avatars {
     }
 
     pub fn forget(&mut self) {
+        self.chat_scan = None;
         if self.all.iter().any(|(asset, slot)| {
             matches!(asset, Asset::Icon { .. }) && matches!(slot, Slot::Ready(..))
         }) {
@@ -120,10 +131,11 @@ impl Avatars {
             }) else {
                 break;
             };
-            if let Some(oldest) = self.order.remove(index)
-                && matches!(self.all.remove(&oldest), Some(Slot::Ready(..)))
-            {
-                self.changed(&oldest);
+            if let Some(oldest) = self.order.remove(index) {
+                self.chat_scan = None;
+                if matches!(self.all.remove(&oldest), Some(Slot::Ready(..))) {
+                    self.changed(&oldest);
+                }
             }
         }
     }
@@ -142,11 +154,41 @@ impl Avatars {
 impl State {
     /// Queues downloads for community icons and avatars currently reachable on the screen.
     pub fn show_avatars(&mut self) {
-        self.queue_avatars(true);
+        self.avatars.chat_scan = None;
+        self.queue_avatars(true, None);
     }
 
-    fn queue_avatars(&mut self, enqueue_missing: bool) {
-        let wanted = self.needed_assets();
+    pub fn show_scrolling_avatars(&mut self) {
+        let Some(chat) = &self.chat else { return };
+        let Some(page) = chat.page() else { return };
+        let rows = chat_asset_rows(&chat.rows, page.messages.len());
+        if self.avatars.chat_scan.as_ref().is_some_and(|scan| {
+            scan.attempt == chat.attempt
+                && scan.messages == chat.message_revision
+                && scan.directory == self.directory_revision
+                && scan.rows.start <= rows.start
+                && scan.rows.end >= rows.end
+        }) {
+            return;
+        }
+        let scan = ChatScan {
+            attempt: chat.attempt,
+            messages: chat.message_revision,
+            directory: self.directory_revision,
+            rows: rows.start.saturating_sub(4)..rows.end.saturating_add(4).min(page.messages.len()),
+        };
+        self.queue_avatars(true, Some(scan));
+    }
+
+    fn queue_avatars(&mut self, enqueue_missing: bool, scan: Option<ChatScan>) {
+        let rows = scan
+            .as_ref()
+            .or(self.avatars.chat_scan.as_ref())
+            .map(|scan| &scan.rows);
+        let (wanted, complete) = self.needed_assets_in(rows);
+        if enqueue_missing {
+            self.avatars.chat_scan = scan.filter(|_| complete);
+        }
         let Some(service) = &self.service else {
             return;
         };
@@ -192,7 +234,7 @@ impl State {
         }
         self.avatars.trim();
         // Drain the pending batch without re-enqueuing images evicted by this download.
-        self.queue_avatars(false);
+        self.queue_avatars(false, None);
     }
 
     /// Display role color (`0xRRGGBB`) for `user_id` in the open community, or `0` for none.
@@ -211,7 +253,12 @@ impl State {
         self.people.color_of(user_id)
     }
 
+    #[cfg(test)]
     fn needed_assets(&self) -> Vec<Asset> {
+        self.needed_assets_in(None).0
+    }
+
+    fn needed_assets_in(&self, rows: Option<&Range<usize>>) -> (Vec<Asset>, bool) {
         const MAX_RAIL: usize = 96;
         const MAX_DIRECT: usize = 64;
         const MAX_MEMBERS: usize = 96;
@@ -231,7 +278,7 @@ impl State {
         }
         for asset in self.desk.expressions.pending() {
             if !push(asset) {
-                return out;
+                return (out, false);
             }
         }
         if let Some(card) = &self.profile {
@@ -245,14 +292,14 @@ impl State {
         if self.home.exploring {
             for asset in self.discovery.assets() {
                 if !push(asset) {
-                    return out;
+                    return (out, false);
                 }
             }
         }
         if self.home.members_open {
             for asset in crate::members_page::assets(self) {
                 if !push(asset) {
-                    return out;
+                    return (out, false);
                 }
             }
         }
@@ -289,35 +336,30 @@ impl State {
             && let Some(page) = chat.page()
         {
             let count = page.messages.len();
-            let (start, end) = if chat.rows.is_empty() {
-                // A chat that has not laid out yet opens at the newest messages.
-                (0, count)
-            } else {
-                (
-                    chat.rows.start.saturating_sub(5).min(count),
-                    chat.rows.end.saturating_add(4).min(count),
-                )
-            };
-            for message in &page.messages[start..end] {
+            let rows = rows
+                .cloned()
+                .unwrap_or_else(|| chat_asset_rows(&chat.rows, count));
+            let window = &page.messages[rows.start.min(count)..rows.end.min(count)];
+            for message in window {
                 for sticker in &message.stickers {
                     if let Some(asset) = crate::embeds::sticker_asset(sticker)
                         && !push(asset)
                     {
-                        return out;
+                        return (out, false);
                     }
                 }
             }
-            for message in page.messages[start..end].iter().rev() {
+            for message in window.iter().rev() {
                 if let Some(asset) = person_asset(&message.author)
                     && !push(asset)
                 {
-                    return out;
+                    return (out, false);
                 }
                 for reaction in &message.reactions {
                     if let Some(asset) = emoji_asset_for(self, &reaction.id)
                         && !push(asset)
                     {
-                        return out;
+                        return (out, false);
                     }
                 }
                 for block in &message.blocks {
@@ -326,7 +368,7 @@ impl State {
                             && let Some(asset) = emoji_asset_for(self, &run.target)
                             && !push(asset)
                         {
-                            return out;
+                            return (out, false);
                         }
                     }
                 }
@@ -336,7 +378,7 @@ impl State {
             if let Some(asset) = person_asset(person)
                 && !push(asset)
             {
-                return out;
+                return (out, true);
             }
         }
         if let Some(community) = open_community {
@@ -345,7 +387,7 @@ impl State {
                     id: emoji.id.clone(),
                     animated: emoji.animated,
                 }) {
-                    return out;
+                    return (out, true);
                 }
             }
         }
@@ -354,7 +396,7 @@ impl State {
                 if let Some(asset) = community_asset(community)
                     && !push(asset)
                 {
-                    return out;
+                    return (out, true);
                 }
             }
             for channel in &directory.direct {
@@ -362,12 +404,20 @@ impl State {
                     if let Some(asset) = person_asset(person)
                         && !push(asset)
                     {
-                        return out;
+                        return (out, true);
                     }
                 }
             }
         }
-        out
+        (out, true)
+    }
+}
+
+fn chat_asset_rows(rows: &Range<usize>, count: usize) -> Range<usize> {
+    if rows.is_empty() {
+        0..count
+    } else {
+        rows.start.saturating_sub(5).min(count)..rows.end.saturating_add(4).min(count)
     }
 }
 
@@ -635,6 +685,39 @@ mod tests {
                 })
                 .is_some()
         );
+    }
+
+    #[test]
+    fn scrolling_reuses_covered_assets_until_rows_or_content_change() {
+        let mut s = State::new();
+        let mut chat = crate::chat::Chat::new(rune::machine::Attempt(1), "chat".into());
+        chat.on(fluxer_red_net::RoomNews::Page(fluxer_red_net::Page {
+            messages: (0..50)
+                .map(|id| crate::chat::sample(&id.to_string(), "hi"))
+                .collect(),
+            more: false,
+        }));
+        chat.rows = 12..20;
+        s.chat = Some(chat);
+        s.show_scrolling_avatars();
+        assert_eq!(s.avatars.chat_scan.as_ref().unwrap().rows, 3..28);
+        s.chat.as_mut().unwrap().rows = 13..21;
+        s.show_scrolling_avatars();
+        assert_eq!(s.avatars.chat_scan.as_ref().unwrap().rows, 3..28);
+        s.chat.as_mut().unwrap().rows = 30..40;
+        s.show_scrolling_avatars();
+        assert_eq!(s.avatars.chat_scan.as_ref().unwrap().rows, 21..48);
+        s.chat.as_mut().unwrap().message_revision += 1;
+        s.show_scrolling_avatars();
+        assert_eq!(
+            s.avatars.chat_scan.as_ref().unwrap().messages,
+            s.chat.as_ref().unwrap().message_revision
+        );
+        s.avatars.forget();
+        assert!(s.avatars.chat_scan.is_none());
+        s.chat = None;
+        s.show_scrolling_avatars();
+        assert!(s.avatars.chat_scan.is_none());
     }
 
     #[test]

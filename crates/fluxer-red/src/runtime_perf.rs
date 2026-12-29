@@ -46,6 +46,7 @@ use session::{Account, Link, Session};
 const COMMUNITY: &str = "100";
 const CHANNEL: &str = "10001";
 const RECENT_DM: &str = "20000";
+const RECENT_CHANNEL: &str = "10002";
 const MESSAGES: usize = 256;
 const WARMUP: usize = 24;
 const SAMPLES: usize = 120;
@@ -195,6 +196,7 @@ fn account() -> State {
     s.desk.open(CHANNEL);
     s.chat = Some(chat(CHANNEL, 30_000));
     s.recent.save(chat(RECENT_DM, 40_000));
+    s.recent.save(chat(RECENT_CHANNEL, 50_000));
     s
 }
 
@@ -341,7 +343,14 @@ fn main() {
         });
     }
 
-    {
+    for (name, destination_community, destination) in [
+        ("switch_conversation_warm", None, RECENT_DM),
+        (
+            "switch_same_community_warm",
+            Some(COMMUNITY),
+            RECENT_CHANNEL,
+        ),
+    ] {
         let mut rt = Runtime::new(
             account(),
             timed_switch_view,
@@ -350,9 +359,9 @@ fn main() {
         );
         rt.frame(FRAME);
         let (mut update, mut view, mut commit) = (0., 0., 0.);
-        measure("switch_conversation_warm", |i| {
+        measure(name, |i| {
             let (community, id) = if i.is_multiple_of(2) {
-                (None, RECENT_DM)
+                (destination_community, destination)
             } else {
                 (Some(COMMUNITY), CHANNEL)
             };

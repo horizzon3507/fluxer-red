@@ -1595,6 +1595,32 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_arrow_navigation_mounts_an_offscreen_channel() {
+        let mut state = State::new();
+        let mut places = directory();
+        let template = places.direct[0].clone();
+        places.direct = (0..70)
+            .map(|i| fluxer_red_net::Channel {
+                id: (1000 + i).to_string(),
+                ..template.clone()
+            })
+            .collect();
+        signed_in(&mut state, "Marina", true, Link::Live(places));
+        let mut rt = Runtime::new(state, view, (1080., 720.), Env::new(true, 1.));
+        settle(&mut rt);
+        assert!(rt.find("channel-1020").is_none());
+        press(&mut rt, "channel-1000");
+        rt.update(|_, tx| tx.focus("channel-1000", true));
+        for _ in 0..20 {
+            rt.key(KeyEvent::from(Key::Down));
+            rt.frame(1. / 60.);
+        }
+        settle(&mut rt);
+        assert_eq!(open(&rt).as_deref(), Some("1020"));
+        assert!(rt.find("channel-1020").is_some());
+    }
+
+    #[test]
     fn collapsed_categories_keep_mentions_but_hide_read_threads() {
         let mut state = State::new();
         let mut places = directory();
