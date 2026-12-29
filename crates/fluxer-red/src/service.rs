@@ -406,7 +406,10 @@ impl Service {
         let (work, files) = (self.work.clone(), self.files.clone());
         spawn("asset", move || {
             let image = work.file(|server| server.asset(&asset)).and_then(|bytes| {
-                if matches!(asset, Asset::Gif(_) | Asset::Sticker { .. }) {
+                if matches!(
+                    asset,
+                    Asset::Gif(_) | Asset::Sticker { .. } | Asset::Emoji { animated: true, .. }
+                ) {
                     decode_motion(bytes, 1024 * 1024)
                 } else {
                     decode(bytes)

@@ -197,15 +197,23 @@ impl Playback {
         }
     }
 
+    pub fn emoji(s: &State, reduced_motion: bool) -> Self {
+        if s.prefs.now.animate_emojis && !reduced_motion && s.allow_unfocused_interaction() {
+            Self::Auto
+        } else {
+            Self::Still
+        }
+    }
+
     pub fn draw(self, s: &State, key: String, view: El, img: &Image, fit: SurfaceFit) -> El {
         if self == Self::Auto || !img.is_animated() {
             return view.pixels_fit(img.pixels(), fit);
         }
-        let key = format!("{key}/{}", img.pixels().id());
+        let key = (self == Self::Hover).then(|| format!("{key}/{}", img.pixels().id()));
         let control = s
             .hovered_media
             .as_ref()
-            .filter(|hover| self == Self::Hover && hover.key == key)
+            .filter(|hover| key.as_ref() == Some(&hover.key))
             .map_or_else(
                 || {
                     let control = AnimationControl::new();
@@ -216,7 +224,7 @@ impl Playback {
                 |hover| hover.control.clone(),
             );
         let view = view.pixels_fit(&img.controlled(&control), fit);
-        if self == Self::Hover {
+        if let Some(key) = key {
             view.on_hover_change(move |s: &mut State, hovered, _| {
                 if hovered {
                     control.play();
@@ -714,6 +722,10 @@ mod tests {
         }
         state.prefs.now.sticker_animation = StickerAnimation::Never;
         assert_eq!(Playback::sticker(&state, true), Playback::Still);
+        assert_eq!(Playback::emoji(&state, false), Playback::Auto);
+        assert_eq!(Playback::emoji(&state, true), Playback::Still);
+        state.prefs.now.animate_emojis = false;
+        assert_eq!(Playback::emoji(&state, false), Playback::Still);
     }
 
     #[test]

@@ -266,7 +266,7 @@ impl State {
                 for block in &message.blocks {
                     for run in &block.runs {
                         if run.kind == fluxer_red_net::RunKind::Emoji
-                            && let Some(asset) = emoji_asset_for(self, &run.target)
+                            && let Some(asset) = emoji_run_asset(self, run)
                         {
                             push(asset);
                         }
@@ -420,15 +420,34 @@ pub fn emoji_asset_for(s: &State, id: &str) -> Option<Asset> {
     })
 }
 
+pub fn emoji_run_asset(s: &State, run: &fluxer_red_net::Run) -> Option<Asset> {
+    if !run.target.is_empty() && run.is(fluxer_red_net::Run::ANIMATED_EMOJI) {
+        Some(Asset::Emoji {
+            id: run.target.clone(),
+            animated: true,
+        })
+    } else {
+        emoji_asset_for(s, &run.target)
+    }
+}
+
 /// Renders a custom server emoji image if cached, or `None` while loading.
-pub fn emoji(s: &State, id: &str, size: f32) -> Option<El> {
-    let asset = emoji_asset_for(s, id)?;
-    let image = s.avatars.get(&asset)?;
+pub fn emoji(
+    s: &State,
+    asset: Option<Asset>,
+    size: f32,
+    playback: crate::embeds::Playback,
+) -> Option<El> {
+    let image = s.avatars.get(&asset?)?;
     Some(
-        el().w(size)
-            .h(size)
-            .shrink_by(0.0)
-            .pixels_fit(image.pixels(), SurfaceFit::Fit)
+        playback
+            .draw(
+                s,
+                String::new(),
+                el().w(size).h(size).shrink_by(0.0),
+                image,
+                SurfaceFit::Fit,
+            )
             .a11y_hidden(),
     )
 }
@@ -761,6 +780,7 @@ mod tests {
                     url: String::new(),
                     topic: String::new(),
                     last: String::new(),
+                    preview: String::new(),
                     seen: String::new(),
                     unread: false,
                     mentions: 0,

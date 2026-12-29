@@ -185,6 +185,7 @@ impl Run {
     pub const STRIKE: u64 = 8;
     pub const SPOILER: u64 = 16;
     pub const CODE: u64 = 32;
+    pub const ANIMATED_EMOJI: u64 = 64;
 
     pub fn is(&self, style: u64) -> bool {
         self.style & style != 0

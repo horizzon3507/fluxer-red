@@ -131,7 +131,7 @@ fn row_version(
             }
             if run.kind == RunKind::Emoji && !run.target.is_empty() {
                 s.avatars
-                    .version(avatars::emoji_asset_for(s, &run.target).as_ref())
+                    .version(avatars::emoji_run_asset(s, run).as_ref())
                     .hash(&mut h);
             }
         }
@@ -273,7 +273,8 @@ fn build(
     if !embeds::only_media_link(s, message) {
         let blocks = message.blocks.iter().enumerate();
         words = words.children(blocks.map(|(i, b)| {
-            let body = block(s, message, b, k).key(format!("block-{i}"));
+            let body = block(s, message, b, k, embeds::Playback::emoji(s, reduced_motion))
+                .key(format!("block-{i}"));
             if i > 0 && b.kind == BlockKind::Text {
                 col().pt(5.).child(body)
             } else {
@@ -321,7 +322,12 @@ fn build(
         ));
     }
     if s.prefs.now.render_reactions {
-        words = words.children(compose::reactions(s, message, k));
+        words = words.children(compose::reactions(
+            s,
+            message,
+            k,
+            embeds::Playback::emoji(s, reduced_motion),
+        ));
     }
     if message.edited {
         words = words.child(
@@ -457,8 +463,14 @@ fn faint(words: &str, k: &Kit) -> El {
         .wrap()
 }
 
-fn block(s: &State, message: &Message, block: &Block, k: &Kit) -> El {
-    let words = runs(s, message, &block.runs, k);
+fn block(
+    s: &State,
+    message: &Message,
+    block: &Block,
+    k: &Kit,
+    emoji_playback: embeds::Playback,
+) -> El {
+    let words = runs(s, message, &block.runs, k, emoji_playback);
     let covered = block.runs.iter().any(|run| run.is(Run::SPOILER)) && !is_revealed(s, message);
     let indent = 18.0 * block.level as f32;
     match block.kind {
@@ -637,21 +649,23 @@ fn unicode_runs(input: &[Run], revealed: bool) -> std::borrow::Cow<'_, [Run]> {
     std::borrow::Cow::Owned(out)
 }
 
-fn emoji_image(s: &State, run: &Run, size: f32) -> Option<El> {
+fn emoji_image(s: &State, run: &Run, size: f32, playback: embeds::Playback) -> Option<El> {
     if run.target.is_empty() {
         crate::twemoji::image(&run.text, size)
     } else {
-        avatars::emoji(s, &run.target, size)
+        avatars::emoji(s, avatars::emoji_run_asset(s, run), size, playback)
     }
 }
 
-fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit) -> El {
+fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit, playback: embeds::Playback) -> El {
     let revealed = is_revealed(s, message);
     let runs = &unicode_runs(runs, revealed);
     let has_emoji = runs.iter().any(|run| {
         run.kind == RunKind::Emoji
             && (!run.is(Run::SPOILER) || revealed)
-            && (run.target.is_empty() || avatars::emoji(s, &run.target, 20.0).is_some())
+            && (run.target.is_empty()
+                || avatars::emoji_run_asset(s, run)
+                    .is_some_and(|asset| s.avatars.get(&asset).is_some()))
     });
     if !has_emoji {
         return text_runs(s, message, runs, true, k);
@@ -662,12 +676,12 @@ fn runs(s: &State, message: &Message, runs: &[Run], k: &Kit) -> El {
     let size = if only_emojis { 44.0 } else { 22.0 };
     let lines = split_run_lines(runs);
     if lines.len() == 1 {
-        return emoji_line(s, message, &lines[0], size, revealed, 0, k);
+        return emoji_line(s, message, &lines[0], size, 0, k, playback);
     }
     let mut rendered = Vec::with_capacity(lines.len());
     let mut offset = 0;
     for line in &lines {
-        rendered.push(emoji_line(s, message, line, size, revealed, offset, k));
+        rendered.push(emoji_line(s, message, line, size, offset, k, playback));
         offset += line.len();
     }
     col().w_full().gap(2.0).children(rendered)
@@ -700,16 +714,17 @@ fn emoji_line(
     message: &Message,
     runs: &[Run],
     size: f32,
-    revealed: bool,
     offset: usize,
     k: &Kit,
+    playback: embeds::Playback,
 ) -> El {
+    let revealed = is_revealed(s, message);
     let mut parts = Vec::new();
     let mut start = 0;
     for (idx, run) in runs.iter().enumerate() {
         if run.kind == RunKind::Emoji
             && (!run.is(Run::SPOILER) || revealed)
-            && let Some(image) = emoji_image(s, run, size)
+            && let Some(image) = emoji_image(s, run, size, playback)
         {
             if start < idx {
                 let seg = &runs[start..idx];

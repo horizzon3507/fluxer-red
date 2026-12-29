@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use fluxer_red_net::{
     Ask, Asset, Channel, Community, Directory, Message, NetError, Own, Page, Person, Relationship,
     RoomNews, Secret, User,
@@ -33,6 +35,7 @@ pub struct State {
     pub chat: Option<Chat>,
     /// Recently visited channels kept in memory for instant reopening.
     pub recent: RecentChats,
+    pub dm_previews: HashMap<String, (String, String)>,
     pub desk: Desk,
     pub people: People,
     pub alerts: Alerts,
@@ -69,6 +72,7 @@ impl State {
             home: Home::new(),
             chat: None,
             recent: RecentChats::default(),
+            dm_previews: HashMap::new(),
             desk: Desk::default(),
             people: People::new(),
             alerts: Alerts::default(),
@@ -183,6 +187,7 @@ impl State {
             self.home.forget();
             self.discovery.reset();
             self.recent.clear();
+            self.dm_previews.clear();
             self.desk = Desk::default();
             self.people.forget();
             self.alerts.forget();
@@ -318,6 +323,19 @@ impl State {
             if let RoomNews::Typing(person) = news {
                 self.on_typing(person, tx);
                 return;
+            }
+            if let RoomNews::Page(page) = &news
+                && self
+                    .directory()
+                    .is_some_and(|dir| dir.direct.iter().any(|c| c.id == chat.channel))
+            {
+                if let Some(last) = page.messages.last() {
+                    let summary = crate::message::announcement(self, last);
+                    self.dm_previews
+                        .insert(chat.channel.clone(), (last.id.clone(), summary));
+                } else {
+                    self.dm_previews.remove(&chat.channel);
+                }
             }
             if let (RoomNews::Page(new), Some(old)) = (&news, chat.page())
                 && let Some(last) = new.messages.last()
@@ -509,7 +527,8 @@ pub fn spec() -> AppSpec<State> {
             let people = s.people.poll(clock);
             let highlight = s.poll_highlight(clock);
             let members = s.poll_members(clock, tx);
-            s.copied.poll(clock) || typing || people || highlight || members
+            let speech = s.settings.poll_sample(tx);
+            s.copied.poll(clock) || typing || people || highlight || members || speech
         }),
         scenes: &[
             ("signed-out", |_| {}),
@@ -1003,6 +1022,7 @@ fn directory() -> Directory {
         topic: String::new(),
         people: vec![],
         last: String::new(),
+        preview: String::new(),
         seen: String::new(),
         unread: false,
         mentions: 0,
@@ -1103,8 +1123,14 @@ fn directory() -> Directory {
             ),
         ],
         direct: vec![
-            direct("201", 3, &[("3", "caio", ""), ("4", "Davi", "")]),
-            direct("200", 1, &[("2", "Bia", "ava-bia")]),
+            Channel {
+                preview: "Davi: Até amanhã!".into(),
+                ..direct("201", 3, &[("3", "caio", ""), ("4", "Davi", "")])
+            },
+            Channel {
+                preview: "Bia: Oi, tudo bem?".into(),
+                ..direct("200", 1, &[("2", "Bia", "ava-bia")])
+            },
         ],
         relationships: vec![
             Relationship {

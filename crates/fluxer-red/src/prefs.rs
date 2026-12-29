@@ -92,6 +92,43 @@ pub enum StickerAnimation {
     Never,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DmPreviewMode {
+    All,
+    Unread,
+    #[default]
+    None,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TtsRate {
+    Tenth,
+    Half,
+    #[default]
+    Normal,
+    OneAndHalf,
+    Double,
+}
+
+impl TtsRate {
+    pub const OPTIONS: [(Self, &str, f32); 5] = [
+        (Self::Tenth, "x0,1", 0.1),
+        (Self::Half, "x0,5", 0.5),
+        (Self::Normal, "x1,0", 1.0),
+        (Self::OneAndHalf, "x1,5", 1.5),
+        (Self::Double, "x2,0", 2.0),
+    ];
+
+    pub fn label(self) -> &'static str {
+        Self::OPTIONS[self as usize].1
+    }
+    pub fn multiplier(self) -> f32 {
+        Self::OPTIONS[self as usize].2
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -133,8 +170,14 @@ pub struct Prefs {
     pub saturation: u8,
     pub always_underline_links: bool,
     pub dim_strikethrough: bool,
+    #[serde(deserialize_with = "known")]
+    pub dm_preview_mode: DmPreviewMode,
     pub announce_new_messages: bool,
+    #[serde(deserialize_with = "known")]
+    pub tts_rate: TtsRate,
     pub chat_focus_ring: bool,
+    pub show_context_menu_shortcuts: bool,
+    pub animate_emojis: bool,
     pub gif_auto_play: bool,
     pub gif_picker_auto_play: bool,
     #[serde(deserialize_with = "known")]
@@ -198,8 +241,12 @@ impl Default for Prefs {
             saturation: 100,
             always_underline_links: false,
             dim_strikethrough: true,
+            dm_preview_mode: DmPreviewMode::None,
             announce_new_messages: false,
+            tts_rate: TtsRate::Normal,
             chat_focus_ring: false,
+            show_context_menu_shortcuts: false,
+            animate_emojis: true,
             gif_auto_play: true,
             gif_picker_auto_play: true,
             sticker_animation: StickerAnimation::Always,
@@ -380,7 +427,10 @@ mod tests {
         assert_eq!(p.render_spoilers, SpoilerMode::OnClick);
         assert_eq!(p.saturation, 100);
         assert!(!p.always_underline_links && p.dim_strikethrough);
+        assert_eq!(p.dm_preview_mode, DmPreviewMode::None);
         assert!(!p.announce_new_messages && !p.chat_focus_ring);
+        assert!(!p.show_context_menu_shortcuts && p.animate_emojis);
+        assert_eq!(p.tts_rate, TtsRate::Normal);
         assert!(p.gif_auto_play && p.gif_picker_auto_play);
         assert_eq!(p.sticker_animation, StickerAnimation::Always);
         assert!(p.sync_reduced_motion && !p.reduced_motion && !p.keep_interaction_unfocused);
@@ -395,8 +445,12 @@ mod tests {
             p.saturation = 37;
             p.always_underline_links = true;
             p.dim_strikethrough = false;
+            p.dm_preview_mode = DmPreviewMode::Unread;
             p.announce_new_messages = true;
+            p.tts_rate = TtsRate::Tenth;
             p.chat_focus_ring = true;
+            p.show_context_menu_shortcuts = true;
+            p.animate_emojis = false;
             p.gif_auto_play = false;
             p.gif_picker_auto_play = false;
             p.sticker_animation = StickerAnimation::Interact;

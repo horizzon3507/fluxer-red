@@ -318,10 +318,18 @@ impl State {
         }
     }
 
+    fn last_editable(&self) -> Option<&Message> {
+        self.chat
+            .as_ref()?
+            .page()?
+            .messages
+            .iter()
+            .rev()
+            .find(|m| self.is_mine(m))
+    }
+
     fn edit_last(&mut self, tx: &mut Tx) -> bool {
-        let page = self.chat.as_ref().and_then(Chat::page);
-        let mut messages = page.into_iter().flat_map(|p| p.messages.iter().rev());
-        let Some(id) = messages.find(|m| self.is_mine(m)).map(|m| m.id.clone()) else {
+        let Some(id) = self.last_editable().map(|m| m.id.clone()) else {
             return false;
         };
         self.edit(&id, tx);
@@ -1168,11 +1176,15 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
         }
         if s.is_mine(message) {
             let edited = id();
-            menu = menu.item(
-                MenuItem::new("Editar")
-                    .key("edit")
-                    .on_select_tx(move |s: &mut State, tx: &mut Tx| s.edit(&edited, tx)),
-            );
+            let mut edit = MenuItem::new("Editar")
+                .key("edit")
+                .on_select_tx(move |s: &mut State, tx: &mut Tx| s.edit(&edited, tx));
+            if s.prefs.now.show_context_menu_shortcuts
+                && s.last_editable().is_some_and(|last| last.id == message.id)
+            {
+                edit = edit.shortcut("↑");
+            }
+            menu = menu.item(edit);
         }
         if s.can_delete(message) {
             let deleted = id();

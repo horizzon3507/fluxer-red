@@ -65,6 +65,14 @@ impl Tab {
             Self::Accessibility => "Acessibilidade",
         }
     }
+
+    fn sections(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Chat => chat_accessibility::CHAT_SECTIONS,
+            Self::Accessibility => chat_accessibility::ACCESSIBILITY_SECTIONS,
+            _ => &[],
+        }
+    }
 }
 
 /// The settings window, if it is open.
@@ -76,6 +84,12 @@ pub struct Settings {
     zoom: Option<u16>,
     group_spacing: Option<u8>,
     saturation: Option<u8>,
+    tts_picker: rune_kit::SelectState,
+    speech: Option<rune::Speech>,
+    tts_active: Option<rune::UtteranceId>,
+    tts_failed: bool,
+    section: Option<&'static str>,
+    sections_collapsed: bool,
 }
 
 impl State {
@@ -89,7 +103,14 @@ impl State {
     }
 
     pub fn open_tab(&mut self, tab: Tab) {
+        if self.settings.open == Some(Tab::Accessibility) && tab != Tab::Accessibility {
+            self.settings.stop_sample();
+        }
         self.settings.saturation = None;
+        if self.settings.open != Some(tab) {
+            self.settings.section = None;
+            self.settings.sections_collapsed = false;
+        }
         self.settings.open = Some(tab);
         if tab == Tab::Community {
             self.default_place();
@@ -97,9 +118,12 @@ impl State {
     }
 
     pub fn dismiss_settings(&mut self) {
+        self.settings.stop_sample();
         self.settings.saturation = None;
         self.settings.open = None;
         self.settings.search = TextEdit::default();
+        self.settings.section = None;
+        self.settings.sections_collapsed = false;
     }
 
     pub fn close_settings(&mut self) {
@@ -206,7 +230,9 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
             .child(themes(s.prefs.now.theme, k)),
         Tab::Notices => notices(s, k),
         Tab::Chat => chat_accessibility::chat(s, k),
-        Tab::Accessibility => chat_accessibility::accessibility(s, k, cx.system_reduced_motion()),
+        Tab::Accessibility => {
+            chat_accessibility::accessibility(s, k, cx.system_reduced_motion(), &mut popups)
+        }
         Tab::Profile => profile::page(s, k, cx.window_width(), &mut popups),
         Tab::Community => profile::community(s, k, &mut popups),
     };
@@ -271,7 +297,11 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
         .px(16.)
         .items_center()
         .shrink_by(0.)
-        .child(heading(tab.name(), k).grow(1.))
+        .child(if tab.sections().is_empty() {
+            heading(tab.name(), k).grow(1.)
+        } else {
+            linked_heading(tab.name(), k).grow(1.)
+        })
         .child(
             IconButton::from_el(icon(&CLOSE, 20.).color(k.c.text_muted))
                 .label("Fechar")
@@ -430,7 +460,7 @@ fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
                     "avisos geral mensagens ativar notificações no computador prévia da mensagem",
                 ),
                 (Tab::Chat, "exibição mídia midia links prévias previas reações reacoes spoiler entrada emoticons emojis"),
-                (Tab::Accessibility, "visual saturação saturacao links sublinhar tachado leitor de tela teclado foco animação animacao gifs figurinhas movimento"),
+                (Tab::Accessibility, "visual saturação saturacao links sublinhar tachado prévias previas mensagens diretas leitor de tela texto para fala velocidade reprodução teclado foco atalhos menus animação animacao emojis gifs figurinhas movimento"),
             ]
             .as_slice(),
         ),
@@ -476,16 +506,42 @@ fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
                         })
                         .color(color),
                 );
+            let expandable = active && !tab.sections().is_empty();
+            let item = if expandable {
+                item.child(row().grow(1.)).child(
+                    icon(
+                        if s.settings.sections_collapsed {
+                            &crate::glyphs::CARET_RIGHT
+                        } else {
+                            &crate::glyphs::CARET_DOWN
+                        },
+                        14.,
+                    )
+                    .color(color)
+                    .a11y_hidden(),
+                )
+            } else {
+                item
+            };
             let item = rune_kit::headless::Button::new(item)
                 .label(tab.name())
                 .pressed(active)
-                .on_press(move |s: &mut State, _: &mut Tx| s.open_tab(tab))
+                .on_press(move |s: &mut State, _: &mut Tx| {
+                    if expandable {
+                        s.settings.sections_collapsed ^= true;
+                    } else {
+                        s.open_tab(tab);
+                    }
+                })
                 .build();
             group = group.child(if active {
                 item.fill(k.c.layer_03)
             } else {
                 item.hover(k.c.layer_02)
             });
+            if expandable && !s.settings.sections_collapsed {
+                group = group.child(section_menu(s, tab, k));
+            }
         }
         if visible {
             nav = nav.child(group);
@@ -520,6 +576,80 @@ fn sign_out(k: &Kit) -> El {
 
 fn divider(k: &Kit) -> El {
     row().w_full().h(1.).shrink_by(0.).fill(k.c.border_base)
+}
+
+fn section_menu(s: &State, tab: Tab, k: &Kit) -> El {
+    let first = tab.sections()[0].0;
+    let active = s.settings.section.unwrap_or(first);
+    col()
+        .w_full()
+        .pl(20.)
+        .gap(2.)
+        .children(tab.sections().iter().map(|&(key, name)| {
+            let selected = key == active;
+            row()
+                .w_full()
+                .min_h(30.)
+                .gap(6.)
+                .child(col().w(1.).fill(if selected {
+                    k.c.text_muted
+                } else {
+                    k.c.border_muted
+                }))
+                .child(
+                    rune_kit::headless::Button::new(
+                        row()
+                            .key(format!("settings-nav-{key}"))
+                            .grow(1.)
+                            .min_w(0.)
+                            .min_h(30.)
+                            .px(10.)
+                            .py(4.)
+                            .radius(6.)
+                            .items_center()
+                            .fill(if selected {
+                                k.c.layer_03
+                            } else {
+                                Color::TRANSPARENT
+                            })
+                            .hover(k.c.layer_02)
+                            .focus_ring(2., -2., k.c.border_focus)
+                            .child(
+                                text(name)
+                                    .font(k.ty.small_medium)
+                                    .color(if selected {
+                                        k.c.text_base
+                                    } else {
+                                        k.c.text_muted
+                                    })
+                                    .wrap(),
+                            ),
+                    )
+                    .label(name)
+                    .pressed(selected)
+                    .on_press(move |s: &mut State, tx: &mut Tx| {
+                        s.settings.section = Some(key);
+                        if key == first {
+                            tx.scroll_to_y(format!("settings-scroll-{tab:?}"), 0.);
+                        } else {
+                            tx.scroll_key_to(key, 20.);
+                        }
+                    })
+                    .build(),
+                )
+        }))
+}
+
+fn linked_heading(label: &'static str, k: &Kit) -> El {
+    row()
+        .items_center()
+        .gap(12.)
+        .child(heading(label, k))
+        .child(
+            icon(&crate::glyphs::LINK, 14.)
+                .color(k.c.text_muted)
+                .a11y_hidden(),
+        )
 }
 
 fn heading(label: &'static str, k: &Kit) -> El {

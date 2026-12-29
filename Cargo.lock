@@ -856,6 +856,7 @@ dependencies = [
  "rune-runtime-paint",
  "rune-shape",
  "rune-shell",
+ "rune-speech",
  "rune-staging",
  "rune-text",
  "rune-transfer",
@@ -1351,6 +1352,18 @@ dependencies = [
  "rune-x11",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "rune-speech"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=1c6f2b901feb646d26e7a2c4af7ea4ffa3c2b530#1c6f2b901feb646d26e7a2c4af7ea4ffa3c2b530"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
 ]
 
 [[package]]

@@ -477,7 +477,7 @@ fn apply(page: &mut Page, id: &str, emoji: &Emoji, on: bool, affect_mine: bool) 
 }
 
 /// The reactions under one message, and why the last one didn't work.
-pub fn view(s: &State, message: &Message, k: &Kit) -> Vec<El> {
+pub fn view(s: &State, message: &Message, k: &Kit, playback: crate::embeds::Playback) -> Vec<El> {
     let mut out = vec![];
     if !message.reactions.is_empty() {
         let id = message.id.clone();
@@ -491,7 +491,12 @@ pub fn view(s: &State, message: &Message, k: &Kit) -> Vec<El> {
                 .items_center()
                 .gap(4.0)
                 .pt(6.0)
-                .children(message.reactions.iter().map(|r| chip(s, message, r, k)))
+                .children(
+                    message
+                        .reactions
+                        .iter()
+                        .map(|r| chip(s, message, r, k, playback)),
+                )
                 .child(
                     crate::glyphs::button(&crate::glyphs::SMILEY_FILL, "Adicionar reação", k)
                         .on_press(move |s: &mut State, tx: &mut Tx| s.choose_reaction(&id, tx))
@@ -508,7 +513,13 @@ pub fn view(s: &State, message: &Message, k: &Kit) -> Vec<El> {
     out
 }
 
-fn chip(s: &State, message: &Message, reaction: &Reaction, k: &Kit) -> El {
+fn chip(
+    s: &State,
+    message: &Message,
+    reaction: &Reaction,
+    k: &Kit,
+    playback: crate::embeds::Playback,
+) -> El {
     let (name, count) = match reaction.id.as_str() {
         "" => (reaction.name.clone(), reaction.count),
         _ => (format!(":{}:", reaction.name), reaction.count),
@@ -552,7 +563,7 @@ fn chip(s: &State, message: &Message, reaction: &Reaction, k: &Kit) -> El {
         .fill(fill)
         .hover_fill(k.c.surface_hover)
         .border(1.0, border);
-    if let Some(image) = reaction_image(s, &reaction.id, &reaction.name, 20.) {
+    if let Some(image) = reaction_image(s, &reaction.id, &reaction.name, 20., playback) {
         chip = chip
             .child(image.key(format!(
                 "reaction-emoji-{}-{}",
@@ -593,7 +604,12 @@ fn chip(s: &State, message: &Message, reaction: &Reaction, k: &Kit) -> El {
 
 pub fn overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
     picker_overlay(s, k, cx, layer);
-    reactors_overlay(s, k, layer);
+    reactors_overlay(
+        s,
+        k,
+        layer,
+        crate::embeds::Playback::emoji(s, cx.is_reduced_motion()),
+    );
 }
 
 fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
@@ -607,6 +623,7 @@ fn picker_overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>)
         k,
         cx.window_width() - 22.,
         cx.window_height() - 40.,
+        crate::embeds::Playback::emoji(s, cx.is_reduced_motion()),
         move |s, _, emoji| s.react(&id, emoji),
         State::close_picker,
     );
@@ -644,6 +661,7 @@ pub fn emoji_panel(
     k: &Kit,
     max_width: f32,
     max_height: f32,
+    playback: crate::embeds::Playback,
     select: impl Fn(&mut State, &mut Tx, Emoji) + Clone + 'static,
     close: impl Fn(&mut State) + 'static,
 ) -> (f32, El) {
@@ -877,7 +895,7 @@ pub fn emoji_panel(
                     .flex_wrap()
                     .children(server.iter().map(|e| {
                         highlight(
-                            server_choice(s, select.clone(), e, k),
+                            server_choice(s, select.clone(), e, k, playback),
                             &format!("react-server-{}", e.id),
                         )
                     }))
@@ -966,8 +984,8 @@ pub fn emoji_panel(
             PickEntry::Server { emoji } => &emoji.name,
             PickEntry::CustomUnicode { .. } => &emoji.name,
         };
-        let preview =
-            avatars::emoji(s, &emoji.id, 32.).unwrap_or_else(|| emoji_glyph(&emoji.name, k));
+        let preview = avatars::emoji(s, avatars::emoji_asset_for(s, &emoji.id), 32., playback)
+            .unwrap_or_else(|| emoji_glyph(&emoji.name, k));
         let aliases = match entry {
             PickEntry::Standard { index } => CHOICES[*index].aliases.to_string(),
             _ => format!(":{label}:"),
@@ -1057,6 +1075,7 @@ fn server_choice(
     select: impl Fn(&mut State, &mut Tx, Emoji) + 'static,
     e: &ServerEmoji,
     k: &Kit,
+    playback: crate::embeds::Playback,
 ) -> El {
     let emoji = Emoji {
         name: e.name.clone(),
@@ -1075,7 +1094,7 @@ fn server_choice(
         .hover_fill(k.c.surface_hover);
     let hovered = PickEntry::Server { emoji: e.clone() };
     btn = btn.on_hover(move |s: &mut State| s.desk.reactions.hovered = Some(hovered.clone()));
-    if let Some(img) = avatars::emoji(s, &e.id, 32.0) {
+    if let Some(img) = avatars::emoji(s, avatars::emoji_asset_for(s, &e.id), 32., playback) {
         btn = btn.child(img);
     } else {
         btn = btn.child(
@@ -1088,11 +1107,17 @@ fn server_choice(
     btn.on_press(move |s: &mut State, tx: &mut Tx| select(s, tx, emoji.clone()))
 }
 
-fn reaction_image(s: &State, id: &str, name: &str, size: f32) -> Option<El> {
+fn reaction_image(
+    s: &State,
+    id: &str,
+    name: &str,
+    size: f32,
+    playback: crate::embeds::Playback,
+) -> Option<El> {
     if id.is_empty() {
         crate::twemoji::image(name, size)
     } else {
-        avatars::emoji(s, id, size)
+        avatars::emoji(s, avatars::emoji_asset_for(s, id), size, playback)
     }
 }
 
@@ -1136,7 +1161,7 @@ fn standard_choice(
         .on_press(move |s: &mut State, tx: &mut Tx| select(s, tx, emoji.clone()))
 }
 
-fn reactors_overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
+fn reactors_overlay(s: &State, k: &Kit, layer: &mut Vec<El>, playback: crate::embeds::Playback) {
     let Some(view) = &s.desk.reactions.reactors else {
         return;
     };
@@ -1161,7 +1186,7 @@ fn reactors_overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 id: r.id.clone(),
             };
             let msg_id = msg.id.clone();
-            let glyph = reaction_image(s, &r.id, &r.name, 20.).unwrap_or_else(|| {
+            let glyph = reaction_image(s, &r.id, &r.name, 20., playback).unwrap_or_else(|| {
                 text(if r.id.is_empty() {
                     r.name.clone()
                 } else {

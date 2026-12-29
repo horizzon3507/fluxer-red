@@ -19,6 +19,7 @@ use crate::{
     alerts::count,
     app::State,
     avatars, chat, glyphs, login, people,
+    prefs::DmPreviewMode,
     profile::ProfileSeed,
     session::Account,
     settings::{self, loudness, profile::status_dot},
@@ -704,6 +705,9 @@ fn channels(
         ch.url.hash(&mut h);
         ch.people.hash(&mut h);
         s.unread([ch]).hash(&mut h);
+        if community.is_none() && ch.kind != NOTES {
+            dm_preview(s, ch, s.unread([ch]).0).hash(&mut h);
+        }
         s.is_muted(community.map_or("", |c| &c.id), ch).hash(&mut h);
         if community.is_none() && ch.kind != NOTES && ch.people.len() == 1 {
             s.avatars
@@ -1018,6 +1022,12 @@ fn channels(
                     item = item.detail("silenciado");
                 }
                 let (unread, mentions) = s.unread([channel]);
+                if community.is_none()
+                    && channel.kind != NOTES
+                    && let Some(preview) = dm_preview(s, channel, unread)
+                {
+                    item = item.subtitle(preview).height(k.text_size(50.));
+                }
                 if mentions > 0 {
                     item = item.badge(count(mentions));
                 }
@@ -1222,6 +1232,63 @@ fn place_name(community: Option<&Community>) -> &str {
         Some(c) if c.name.is_empty() => "Comunidade sem nome",
         Some(c) => &c.name,
     }
+}
+
+fn dm_preview(s: &State, channel: &Channel, unread: bool) -> Option<String> {
+    match s.prefs.now.dm_preview_mode {
+        DmPreviewMode::None => return None,
+        DmPreviewMode::Unread if !unread => return None,
+        _ => {}
+    }
+    let preview = if let Some((id, summary)) = s.dm_previews.get(&channel.id)
+        && (id.len(), id.as_str()) >= (channel.last.len(), channel.last.as_str())
+    {
+        summary
+    } else {
+        &channel.preview
+    };
+    let preview = preview.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!preview.is_empty()).then_some(preview)
+}
+
+#[test]
+fn dm_preview_follows_preference_unread_and_latest_message() {
+    let mut state = State::new();
+    let spec = crate::app::spec();
+    spec.scenes
+        .iter()
+        .find(|(name, _)| *name == "chat")
+        .unwrap()
+        .1(&mut state);
+    let mut channel = state.directory().unwrap().direct[0].clone();
+    channel.last = "20".into();
+    channel.preview = "Bia: Do gateway".into();
+    assert_eq!(dm_preview(&state, &channel, true), None);
+    state.prefs.now.dm_preview_mode = DmPreviewMode::Unread;
+    assert_eq!(dm_preview(&state, &channel, false), None);
+    assert_eq!(
+        dm_preview(&state, &channel, true).as_deref(),
+        Some("Bia: Do gateway")
+    );
+    state.prefs.now.dm_preview_mode = DmPreviewMode::All;
+    let attempt = rune::machine::Attempt(0);
+    state.chat = Some(chat::Chat::new(attempt, channel.id.clone()));
+    state.on_room(
+        attempt,
+        fluxer_red_net::RoomNews::Page(fluxer_red_net::Page {
+            more: false,
+            messages: vec![chat::sample("20", "Do histórico")],
+        }),
+        &mut Tx::default(),
+    );
+    state.chat = None;
+    assert_eq!(
+        dm_preview(&state, &channel, false).as_deref(),
+        Some("Bia: Do histórico")
+    );
+    channel.last = "21".into();
+    channel.preview.clear();
+    assert_eq!(dm_preview(&state, &channel, false), None);
 }
 
 pub fn channel_name(channel: &Channel, in_community: bool) -> String {

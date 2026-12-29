@@ -298,6 +298,7 @@ pub fn overlay(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
             k,
             width + 2.,
             height - 40.,
+            Playback::emoji(s, cx.is_reduced_motion()),
             |s, tx, emoji| {
                 let code = if emoji.id.is_empty() {
                     emoji.name
