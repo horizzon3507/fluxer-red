@@ -467,7 +467,16 @@ fn api(
                     200,
                     json!({ "code": "fluxer-mock", "max_age": body["max_age"] }),
                 ),
-                (Method::Get, ["users", id, "profile"]) => mock_profile(id, query),
+                (Method::Get, ["users", id, "profile"]) => {
+                    let (status, mut profile) = mock_profile(id, query);
+                    if status == 200 {
+                        account::own_profile(&mut profile, query, &mut state.gateway);
+                    }
+                    (status, profile)
+                }
+                (Method::Post, ["users", "@me", "profile-badges", "preview"]) => {
+                    (200, account::badges(body))
+                }
                 (Method::Get, ["users", id]) => mock_user(id),
                 (Method::Post, ["channels", "messages", "bulk"]) => state.messages.bulk(body),
                 (_, ["users", "@me", "mentions", rest @ ..]) => {

@@ -276,6 +276,11 @@ impl State {
         {
             push(asset);
         }
+        for asset in self.profile_settings_assets() {
+            if !push(asset) {
+                return (out, false);
+            }
+        }
         for asset in self.desk.expressions.pending() {
             if !push(asset) {
                 return (out, false);

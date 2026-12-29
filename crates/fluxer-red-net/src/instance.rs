@@ -16,12 +16,16 @@ pub struct Instance {
     pub(crate) webapp: String,
     /// Where community icons and user avatars are served, if announced.
     media: Option<String>,
+    /// Where badge images are, if announced.
+    pub(crate) static_cdn: Option<String>,
 }
 
 /// A media asset served from the instance's media CDN.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Asset {
     Gif(String),
+    /// The whole address of a profile badge.
+    Badge(String),
     CommunityBanner {
         community: String,
         hash: String,
@@ -84,6 +88,8 @@ struct Endpoints {
     webapp: String,
     #[serde(default)]
     media: Option<String>,
+    #[serde(default)]
+    static_cdn: Option<String>,
 }
 
 impl Instance {
@@ -118,6 +124,12 @@ impl Instance {
             gateway: checked(&endpoints.gateway, "wss", local)?,
             webapp: checked(&endpoints.webapp, "https", local)?,
             media,
+            static_cdn: endpoints
+                .static_cdn
+                .as_deref()
+                .filter(|m| !m.is_empty())
+                .map(|m| checked(m, "https", local))
+                .transpose()?,
             address: address.to_owned(),
             http,
         })
@@ -143,7 +155,7 @@ impl Instance {
 
     /// The CDN address of a media asset, or `None` when none can be built.
     pub fn asset_url(&self, asset: &Asset) -> Option<String> {
-        if let Asset::Gif(url) = asset {
+        if let Asset::Gif(url) | Asset::Badge(url) = asset {
             return url.starts_with("https://").then(|| url.clone());
         }
         let base = self.media.as_deref()?;
@@ -264,6 +276,7 @@ mod tests {
             gateway: "wss://gateway.fluxer.com".into(),
             webapp: "https://fluxer.com".into(),
             media: Some("https://fluxerusercontent.com".into()),
+            static_cdn: None,
         };
         assert_eq!(
             instance.asset_url(&Asset::Icon {

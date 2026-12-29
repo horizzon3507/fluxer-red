@@ -3,7 +3,7 @@
 mod full;
 
 use fluxer_red_net::{
-    Asset, GuildMemberProfile, MutualGuild, NetError, Profile, ProfileDetails, ProfileUser,
+    Asset, Badge, GuildMemberProfile, MutualGuild, NetError, Profile, ProfileDetails, ProfileUser,
     Relationship,
 };
 use jiff::Timestamp;
@@ -13,7 +13,7 @@ use rune::{
 };
 use rune_kit::{Button, Kit};
 
-use crate::{app::State, avatars, login, session::Session, social};
+use crate::{app::State, avatars, login, session::Session, settings::profile::Upload, social};
 
 /// What is already known about a person before their profile arrives from the server.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -231,30 +231,63 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
     );
 }
 
-pub fn settings_preview(s: &State, name: &str, bio: &str, pronouns: &str, k: &Kit) -> El {
+/// An image chosen and not saved yet, the hash of the global one and that of the community one.
+pub type PreviewImage = (Option<Upload>, Option<String>, Option<String>);
+
+/// The profile as the settings have it, saved or not.
+pub struct Preview {
+    pub name: String,
+    pub pronouns: String,
+    pub bio: String,
+    pub accent: Option<u64>,
+    pub community: Option<String>,
+    pub avatar: PreviewImage,
+    pub banner: PreviewImage,
+    pub custom: String,
+    pub timezone: String,
+    pub badges: Vec<Badge>,
+}
+
+pub fn settings_preview(s: &State, preview: Preview, k: &Kit) -> El {
     let Session::SignedIn { account, .. } = &s.session else {
         return el();
     };
     let user = &account.user;
+    let (avatar_upload, avatar_hash, member_avatar) = preview.avatar;
+    let (banner_upload, banner_hash, member_banner) = preview.banner;
     let profile = Profile {
         user: ProfileUser {
             id: user.id.clone(),
             username: user.username.clone(),
-            discriminator: user.discriminator.clone(),
-            global_name: Some(name.to_owned()),
-            avatar: user.avatar.clone(),
-            pronouns: Some(pronouns.to_owned()),
-            bio: Some(bio.to_owned()),
-            accent_color: Some(0x6058c6),
+            discriminator: s
+                .own
+                .as_ref()
+                .map(|own| own.discriminator.clone())
+                .filter(|number| !number.is_empty())
+                .or_else(|| user.discriminator.clone()),
+            global_name: Some(preview.name.clone()),
+            avatar: avatar_hash,
+            banner: banner_hash,
+            pronouns: Some(preview.pronouns),
+            bio: Some(preview.bio),
+            accent_color: preview.accent,
             ..ProfileUser::default()
         },
+        guild_member: preview.community.as_ref().map(|_| GuildMemberProfile {
+            avatar: member_avatar,
+            ..GuildMemberProfile::default()
+        }),
+        guild_member_profile: preview.community.as_ref().map(|_| ProfileDetails {
+            banner: member_banner,
+            ..ProfileDetails::default()
+        }),
         ..Profile::default()
     };
     let card = ProfileCard {
         seed: ProfileSeed {
             user_id: user.id.clone(),
-            community: None,
-            name: name.into(),
+            community: preview.community,
+            name: preview.name.clone(),
             username: None,
             avatar: None,
             status: s.status().map(str::to_owned),
@@ -264,7 +297,88 @@ pub fn settings_preview(s: &State, name: &str, bio: &str, pronouns: &str, k: &Ki
         phase: Phase::Ready(Box::new(profile)),
         view: View::Preview,
     };
-    let (content, accent) = card_content(s, &card, true, k);
+    let (loaded, name, accent) = card_info(&card, k);
+    let mut top = banner(s, &card, accent, 105.);
+    if let Some(upload) = &banner_upload {
+        top = top.pixels_fit(upload.image.pixels(), SurfaceFit::Fill);
+    }
+    let mut face = avatar(s, &card, name, k, 80.);
+    if let Some(upload) = &avatar_upload {
+        face = face.child(
+            el().key("preview-avatar-upload")
+                .absolute(4., 4.)
+                .size(80., 80.)
+                .radius(40.)
+                .clip_rounded(40.)
+                .pixels_fit(upload.image.pixels(), SurfaceFit::Fill),
+        );
+    }
+    let mut content = col()
+        .fill(background(k))
+        .radius(5.5)
+        .clip_rounded(5.5)
+        .w_full()
+        .shrink_by(0.)
+        .child(
+            col()
+                .w_full()
+                .h(140.)
+                .child(top)
+                .child(face.absolute(10., 55.)),
+        );
+    if !preview.badges.is_empty() {
+        let mut badges = row().key("preview-badges").w_full().px(16.).gap(6.);
+        for badge in &preview.badges {
+            let image = badge
+                .image
+                .clone()
+                .and_then(|url| s.avatars.get(&Asset::Badge(url)));
+            badges = badges.child(match image {
+                Some(image) => el()
+                    .size(20., 20.)
+                    .label(badge.label.clone())
+                    .pixels_fit(image.pixels(), SurfaceFit::Fit),
+                None => text(badge.caption.clone().unwrap_or_else(|| badge.label.clone()))
+                    .font(k.ty.small_medium)
+                    .color(k.c.text_muted),
+            });
+        }
+        content = content.child(badges);
+    }
+    content = content.child(details(s, &card, loaded, name, false, k));
+    let mut extra = col().w_full().px(16.).pt(8.).gap(4.);
+    if !preview.custom.is_empty() {
+        extra = extra.child(
+            text(preview.custom)
+                .key("preview-custom")
+                .font(k.ty.ui)
+                .color(k.c.text_muted)
+                .wrap(),
+        );
+    }
+    if let Ok(zone) = jiff::tz::TimeZone::get(&preview.timezone)
+        && !preview.timezone.is_empty()
+    {
+        let now = Timestamp::now().to_zoned_datetime(zone);
+        extra = extra.child(
+            text(format!(
+                "Horário local: {:02}:{:02}",
+                now.hour(),
+                now.minute()
+            ))
+            .key("preview-time")
+            .font(k.ty.small)
+            .color(k.c.text_muted),
+        );
+    }
+    let content = content.child(extra).child(
+        col()
+            .key("profile-actions")
+            .px(12.)
+            .pt(20.)
+            .pb(12.)
+            .child(action(&card, true, k)),
+    );
     col()
         .key("settings-preview")
         .w_full()
@@ -902,6 +1016,7 @@ pub fn sample(s: &mut State) {
                 avatar: None,
                 roles: vec![],
                 joined_at: Some("2025-03-14T12:00:00Z".into()),
+                ..GuildMemberProfile::default()
             }),
             guild_member_profile: None,
             mutual_guilds: vec![

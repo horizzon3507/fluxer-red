@@ -2,6 +2,7 @@
 
 mod account;
 pub mod discovery;
+mod edit;
 mod favorite_channels;
 mod files;
 mod gateway;
@@ -23,6 +24,7 @@ mod transfer;
 mod write;
 
 pub use account::User;
+pub use edit::{AVATAR_UNSET, BANNER_UNSET, Badge, BadgeChoice, MemberEdit, ProfileEdit, data_url};
 pub use favorite_channels::{FavoriteCategory, FavoriteChannel, FavoriteChannels, FavoriteEdit};
 pub use files::Attachment;
 pub use fluxer_red_core::{

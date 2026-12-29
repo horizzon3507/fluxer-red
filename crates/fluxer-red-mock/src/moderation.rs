@@ -82,10 +82,29 @@ pub(crate) fn api(
             {
                 return forbidden();
             }
+            let mut body = body.clone();
+            if !crate::account::keep_images(&mut body) {
+                return (400, json!({"code": "INVALID_FORM_BODY"}));
+            }
             let member = &mut guild["members"][at];
-            for key in ["nick", "communication_disabled_until", "timeout_reason"] {
+            let own: &[&str] = if me == target {
+                &[
+                    "pronouns",
+                    "bio",
+                    "accent_color",
+                    "avatar",
+                    "banner",
+                    "profile_flags",
+                ]
+            } else {
+                &[]
+            };
+            for key in ["nick", "communication_disabled_until", "timeout_reason"]
+                .iter()
+                .chain(own)
+            {
                 if let Some(value) = body.get(key) {
-                    member[key] = value.clone();
+                    member[*key] = value.clone();
                 }
             }
             let member = member.clone();

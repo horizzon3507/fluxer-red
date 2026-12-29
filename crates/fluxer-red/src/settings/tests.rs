@@ -1,10 +1,10 @@
-use fluxer_red_net::{Change, NetError, Notice, Own};
+use fluxer_red_net::{Change, MemberEdit, NetError, Notice, Own, ProfileEdit};
 use rune::{Env, Key, Runtime};
 
 use super::*;
 use crate::{app::spec, session::Session};
 
-fn scene(name: &str, size: (f32, f32)) -> Runtime<State> {
+pub(super) fn scene(name: &str, size: (f32, f32)) -> Runtime<State> {
     let mut state = State::new();
     let scenes = spec().scenes;
     scenes.iter().find(|(n, _)| *n == name).unwrap().1(&mut state);
@@ -14,13 +14,13 @@ fn scene(name: &str, size: (f32, f32)) -> Runtime<State> {
     rt
 }
 
-fn settle(rt: &mut Runtime<State>) {
+pub(super) fn settle(rt: &mut Runtime<State>) {
     for _ in 0..60 {
         rt.frame(1.0 / 60.0);
     }
 }
 
-fn press(rt: &mut Runtime<State>, key: &str) {
+pub(super) fn press(rt: &mut Runtime<State>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is drawn"));
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
@@ -36,8 +36,9 @@ fn desktop_search_finds_the_section_for_an_option_and_resets_on_close() {
     press(&mut rt, "settings-search");
     write(&mut rt, "Apelido");
     assert!(rt.find("settings-tabs-0").is_none());
-    press(&mut rt, "settings-tabs-3");
-    assert_eq!(rt.state.settings.open, Some(Tab::Community));
+    assert!(rt.find("settings-tabs-3").is_none());
+    press(&mut rt, "settings-tabs-2");
+    assert_eq!(rt.state.settings.open, Some(Tab::Profile));
     press(&mut rt, "settings-close");
     assert!(rt.state.settings.search.text.is_empty());
     assert!(rt.state.settings.open.is_none());
@@ -108,7 +109,7 @@ fn speech_sample_uses_selected_speed_and_reports_failure() {
 }
 
 #[test]
-fn profile_type_opens_the_community_nickname_editor() {
+fn profile_type_edits_the_community_profile_in_place() {
     let mut rt = scene("settings-profile", (1440., 900.));
     assert_eq!(rt.presented("profile-type-trigger").unwrap().0[3], 44.);
     for key in ["profile-handle", "profile-status", "profile-meta"] {
@@ -118,11 +119,17 @@ fn profile_type_opens_the_community_nickname_editor() {
     assert!(rt.find("profile-edit").is_none());
     press(&mut rt, "profile-type-trigger");
     press(&mut rt, "profile-type-option-10");
-    assert_eq!(rt.state.settings.open, Some(Tab::Community));
-    assert_eq!(rt.state.settings.form.place.as_deref(), Some("10"));
-    assert!(rt.find("nick").is_some());
-    press(&mut rt, "settings-tabs-2");
     assert_eq!(rt.state.settings.open, Some(Tab::Profile));
+    assert!(rt.find("nick").is_some());
+    assert!(rt.find("profile-scope-note").is_some());
+    for gone in [
+        "display-name",
+        "change-username",
+        "edit-local-time",
+        "badges",
+    ] {
+        assert!(rt.find(gone).is_none(), "{gone}");
+    }
 }
 
 #[test]
@@ -289,6 +296,8 @@ fn the_window_fits_the_smallest_app() {
         "settings-notices",
         "settings-profile",
         "settings-community",
+        "settings-profile-community",
+        "settings-profile-badges",
     ] {
         let rt = scene(name, (360.0, 480.0));
         let ([x, y, w, h], _) = rt.presented("settings-panel").unwrap();
@@ -299,24 +308,24 @@ fn the_window_fits_the_smallest_app() {
     }
 }
 
-fn write(rt: &mut Runtime<State>, words: &str) {
+pub(super) fn write(rt: &mut Runtime<State>, words: &str) {
     rt.paste(words);
     settle(rt);
 }
 
-fn save(rt: &mut Runtime<State>) -> Vec<Change> {
+pub(super) fn save(rt: &mut Runtime<State>) -> Vec<Change> {
     press(rt, "save");
     rt.state.settings.form.sent().to_vec()
 }
 
-fn answer(rt: &mut Runtime<State>, change: &Change, result: Result<(), NetError>) {
+pub(super) fn answer(rt: &mut Runtime<State>, change: &Change, result: Result<(), NetError>) {
     rt.update(|s, _| s.on_changed(change, result));
     settle(rt);
 }
 
 #[test]
 fn a_status_shows_at_once_and_goes_back_if_refused() {
-    let mut rt = scene("settings-profile", (1080.0, 720.0));
+    let mut rt = scene("settings-profile", (1080.0, 2400.0));
     assert_eq!(rt.state.status(), Some("dnd"));
     press(&mut rt, "status-1");
     assert_eq!(rt.state.status(), Some("idle"));
@@ -336,11 +345,10 @@ fn saving_sends_only_what_changed_and_keeps_the_rest_of_it() {
     write(&mut rt, "/elas");
     settle(&mut rt);
     let sent = save(&mut rt);
-    let change = Change::Profile {
-        name: "Marina".into(),
-        pronouns: "ela/dela/elas".into(),
-        bio: "Leio de tudo.\nModero o Fluxer em Português.".into(),
-    };
+    let change = Change::Profile(Box::new(ProfileEdit {
+        pronouns: Some("ela/dela/elas".into()),
+        ..ProfileEdit::default()
+    }));
     assert_eq!(sent, std::slice::from_ref(&change));
     // Nothing goes twice.
     assert_eq!(save(&mut rt), std::slice::from_ref(&change));
@@ -376,25 +384,29 @@ fn a_change_from_another_client_does_not_lose_what_is_being_written() {
     settle(&mut rt);
     let sent = save(&mut rt);
     assert!(
-        matches!(&sent[..], [Change::Profile { name, pronouns, .. }]
-            if name == "Outra" && pronouns == "ela/dela!"),
+        matches!(&sent[..], [Change::Profile(edit)]
+            if edit.name.is_none() && edit.pronouns.as_deref() == Some("ela/dela!")),
         "{sent:?}"
     );
 }
 
 #[test]
 fn a_nickname_is_for_the_chosen_community() {
-    let mut rt = scene("settings-community", (1080.0, 980.0));
+    let mut rt = scene("settings-profile-community", (1080.0, 980.0));
     press(&mut rt, "nick");
     rt.key(KeyEvent::from(Key::End));
     write(&mut rt, "zinha");
     settle(&mut rt);
-    let nick = |community: &str, nick: &str| Change::Nick {
-        community: community.into(),
-        nick: nick.into(),
+    let change = Change::Member {
+        community: "10".into(),
+        edit: Box::new(MemberEdit {
+            nick: Some("Marizinha".into()),
+            ..MemberEdit::default()
+        }),
     };
-    assert_eq!(save(&mut rt), [nick("10", "Marizinha")]);
-    rt.update(|s, _| s.choose_place("11"));
+    assert_eq!(save(&mut rt), std::slice::from_ref(&change));
+    answer(&mut rt, &change, Ok(()));
+    rt.update(|s, _| s.choose_profile(Some("11".into())));
     settle(&mut rt);
     assert!(rt.find("nick").is_none(), "this one doesn't allow it");
 }
@@ -425,7 +437,8 @@ fn a_saved_name_takes_in_what_comes_next() {
     write(&mut rt, " S. ");
     settle(&mut rt);
     let sent = save(&mut rt);
-    assert!(matches!(&sent[..], [Change::Profile { name, .. }] if name == "Marina S."));
+    assert!(matches!(&sent[..], [Change::Profile(edit)]
+        if edit.name.as_deref() == Some("Marina S.")));
     answer(&mut rt, &sent[0], Ok(()));
     for name in ["Marina S.", "Nina"] {
         rt.update(|s, _| {
@@ -441,12 +454,12 @@ fn a_saved_name_takes_in_what_comes_next() {
     write(&mut rt, "/elas");
     settle(&mut rt);
     let sent = save(&mut rt);
-    assert!(matches!(&sent[..], [Change::Profile { name, .. }] if name == "Nina"));
+    assert!(matches!(&sent[..], [Change::Profile(edit)] if edit.name.is_none()));
 }
 
 #[test]
 fn the_last_status_chosen_goes_last() {
-    let mut rt = scene("settings-profile", (1080.0, 720.0));
+    let mut rt = scene("settings-profile", (1080.0, 2400.0));
     press(&mut rt, "status-1");
     press(&mut rt, "status-0");
     let first = Change::Status("idle".into());

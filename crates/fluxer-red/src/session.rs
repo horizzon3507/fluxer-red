@@ -1,6 +1,6 @@
 //! Who is signed in, and how the app gets there.
 
-use fluxer_red_net::{Change, Directory, Members, NetError, Own, Secret, User};
+use fluxer_red_net::{Badge, Change, Directory, Members, NetError, Own, Profile, Secret, User};
 use rune::machine::{Attempt, Effects, Seq};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +94,12 @@ pub enum Answer {
     Changed(Change, Result<(), NetError>),
     Down,
     Outdated,
+    /// The profile of the account in this community.
+    MemberProfile {
+        community: String,
+        result: Box<Result<Profile, NetError>>,
+    },
+    Badges(Result<Vec<Badge>, NetError>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,6 +203,8 @@ impl Session {
             | Answer::FavoriteChannels(_)
             | Answer::Own(_)
             | Answer::Changed(..)
+            | Answer::MemberProfile { .. }
+            | Answer::Badges(..)
             | Answer::Down
             | Answer::Outdated => {
                 return effects;

@@ -270,6 +270,31 @@ pub struct Own {
     /// How the account wants replies to mention it, or 0 for no preference.
     #[serde(default)]
     pub mention: u64,
+    #[serde(default)]
+    pub discriminator: String,
+    /// The profile banner hash on the media CDN.
+    #[serde(default)]
+    pub banner: String,
+    /// The color of the profile, as `0xRRGGBB`.
+    #[serde(default)]
+    pub accent: Option<u64>,
+    /// The IANA time zone of the profile's local time, or empty.
+    #[serde(default)]
+    pub timezone: String,
+    /// Who sees the local time: 1 everyone, 2 friends, 4 community members.
+    #[serde(default)]
+    pub timezone_flags: u64,
+    /// The badges hidden from other people.
+    #[serde(default)]
+    pub hidden_badges: Vec<String>,
+    #[serde(default)]
+    pub badge_masked: bool,
+    #[serde(default)]
+    pub badge_date_hidden: bool,
+    #[serde(default)]
+    pub pass_date_hidden: bool,
+    #[serde(default)]
+    pub pass_count_hidden: bool,
 }
 
 /// The account's notification settings in a community, or for direct messages.

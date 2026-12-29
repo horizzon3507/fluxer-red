@@ -55,6 +55,8 @@ pub struct State {
     pub zone: TimeZone,
     pub prefs: Store,
     pub settings: Settings,
+    /// The avatar and banner hashes of the community profile being edited.
+    pub member_images: (Option<String>, Option<String>),
     /// The account as every client sees it, once the live connection said it.
     pub own: Option<Own>,
     pub(crate) directory_revision: u64,
@@ -95,6 +97,7 @@ impl State {
             zone: TimeZone::system(),
             prefs: Store::loaded(),
             settings: Settings::default(),
+            member_images: (None, None),
             own: None,
             directory_revision: 0,
             channel_rules_revision: 0,
@@ -161,6 +164,18 @@ impl State {
         if let Event::Answer(attempt, Answer::Own(own)) = event {
             if self.is_current(attempt) {
                 self.on_own(*own);
+            }
+            return;
+        }
+        if let Event::Answer(attempt, Answer::MemberProfile { community, result }) = event {
+            if self.is_current(attempt) {
+                self.on_member_profile(&community, *result);
+            }
+            return;
+        }
+        if let Event::Answer(attempt, Answer::Badges(result)) = event {
+            if self.is_current(attempt) {
+                self.on_badges(result);
             }
             return;
         }
@@ -931,6 +946,32 @@ pub fn spec() -> AppSpec<State> {
                 s.chat = Some(sample_chat(chat::samples()));
                 s.on_own(settings::profile::sample());
                 s.settings.open = Some(Tab::Profile);
+            }),
+            ("settings-profile-community", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                s.on_own(settings::profile::sample());
+                s.settings.open = Some(Tab::Profile);
+                s.choose_profile(Some("10".into()));
+            }),
+            ("settings-profile-badges", |s| {
+                in_channel(s);
+                s.chat = Some(sample_chat(chat::samples()));
+                s.on_own(settings::profile::sample());
+                s.settings.open = Some(Tab::Profile);
+                s.on_badges(Ok([
+                    ("visionary", "Visionary do Fluxer", "Visionary"),
+                    ("bug_hunter", "Caça-bugs do Fluxer", "Bugs"),
+                ]
+                .map(|(key, label, caption)| {
+                    let mut badge = fluxer_red_net::Badge::default();
+                    badge.key = key.into();
+                    badge.kind = key.into();
+                    badge.label = label.into();
+                    badge.caption = Some(caption.into());
+                    badge
+                })
+                .into()));
             }),
             ("settings-community", |s| {
                 in_channel(s);

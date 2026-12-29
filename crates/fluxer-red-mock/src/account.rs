@@ -57,6 +57,19 @@ pub(crate) fn patch(path: &[&str], body: &Value, state: &mut State) -> (u16, Val
             if too_long(body, &[("global_name", 32), ("pronouns", 40), ("bio", 320)]) {
                 return invalid();
             }
+            let mut body = body.clone();
+            if let Some(fields) = body.as_object_mut() {
+                let proof = fields.remove("password");
+                fields.remove("mfa_method");
+                fields.remove("mfa_code");
+                if fields.contains_key("username") && proof.is_none() {
+                    return (403, json!({ "code": "SUDO_MODE_REQUIRED" }));
+                }
+            }
+            if !keep_images(&mut body) {
+                return invalid();
+            }
+            let body = &body;
             merge(&mut gateway.user, body);
             // The server answers the `mention_flags` of a PATCH as `mention_reply_flags` in the
             // user object.
@@ -105,6 +118,75 @@ pub(crate) fn patch(path: &[&str], body: &Value, state: &mut State) -> (u16, Val
         }
         _ => crate::not_found(),
     }
+}
+
+/// Puts a hash in the place of each image sent, as the media service would.
+pub(crate) fn keep_images(body: &mut Value) -> bool {
+    for key in ["avatar", "banner"] {
+        match body.get(key) {
+            Some(Value::String(url)) if url.starts_with("data:image/") => {
+                body[key] = json!(format!("new-{key}-{}", url.len()));
+            }
+            Some(Value::String(_)) => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// Shows what the account saved for itself in the community asked for.
+pub(crate) fn own_profile(profile: &mut Value, query: &str, gateway: &mut crate::gateway::State) {
+    if profile["user"]["id"] != gateway.user["id"] {
+        return;
+    }
+    let saved = |value: &Value| (!value.is_null()).then(|| value.clone());
+    for key in ["global_name", "avatar", "banner", "accent_color", "bio"] {
+        if let Some(value) = saved(&gateway.user[key]) {
+            profile["user"][key] = value;
+        }
+    }
+    for key in ["banner", "accent_color", "bio", "pronouns"] {
+        if let Some(value) = saved(&gateway.user[key]) {
+            profile["user_profile"][key] = value;
+        }
+    }
+    let guild = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("guild_id="));
+    let Some(member) = guild.and_then(|id| gateway.own_member(id)) else {
+        return;
+    };
+    for key in ["nick", "avatar", "banner", "profile_flags"] {
+        profile["guild_member"][key] = member[key].clone();
+    }
+    profile["guild_member_profile"] = json!({
+        "bio": member["bio"],
+        "pronouns": member["pronouns"],
+        "accent_color": member["accent_color"],
+        "banner": member["banner"],
+    });
+}
+
+/// The badges of the account, hidden or not as the choice says.
+pub(crate) fn badges(choice: &Value) -> Value {
+    let hidden = |key: &str| {
+        choice["hidden_profile_badges"]
+            .as_array()
+            .is_some_and(|keys| keys.iter().any(|k| k == key))
+    };
+    let badge = |key: &str, label: &str, caption: &str| {
+        json!({
+            "key": key, "kind": key, "label": label, "caption": caption,
+            "asset": null, "asset_url": null, "hidden": hidden(key),
+        })
+    };
+    let own = [
+        badge("bug_hunter", "Caça-bugs do Fluxer", "Bugs"),
+        badge("visionary", "Visionary do Fluxer", "Visionary"),
+        badge("operator_pass", "Operator Pass", "Pass"),
+    ];
+    let shown: Vec<&Value> = own.iter().filter(|b| b["hidden"] == false).collect();
+    json!({ "profile_badges": shown, "own_badges": own })
 }
 
 fn merge(old: &mut Value, new: &Value) {
