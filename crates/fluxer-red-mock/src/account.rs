@@ -59,9 +59,12 @@ pub(crate) fn patch(path: &[&str], body: &Value, state: &mut State) -> (u16, Val
             }
             let mut body = body.clone();
             if let Some(fields) = body.as_object_mut() {
-                let proof = fields.remove("password");
+                let mut proof = fields.remove("password");
+                proof = fields.remove("mfa_code").or(proof);
+                if fields.remove("email_code_ticket").is_some() {
+                    proof = fields.remove("email_code").or(proof);
+                }
                 fields.remove("mfa_method");
-                fields.remove("mfa_code");
                 if fields.contains_key("username") && proof.is_none() {
                     return (403, json!({ "code": "SUDO_MODE_REQUIRED" }));
                 }

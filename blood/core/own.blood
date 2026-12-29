@@ -40,6 +40,7 @@ pub struct Own {
     pub badge_date_hidden: bool
     pub pass_date_hidden: bool
     pub pass_count_hidden: bool
+    pub traits: Vec<str>
 }
 
 /// The line under the name. Any of it can be empty.
@@ -70,6 +71,7 @@ priv struct WireOwn {
     priv timezone: Option<str>
     priv timezone_privacy_flags: Option<u64>
     priv hidden_profile_badges: Option<Vec<str>>
+    priv traits: Option<Vec<str>>
     priv premium_badge_masked: Option<bool>
     priv premium_badge_timestamp_hidden: Option<bool>
     priv operator_pass_badge_timestamp_hidden: Option<bool>
@@ -154,6 +156,7 @@ pub fn new_own() -> Own {
         badge_date_hidden: false
         pass_date_hidden: false
         pass_count_hidden: false
+        traits: Vec.new()
     }
 }
 
@@ -218,6 +221,10 @@ priv fn put_profile(mut own: Own, user: WireOwn) {
     own.accent = user.accent_color
     own.timezone = (user.timezone ?? "").clone()
     own.timezone_flags = user.timezone_privacy_flags ?? 1
+    own.traits = Vec.new()
+    if user.traits is Some(traits) {
+        for one in traits { own.traits.push(one.clone()) }
+    }
     own.hidden_badges = Vec.new()
     if user.hidden_profile_badges is Some(badges) {
         for badge in badges { own.hidden_badges.push(badge.clone()) }

@@ -1,7 +1,8 @@
 //! The account's status, its profile and its name in each community.
 
 use fluxer_red_net::{
-    Asset, Badge, Change, CustomStatus, Directory, NetError, Own, Profile, Rules, Volume,
+    Asset, BadgePreview, Change, CustomStatus, Directory, MemberEdit, NetError, Own, Plans,
+    Profile, Rules, Volume,
 };
 use jiff::Timestamp;
 use rune::{Color, El, TextEdit, Tx, col, row, text};
@@ -17,7 +18,7 @@ mod extras;
 #[cfg(test)]
 mod tests;
 
-use editor::{Draft, Editor, Global, Mode, member_edit, member_mode};
+use editor::{Draft, Editor, Global, Mode, Picture, member_edit, member_mode};
 pub use editor::{Refused, Slot, Upload};
 pub use extras::overlay;
 
@@ -33,10 +34,34 @@ const BIO_LIMIT: usize = 320;
 /// What the official client paints a profile without a color.
 const DEFAULT_ACCENT: u64 = 0x4641D9;
 
+/// The server counts a biography in UTF-16 units.
+fn bio_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
 /// The ID of the option for direct messages. No community has it.
 const DIRECT: &str = "direct";
 
 const STATUSES: [&str; 4] = ["online", "idle", "dnd", "invisible"];
+
+/// What the account's plan allows on the profile on the screen.
+pub(super) struct Allowed {
+    /// A banner, color and biography of its own, which only a community profile can lack.
+    pub community: bool,
+    pub banner: bool,
+    pub animated_avatar: bool,
+    pub premium_sold: bool,
+}
+
+fn global_look(flags: Option<u64>) -> MemberEdit {
+    MemberEdit {
+        bio: Some(String::new()),
+        accent: Some(None),
+        banner: Some(String::new()),
+        flags,
+        ..MemberEdit::default()
+    }
+}
 
 /// A text being changed, and the one the server has.
 #[derive(Debug, Default)]
@@ -47,7 +72,7 @@ pub struct Form {
     scope: Option<String>,
     member: Editor,
     /// The badges, once the server lists them.
-    badges: Option<Result<Vec<Badge>, ()>>,
+    badges: Option<Result<BadgePreview, ()>>,
     badge_search: TextEdit,
     modal: Option<extras::Modal>,
     fields: extras::Fields,
@@ -232,8 +257,13 @@ impl State {
                 if let Some(accent) = edit.accent {
                     member.accent.saved = accent;
                 }
-                member.avatar.mode.saved = member.avatar.mode.now;
-                member.banner.mode.saved = member.banner.mode.now;
+                if **edit == global_look(edit.flags) {
+                    member.bio.reset();
+                    member.sync_accent(None);
+                    member.set_accent(None);
+                    member.banner = Picture::default();
+                    self.member_images.1 = None;
+                }
                 reread = true;
             }
             Change::Username { .. } if result.is_ok() => form.modal = None,
@@ -243,7 +273,11 @@ impl State {
             if matches!(change, Change::Volume { .. } | Change::Channels { .. }) {
                 form.loudness.failed();
             }
-            form.trouble = Some(compose::explain(error));
+            form.trouble = Some(if matches!(change, Change::Username { .. }) {
+                extras::unconfirmed(error)
+            } else {
+                compose::explain(error)
+            });
         }
         if let Change::Status(sent) = change {
             let known = self.own.as_ref().is_some_and(|own| own.status == *sent);
@@ -292,6 +326,37 @@ impl State {
         for change in form.changes(own) {
             self.change(change);
         }
+    }
+
+    pub(super) fn allowed(&self) -> Allowed {
+        let traits = self.own.as_ref().map_or(&[][..], |own| &own.traits);
+        let plans = self.plans.as_ref();
+        let grants = |feature: fn(&Plans, &[String]) -> bool| {
+            plans.is_none_or(|plans| feature(plans, traits))
+        };
+        Allowed {
+            community: self.settings.form.scope.is_none() || grants(Plans::per_guild_profiles),
+            banner: grants(Plans::banner),
+            animated_avatar: grants(Plans::animated_avatar),
+            premium_sold: plans.is_some_and(|plans| plans.premium_sold),
+        }
+    }
+
+    /// Drops the banner, color and biography a community profile still has from a plan that
+    /// allowed them.
+    pub fn use_global_profile(&mut self) {
+        let form = &self.settings.form;
+        let Some(community) = form.scope.clone().filter(|_| form.sent.is_empty()) else {
+            return;
+        };
+        let flags = match form.member.avatar.mode.saved {
+            Mode::Unset => fluxer_red_net::AVATAR_UNSET,
+            _ => 0,
+        };
+        self.change(Change::Member {
+            community,
+            edit: Box::new(global_look(Some(flags))),
+        });
     }
 
     /// Shows the profile of a community, or the global one. Unsaved changes keep the one on screen.
@@ -398,18 +463,46 @@ impl State {
         }
     }
 
-    pub fn on_badges(&mut self, result: Result<Vec<Badge>, NetError>) {
+    fn send_email_code(&mut self) {
+        if let (
+            Some(service),
+            Session::SignedIn {
+                attempt, account, ..
+            },
+        ) = (&mut self.service, &self.session)
+        {
+            service.email_code(*attempt, account.token.clone());
+        }
+    }
+
+    pub fn on_email_code(&mut self, result: Result<String, NetError>) {
+        let form = &mut self.settings.form;
+        match result {
+            Ok(ticket) => {
+                form.fields.ticket = ticket;
+                form.fields.code = TextEdit::default();
+                form.trouble = None;
+            }
+            Err(error) => form.trouble = Some(extras::unconfirmed(&error)),
+        }
+    }
+
+    pub fn on_badges(&mut self, result: Result<BadgePreview, NetError>) {
         self.settings.form.badges = Some(result.map_err(|_| ()));
         self.show_avatars();
     }
 
     pub fn on_picture_chosen(&mut self, slot: Slot, result: Result<Upload, Refused>) {
+        let animated_avatar = self.allowed().animated_avatar;
         let form = &mut self.settings.form;
         // The profile on the screen can have changed while the dialog was open.
         if slot.community != form.scope {
             return;
         }
         match result {
+            Ok(upload) if !slot.banner && upload.animated() && !animated_avatar => {
+                form.trouble = Some("Avatares animados não estão liberados para sua conta.".into());
+            }
             Ok(upload) => {
                 let look = form.look_mut();
                 if slot.banner {
@@ -463,7 +556,9 @@ impl State {
         if let Some(Ok(badges)) = &form.badges {
             assets.extend(
                 badges
+                    .own
                     .iter()
+                    .chain(&badges.shown)
                     .filter_map(|badge| badge.image.clone().map(Asset::Badge)),
             );
         }
@@ -741,24 +836,22 @@ fn preview(s: &State, own: &Own, k: &Kit) -> El {
     };
     let (member_avatar, member_banner) = &s.member_images;
     // What the community shows: its own image, the global one or none.
-    let picture = |member: &editor::Picture,
-                   global: &editor::Picture,
-                   member_hash: Option<&String>,
-                   own_hash: &str| {
-        let everywhere = || {
-            let hash = (global.mode.now == Mode::Custom && !own_hash.is_empty())
-                .then(|| own_hash.to_owned());
-            (global.upload.clone(), hash, None)
+    let picture =
+        |member: &Picture, global: &Picture, member_hash: Option<&String>, own_hash: &str| {
+            let everywhere = || {
+                let hash = (global.mode.now == Mode::Custom && !own_hash.is_empty())
+                    .then(|| own_hash.to_owned());
+                (global.upload.clone(), hash, None)
+            };
+            if form.scope.is_none() {
+                return everywhere();
+            }
+            match member.mode.now {
+                Mode::Unset => (None, None, None),
+                Mode::Inherit => everywhere(),
+                Mode::Custom => (member.upload.clone(), None, member_hash.cloned()),
+            }
         };
-        if form.scope.is_none() {
-            return everywhere();
-        }
-        match member.mode.now {
-            Mode::Unset => (None, None, None),
-            Mode::Inherit => everywhere(),
-            Mode::Custom => (member.upload.clone(), None, member_hash.cloned()),
-        }
-    };
     crate::profile::settings_preview(
         s,
         crate::profile::Preview {
@@ -782,11 +875,7 @@ fn preview(s: &State, own: &Own, k: &Kit) -> El {
             custom: form.custom.words().to_owned(),
             timezone: form.global.timezone.now.clone(),
             badges: match &form.badges {
-                Some(Ok(badges)) => badges
-                    .iter()
-                    .filter(|b| !form.global.badges.now.hidden.contains(&b.key))
-                    .cloned()
-                    .collect(),
+                Some(Ok(badges)) => badges.shown.clone(),
                 _ => vec![],
             },
         },
@@ -902,11 +991,29 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
     if community.is_none() {
         fields = fields.child(extras::local_time(&form.global, k));
     }
+    let allowed = s.allowed();
+    let dimmed = if allowed.community { 1. } else { 0.5 };
+    fields = fields.child(extras::picture(s, false, k));
+    if !allowed.community {
+        fields = fields.child(extras::plan_notice(allowed.premium_sold, k));
+        let member = &form.member;
+        if s.member_images.1.is_some()
+            || !member.bio.saved.is_empty()
+            || member.accent.saved.is_some()
+        {
+            fields = fields.child(row().child(button(
+                "use-global-profile",
+                "Usar perfil global",
+                ButtonVariant::Neutral,
+                |s, _| s.use_global_profile(),
+                k,
+            )));
+        }
+    }
     fields = fields
-        .child(extras::picture(s, false, k))
         .child(extras::picture(s, true, k))
-        .child(extras::accent(form, k));
-    let count = look.bio.edit.text.chars().count();
+        .child(extras::accent(form, allowed.community, k).opacity(dimmed));
+    let count = bio_len(&look.bio.edit.text);
     fields = fields.child(
         col()
             .w_full()
@@ -922,6 +1029,7 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
                     .width(None)
                     .auto_grow(2, 5)
                     .max_len(BIO_LIMIT)
+                    .read_only(!allowed.community)
                     .on_edit(|s: &mut State| &mut s.settings.form.look_mut().bio.edit)
                     .build(k)
                     .key("bio")
@@ -932,7 +1040,8 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
                 &format!("Você pode usar links, emoji e Markdown. {count}/{BIO_LIMIT}"),
                 k,
             ))
-            .child(row().child(extras::emoji_button(k))),
+            .child(row().child(extras::emoji_button(allowed.community, k)))
+            .opacity(dimmed),
     );
     if community.is_none() {
         let now = s
@@ -1203,5 +1312,6 @@ pub fn sample() -> Own {
         badge_date_hidden: false,
         pass_date_hidden: false,
         pass_count_hidden: false,
+        traits: vec![],
     }
 }

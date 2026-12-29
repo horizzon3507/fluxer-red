@@ -694,6 +694,14 @@ impl Service {
         }));
     }
 
+    pub fn email_code(&mut self, attempt: Attempt, token: Secret) {
+        let (work, report) = (self.work.clone(), self.report.clone());
+        self.keep(spawn("email-code", move || {
+            let result = work.call(|instance| instance.sudo_email_code(&token));
+            report(attempt, Answer::EmailCode(result));
+        }));
+    }
+
     /// Changes the account itself. What is new comes through the live connection.
     pub fn change(&mut self, attempt: Attempt, token: Secret, change: Change) {
         let (work, report) = (self.work.clone(), self.report.clone());
@@ -1188,12 +1196,17 @@ impl Work {
         notify: &dyn Fn(Notice),
     ) -> Option<Answer> {
         let mut discovery_enabled = true;
+        let mut plans = None;
         loop {
             match self.instance() {
                 Ok(instance) => {
                     if discovery_enabled != instance.discovery_enabled {
                         discovery_enabled = instance.discovery_enabled;
                         show(Answer::DiscoveryEnabled(discovery_enabled));
+                    }
+                    if plans.as_ref() != Some(&instance.plans) {
+                        plans = Some(instance.plans.clone());
+                        show(Answer::Plans(instance.plans.clone()));
                     }
                     let mut tell = |news| match news {
                         News::Live(directory) => show(Answer::Live(directory)),

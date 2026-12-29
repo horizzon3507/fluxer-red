@@ -296,7 +296,16 @@ fn api(
                     "gateway": gateway,
                     "webapp": address,
                     "media": format!("{address}/media"),
-                }}),
+                },
+                "limits": { "rules": [{
+                    "id": "premium",
+                    "filters": { "traits": ["premium"] },
+                    "overrides": {
+                        "feature_per_guild_profiles": 1,
+                        "feature_animated_avatar": 1,
+                        "feature_animated_banner": 1,
+                    },
+                }]}}),
             )
         }
         (Method::Post, ["api", "v1", "auth", "handoff", "initiate"]) => {
@@ -349,6 +358,9 @@ fn api(
                 (Method::Get, ["users", "@me"]) => (200, state.gateway.user.clone()),
                 (Method::Get, ["users", "@me", "settings"]) => {
                     (200, state.gateway.user_settings.clone())
+                }
+                (Method::Post, ["users", "@me", "sudo", "email-code"]) => {
+                    (200, json!({ "ticket": "mock-ticket" }))
                 }
                 (_, ["guilds", guild, "members" | "bans", ..]) => {
                     moderation::api(method, guild, &rest[2..], body, state)
@@ -540,7 +552,7 @@ fn api(
 }
 
 fn user() -> Value {
-    json!({ "id": "1", "username": "marina", "global_name": "Marina", "avatar": "ava-marina", "mention_reply_flags": 0 })
+    json!({ "id": "1", "username": "marina", "global_name": "Marina", "avatar": "ava-marina", "mention_reply_flags": 0, "traits": ["premium"] })
 }
 
 fn mock_user(id: &str) -> (u16, Value) {

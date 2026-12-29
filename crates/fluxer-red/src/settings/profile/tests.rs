@@ -1,7 +1,8 @@
 use fluxer_red_net::{
-    AVATAR_UNSET, Badge, BadgeChoice, Change, MemberEdit, NetError, Profile, ProfileEdit, Secret,
+    AVATAR_UNSET, BadgeChoice, BadgePreview, Change, MemberEdit, NetError, Plans, Profile,
+    ProfileEdit, Secret,
 };
-use rune::{Key, KeyEvent, Runtime};
+use rune::{Key, KeyEvent, Runtime, TextEdit, image::ImageCache};
 
 use super::{
     super::tests::{answer, press, save, scene, settle, write},
@@ -37,14 +38,18 @@ fn unsaved_changes_hold_the_profile_type_until_reset() {
 #[test]
 fn the_accent_color_is_picked_typed_and_removed() {
     let mut rt = scene("settings-profile", TALL);
-    press(&mut rt, "accent-E06C75");
-    assert_eq!(sent_edit(&mut rt).accent, Some(Some(0xE06C75)));
+    press(&mut rt, "accent-swatch");
+    press(&mut rt, "square");
+    press(&mut rt, "color-done");
+    let picked = sent_edit(&mut rt).accent.flatten().expect("a color");
+    assert_ne!(picked, DEFAULT_ACCENT);
     let mut rt = scene("settings-profile", TALL);
     press(&mut rt, "accent-hex");
     write(&mut rt, "#112233");
     assert_eq!(sent_edit(&mut rt).accent, Some(Some(0x112233)));
     let mut rt = scene("settings-profile", TALL);
-    press(&mut rt, "accent-E06C75");
+    press(&mut rt, "accent-hex");
+    write(&mut rt, "#112233");
     press(&mut rt, "accent-reset");
     assert!(rt.find("save").is_none());
 }
@@ -92,17 +97,15 @@ fn badges_that_fail_or_are_none_say_so() {
     rt.update(|s, _| s.on_badges(Err(NetError::Unreachable("x".into()))));
     settle(&mut rt);
     assert!(rt.find("badges-retry").is_some());
-    rt.update(|s, _| s.on_badges(Ok(Vec::<Badge>::new())));
+    rt.update(|s, _| s.on_badges(Ok(BadgePreview::default())));
     settle(&mut rt);
     assert!(rt.find("badges-retry").is_none());
 }
 
 #[test]
-fn a_new_username_needs_the_password() {
+fn a_new_username_is_confirmed_with_the_password() {
     let mut rt = scene("settings-profile", TALL);
     press(&mut rt, "change-username");
-    press(&mut rt, "rename-submit");
-    assert!(rt.state.settings.form.sent().is_empty());
     press(&mut rt, "rename-password");
     write(&mut rt, "segredo");
     press(&mut rt, "rename-submit");
@@ -111,6 +114,7 @@ fn a_new_username_needs_the_password() {
         discriminator: "4821".into(),
         password: Secret::new("segredo".to_owned()),
         code: String::new(),
+        ticket: String::new(),
     };
     assert_eq!(rt.state.settings.form.sent(), std::slice::from_ref(&change));
     answer(&mut rt, &change, Err(NetError::Unreachable("x".into())));
@@ -155,7 +159,7 @@ fn a_chosen_image_is_checked_and_goes_as_data() {
     let dir = std::env::temp_dir().join(format!("fluxer-red-picture-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut rt = scene("settings-profile", TALL);
-    let cache = rune::image::ImageCache::new(std::sync::Arc::new(|| {}));
+    let cache = ImageCache::new(std::sync::Arc::new(|| {}));
     let slot = Slot {
         community: None,
         banner: false,
@@ -223,4 +227,144 @@ fn an_emoji_goes_into_the_biography() {
     assert!(rt.find("emoji-search").is_none());
     let bio = sent_edit(&mut rt).bio.unwrap();
     assert!(bio.contains('😀'), "{bio}");
+}
+
+/// The community profile of an account whose plan grants nothing.
+fn locked() -> Runtime<State> {
+    let mut rt = scene("settings-profile-community", TALL);
+    rt.update(|s, _| s.plans = Some(Plans::default()));
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn without_a_plan_the_community_banner_color_and_biography_are_locked() {
+    let mut rt = locked();
+    assert!(rt.find("plan-notice").is_some());
+    assert!(rt.find("banner-notice").is_some());
+    assert!(rt.find("use-global-profile").is_none(), "nothing to drop");
+    press(&mut rt, "accent-swatch");
+    assert!(rt.find("color-done").is_none());
+    press(&mut rt, "bio");
+    write(&mut rt, "nova");
+    press(&mut rt, "banner-Custom");
+    assert!(rt.find("save").is_none());
+
+    // The global profile keeps its color and biography.
+    rt.update(|s, _| s.choose_profile(None));
+    settle(&mut rt);
+    assert!(rt.find("plan-notice").is_none());
+    press(&mut rt, "accent-swatch");
+    assert!(rt.find("color-done").is_some());
+}
+
+#[test]
+fn use_global_profile_drops_what_an_old_plan_left() {
+    let mut rt = locked();
+    let look: Profile = serde_json::from_str(
+        r#"{"user":{"id":"1","username":"marina"},
+            "guild_member":{"profile_flags":1},
+            "guild_member_profile":{"bio":"antiga","accent_color":255,"banner":"b"}}"#,
+    )
+    .unwrap();
+    rt.update(|s, _| s.on_member_profile("10", Ok(look)));
+    settle(&mut rt);
+    press(&mut rt, "use-global-profile");
+    let sent = rt.state.settings.form.sent().to_vec();
+    let [change @ Change::Member { community, edit }] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(community, "10");
+    assert_eq!(
+        **edit,
+        MemberEdit {
+            bio: Some(String::new()),
+            accent: Some(None),
+            banner: Some(String::new()),
+            flags: Some(AVATAR_UNSET),
+            ..MemberEdit::default()
+        }
+    );
+    answer(&mut rt, change, Ok(()));
+    assert!(rt.find("use-global-profile").is_none());
+    assert!(rt.find("save").is_none());
+}
+
+#[test]
+fn a_time_zone_set_again_says_who_sees_it() {
+    let mut global = Global::default();
+    global.timezone_flags.sync(2);
+    global.timezone.now = "America/Sao_Paulo".into();
+    let edit = global.edit();
+    assert_eq!(edit.timezone_flags, Some(2));
+}
+
+#[test]
+fn a_custom_image_not_chosen_keeps_the_picture_hidden() {
+    let mut look = Editor::default();
+    look.avatar.mode.sync(Mode::Unset);
+    look.avatar.set(Mode::Custom);
+    look.banner.mode.sync(Mode::Custom);
+    look.banner.set(Mode::Inherit);
+    assert_eq!(member_edit(&look).flags, Some(AVATAR_UNSET));
+}
+
+#[test]
+fn the_biography_limit_counts_an_emoji_twice() {
+    let mut rt = scene("settings-profile", TALL);
+    press(&mut rt, "bio");
+    rt.update(|s, _| s.settings.form.global.look.bio.edit = TextEdit::new("a".repeat(319)));
+    settle(&mut rt);
+    press(&mut rt, "bio-emoji");
+    press(&mut rt, "emoji-search");
+    write(&mut rt, "grinning");
+    press(&mut rt, "emoji-😀");
+    assert!(rt.find("trouble").is_some());
+    assert_eq!(rt.state.settings.form.global.look.bio.edit.text.len(), 319);
+}
+
+#[test]
+fn an_account_without_a_password_confirms_with_a_code_by_email() {
+    let mut rt = scene("settings-profile", TALL);
+    press(&mut rt, "change-username");
+    rt.update(|s, _| s.on_email_code(Ok("bilhete".into())));
+    settle(&mut rt);
+    press(&mut rt, "rename-code");
+    write(&mut rt, "123456");
+    press(&mut rt, "rename-submit");
+    let change = Change::Username {
+        username: "marina".into(),
+        discriminator: "4821".into(),
+        password: Secret::new(String::new()),
+        code: "123456".into(),
+        ticket: "bilhete".into(),
+    };
+    assert_eq!(rt.state.settings.form.sent(), std::slice::from_ref(&change));
+}
+
+#[test]
+fn an_animated_avatar_needs_a_plan_that_grants_it() {
+    // A GIF with two frames of one pixel.
+    const GIF: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\
+        \x21\xf9\x04\x00\x0a\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\
+        \x21\xf9\x04\x00\x0a\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x4c\x01\x00\x3b";
+    let dir = std::env::temp_dir().join(format!("fluxer-red-gif-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("moving.gif");
+    std::fs::write(&path, GIF).unwrap();
+    let upload = Upload::read(&path, &ImageCache::new(std::sync::Arc::new(|| {})));
+    std::fs::remove_dir_all(dir).unwrap();
+    assert!(upload.as_ref().is_ok_and(Upload::animated));
+    let mut rt = scene("settings-profile", TALL);
+    rt.update(|s, _| {
+        s.plans = Some(Plans::default());
+        let slot = Slot {
+            community: None,
+            banner: false,
+        };
+        s.on_picture_chosen(slot, upload);
+    });
+    settle(&mut rt);
+    assert!(rt.find("trouble").is_some());
+    assert!(!rt.state.settings.form.global.look.avatar.changed());
 }

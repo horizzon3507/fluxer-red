@@ -70,10 +70,15 @@ pub struct Badge {
     pub hidden: bool,
 }
 
-#[derive(Deserialize)]
-struct BadgePreview {
-    #[serde(default)]
-    own_badges: Vec<Badge>,
+/// The badges as they would be with a choice.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct BadgePreview {
+    /// Every badge the account holds, in order, with whether it is hidden.
+    #[serde(default, rename = "own_badges")]
+    pub own: Vec<Badge>,
+    /// The badges other people would see.
+    #[serde(default, rename = "profile_badges")]
+    pub shown: Vec<Badge>,
 }
 
 /// The image as the server takes it, or `None` when it isn't one it takes.
@@ -170,23 +175,22 @@ fn put(body: &mut Map<String, Value>, key: &str, value: &Option<String>) {
 
 impl Instance {
     /// The account's badges as they would be with this choice. Nothing is saved.
-    pub fn badges(&self, token: &Secret, choice: &BadgeChoice) -> Result<Vec<Badge>, NetError> {
+    pub fn badges(&self, token: &Secret, choice: &BadgeChoice) -> Result<BadgePreview, NetError> {
         let mut body = Map::new();
         choice.put(&mut body);
-        let preview: BadgePreview = self.http.json(
+        let mut preview: BadgePreview = self.http.json(
             Method::POST,
             &self.url("/users/@me/profile-badges/preview"),
             Some(token),
             Some(&body.into()),
         )?;
-        let mut badges = preview.own_badges;
-        for badge in &mut badges {
+        for badge in preview.own.iter_mut().chain(&mut preview.shown) {
             if badge.image.is_none()
                 && let (Some(base), Some(hash)) = (&self.static_cdn, &badge.asset)
             {
                 badge.image = Some(format!("{base}/badges/{hash}.webp"));
             }
         }
-        Ok(badges)
+        Ok(preview)
     }
 }

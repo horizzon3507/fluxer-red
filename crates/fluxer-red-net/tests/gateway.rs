@@ -632,7 +632,8 @@ fn the_look_of_the_profile_is_saved_for_everywhere_and_for_one_community() {
     // What wasn't sent stays.
     assert_eq!(saved.name, "Marina");
     let listed = instance.badges(&secret, &badges).unwrap();
-    assert!(listed.iter().any(|b| b.key == "visionary" && b.hidden));
+    assert!(listed.own.iter().any(|b| b.key == "visionary" && b.hidden));
+    assert!(!listed.shown.iter().any(|b| b.key == "visionary"));
 
     change(Change::Member {
         community: "10".into(),
@@ -658,6 +659,7 @@ fn the_look_of_the_profile_is_saved_for_everywhere_and_for_one_community() {
         discriminator: String::new(),
         password: Secret::new(password),
         code: String::new(),
+        ticket: String::new(),
     };
     change(rename("senha"));
     own(&bench, |own| own.username == "mari");

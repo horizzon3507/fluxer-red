@@ -295,6 +295,9 @@ pub struct Own {
     pub pass_date_hidden: bool,
     #[serde(default)]
     pub pass_count_hidden: bool,
+    /// What the account's plan is known by, for the instance's limits.
+    #[serde(default)]
+    pub traits: Vec<String>,
 }
 
 /// The account's notification settings in a community, or for direct messages.

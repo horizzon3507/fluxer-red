@@ -1,3 +1,4 @@
+use crate::limits::{Limits, Plans};
 use serde::Deserialize;
 use ureq::http::{Method, Uri};
 
@@ -11,6 +12,7 @@ pub struct Instance {
     pub(crate) address: String,
     /// Has the version, and no slash at the end.
     pub(crate) api: String,
+    pub plans: Plans,
     pub discovery_enabled: bool,
     gateway: String,
     pub(crate) webapp: String,
@@ -68,11 +70,22 @@ struct Discovery {
     features: Features,
     #[serde(default)]
     community: CommunityOptions,
+    #[serde(default)]
+    limits: Limits,
+    #[serde(default)]
+    policy: Policy,
+}
+
+#[derive(Default, Deserialize)]
+struct Policy {
+    premium_mode: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
 struct Features {
     discovery_enabled: Option<bool>,
+    #[serde(default)]
+    self_hosted: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -105,6 +118,8 @@ impl Instance {
             endpoints,
             features,
             community,
+            limits,
+            policy,
         } = http.json(
             Method::GET,
             &format!("{address}/.well-known/fluxer"),
@@ -118,6 +133,11 @@ impl Instance {
             .map(|m| checked(m, "https", local))
             .transpose()?;
         Ok(Self {
+            plans: Plans {
+                limits,
+                premium_sold: !features.self_hosted
+                    || policy.premium_mode.as_deref() == Some("mirror"),
+            },
             discovery_enabled: features.discovery_enabled != Some(false)
                 && !community.single_community,
             api: format!("{}/v1", checked(&endpoints.api_public, "https", local)?),
@@ -269,6 +289,7 @@ mod tests {
     #[test]
     fn asset_urls_follow_the_media_cdn_layout() {
         let instance = Instance {
+            plans: Default::default(),
             discovery_enabled: true,
             http: Http::new(true),
             address: "https://fluxer.com".into(),

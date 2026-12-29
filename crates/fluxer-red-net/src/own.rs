@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use fluxer_red_core::{CustomStatus, Volume};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use ureq::http::Method;
 
@@ -26,6 +27,8 @@ pub enum Change {
         discriminator: String,
         password: Secret,
         code: String,
+        /// From `sudo_email_code`, when `code` came by email.
+        ticket: String,
     },
     /// How loud a community is, or direct messages with an empty ID. The two `no` fields are
     /// whether `@everyone`/`@here` and role mentions count as mentions of the account there.
@@ -45,7 +48,22 @@ pub enum Change {
     },
 }
 
+#[derive(Deserialize)]
+struct EmailCode {
+    ticket: String,
+}
+
 impl Instance {
+    /// Emails a code that confirms an account without a password or a second factor.
+    /// Returns the ticket that goes with it.
+    pub fn sudo_email_code(&self, token: &Secret) -> Result<String, NetError> {
+        let url = self.url("/users/@me/sudo/email-code");
+        let sent: EmailCode = self
+            .http
+            .json(Method::POST, &url, Some(token), Some(&json!({})))?;
+        Ok(sent.ticket)
+    }
+
     /// The live connection tells every session about the change, this one too.
     pub fn change(&self, token: &Secret, change: &Change) -> Result<(), NetError> {
         let (path, body) = match change {
@@ -67,12 +85,20 @@ impl Instance {
                 discriminator,
                 password,
                 code,
+                ticket,
             } => {
-                let mut body = json!({ "username": username, "password": password.expose() });
+                let mut body = json!({ "username": username });
+                if !password.expose().is_empty() {
+                    body["password"] = json!(password.expose());
+                }
                 if !discriminator.is_empty() {
                     body["discriminator"] = json!(discriminator);
                 }
-                if !code.is_empty() {
+                if !ticket.is_empty() {
+                    body["mfa_method"] = json!("email_code");
+                    body["email_code_ticket"] = json!(ticket);
+                    body["email_code"] = json!(code);
+                } else if !code.is_empty() {
                     body["mfa_method"] = json!("totp");
                     body["mfa_code"] = json!(code);
                 }

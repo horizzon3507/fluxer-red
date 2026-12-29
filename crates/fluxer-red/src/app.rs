@@ -57,6 +57,7 @@ pub struct State {
     pub settings: Settings,
     /// The avatar and banner hashes of the community profile being edited.
     pub member_images: (Option<String>, Option<String>),
+    pub plans: Option<fluxer_red_net::Plans>,
     /// The account as every client sees it, once the live connection said it.
     pub own: Option<Own>,
     pub(crate) directory_revision: u64,
@@ -98,6 +99,7 @@ impl State {
             prefs: Store::loaded(),
             settings: Settings::default(),
             member_images: (None, None),
+            plans: None,
             own: None,
             directory_revision: 0,
             channel_rules_revision: 0,
@@ -142,6 +144,15 @@ impl State {
             }
             return;
         }
+        let event = match event {
+            Event::Answer(attempt, Answer::Plans(plans)) => {
+                if self.is_current(attempt) {
+                    self.plans = Some(plans);
+                }
+                return;
+            }
+            event => event,
+        };
         if let Event::Answer(attempt, Answer::RefreshFavorites) = event {
             if self.is_current(attempt) {
                 self.refresh_favorite_channels();
@@ -176,6 +187,12 @@ impl State {
         if let Event::Answer(attempt, Answer::Badges(result)) = event {
             if self.is_current(attempt) {
                 self.on_badges(result);
+            }
+            return;
+        }
+        if let Event::Answer(attempt, Answer::EmailCode(result)) = event {
+            if self.is_current(attempt) {
+                self.on_email_code(result);
             }
             return;
         }
@@ -959,7 +976,7 @@ pub fn spec() -> AppSpec<State> {
                 s.chat = Some(sample_chat(chat::samples()));
                 s.on_own(settings::profile::sample());
                 s.settings.open = Some(Tab::Profile);
-                s.on_badges(Ok([
+                let badges: Vec<_> = [
                     ("visionary", "Visionary do Fluxer", "Visionary"),
                     ("bug_hunter", "Caça-bugs do Fluxer", "Bugs"),
                 ]
@@ -971,7 +988,11 @@ pub fn spec() -> AppSpec<State> {
                     badge.caption = Some(caption.into());
                     badge
                 })
-                .into()));
+                .into();
+                s.on_badges(Ok(fluxer_red_net::BadgePreview {
+                    shown: badges.clone(),
+                    own: badges,
+                }));
             }),
             ("settings-community", |s| {
                 in_channel(s);

@@ -74,6 +74,7 @@ impl<T: Clone + PartialEq> Pick<T> {
 pub struct Upload {
     pub(super) data: String,
     pub(crate) image: Image,
+    animated: bool,
 }
 
 /// Why an image can't be used.
@@ -95,6 +96,10 @@ impl Refused {
 }
 
 impl Upload {
+    pub(super) fn animated(&self) -> bool {
+        self.animated
+    }
+
     pub fn read(path: &Path, cache: &ImageCache) -> Result<Self, Refused> {
         let mut bytes = vec![];
         let mut read = || -> std::io::Result<()> {
@@ -116,11 +121,20 @@ impl Upload {
 
     pub(super) fn new(bytes: Vec<u8>, cache: &ImageCache) -> Result<Self, Refused> {
         let data = fluxer_red_net::data_url(&bytes).ok_or(Refused::NotAnImage)?;
+        let motion = cache.load_with_limits(
+            bytes.clone(),
+            ImageLimits::new().with_max_pixels(4096 * 4096),
+        );
+        let animated = motion.wait().is_ok() && motion.is_animated();
         let limits = ImageLimits::new()
             .with_first_frame_only(true)
             .with_max_source_pixels(8192 * 8192);
         let image = cache.load_scaled_with_limits(bytes, 300., 2., limits);
-        Ok(Self { data, image })
+        Ok(Self {
+            data,
+            image,
+            animated,
+        })
     }
 }
 
@@ -307,6 +321,8 @@ impl Global {
 
     pub fn edit(&self) -> ProfileEdit {
         let look = &self.look;
+        // The server shows a new time zone to everyone unless told who may see it.
+        let new_zone = self.timezone.saved.is_empty() && !self.timezone.now.is_empty();
         ProfileEdit {
             name: look.name.sent(),
             pronouns: look.pronouns.sent(),
@@ -315,9 +331,7 @@ impl Global {
             avatar: look.avatar.sent(),
             banner: look.banner.sent(),
             timezone: self.timezone.changed().then(|| self.timezone.now.clone()),
-            timezone_flags: self
-                .timezone_flags
-                .changed()
+            timezone_flags: (new_zone || self.timezone_flags.changed())
                 .then_some(self.timezone_flags.now),
             badges: self.badges.changed().then(|| self.badges.now.clone()),
         }
@@ -326,9 +340,14 @@ impl Global {
 
 pub(super) fn member_edit(look: &Editor) -> MemberEdit {
     let flags = (look.avatar.changed() || look.banner.changed()).then(|| {
-        let unset = |picture: &Picture, bit| match picture.mode.now {
-            Mode::Unset => bit,
-            _ => 0,
+        let unset = |picture: &Picture, bit| {
+            // A custom image that wasn't chosen leaves the server's mode as it is.
+            let mode = if picture.changed() {
+                picture.mode.now
+            } else {
+                picture.mode.saved
+            };
+            if mode == Mode::Unset { bit } else { 0 }
         };
         unset(&look.avatar, AVATAR_UNSET) | unset(&look.banner, BANNER_UNSET)
     });

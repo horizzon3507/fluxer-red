@@ -3,8 +3,8 @@
 mod full;
 
 use fluxer_red_net::{
-    Asset, Badge, GuildMemberProfile, MutualGuild, NetError, Profile, ProfileDetails, ProfileUser,
-    Relationship,
+    AVATAR_UNSET, Asset, BANNER_UNSET, Badge, GuildMemberProfile, MutualGuild, NetError, Profile,
+    ProfileDetails, ProfileUser, Relationship,
 };
 use jiff::Timestamp;
 use rune::{
@@ -65,6 +65,9 @@ impl ProfileCard {
         let Phase::Ready(profile) = &self.phase else {
             return None;
         };
+        if self.unset(profile, BANNER_UNSET) {
+            return None;
+        }
         let member = profile
             .guild_member_profile
             .as_ref()
@@ -89,8 +92,21 @@ impl ProfileCard {
         })
     }
 
+    /// Whether the community profile shows nothing here, not even the global image.
+    fn unset(&self, profile: &Profile, bit: u64) -> bool {
+        self.seed.community.is_some()
+            && profile
+                .guild_member
+                .as_ref()
+                .and_then(|member| member.profile_flags)
+                .is_some_and(|flags| flags & bit != 0)
+    }
+
     pub fn avatar_asset(&self) -> Option<Asset> {
         if let Phase::Ready(profile) = &self.phase {
+            if self.unset(profile, AVATAR_UNSET) {
+                return None;
+            }
             if let (Some(community), Some(hash)) = (&self.seed.community, profile.guild_avatar()) {
                 return Some(Asset::MemberAvatar {
                     community: community.clone(),
@@ -1301,5 +1317,31 @@ mod tests {
         rt.update(|s, tx| s.on(Event::SignOut, tx));
         rt.frame(1.0 / 60.0);
         assert!(rt.state.profile.is_none());
+    }
+
+    #[test]
+    fn a_hidden_community_picture_does_not_fall_back_to_the_global_one() {
+        let profile: Profile = serde_json::from_str(
+            r#"{"user":{"id":"2","username":"bia","avatar":"a","banner":"b"},
+                "guild_member":{"profile_flags":3}}"#,
+        )
+        .unwrap();
+        let mut card = ProfileCard {
+            seed: ProfileSeed {
+                user_id: "2".into(),
+                community: Some("10".into()),
+                name: "Bia".into(),
+                username: None,
+                avatar: None,
+                status: None,
+                color: 0,
+                focus_return: None,
+            },
+            phase: Phase::Ready(Box::new(profile)),
+            view: View::Popout,
+        };
+        assert!(card.avatar_asset().is_none() && card.banner_asset().is_none());
+        card.seed.community = None;
+        assert!(card.avatar_asset().is_some() && card.banner_asset().is_some());
     }
 }

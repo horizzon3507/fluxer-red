@@ -11,6 +11,7 @@ mod handoff;
 mod http;
 mod inbox;
 mod instance;
+mod limits;
 mod members_search;
 mod moderation;
 mod own;
@@ -24,7 +25,9 @@ mod transfer;
 mod write;
 
 pub use account::User;
-pub use edit::{AVATAR_UNSET, BANNER_UNSET, Badge, BadgeChoice, MemberEdit, ProfileEdit, data_url};
+pub use edit::{
+    AVATAR_UNSET, BANNER_UNSET, Badge, BadgeChoice, BadgePreview, MemberEdit, ProfileEdit, data_url,
+};
 pub use favorite_channels::{FavoriteCategory, FavoriteChannel, FavoriteChannels, FavoriteEdit};
 pub use files::Attachment;
 pub use fluxer_red_core::{
@@ -38,6 +41,7 @@ pub use handoff::{Handoff, HandoffStatus};
 pub use http::NetError;
 pub use inbox::{InboxRequest, MENTION_LIMIT, MentionFilters};
 pub use instance::{Asset, Instance};
+pub use limits::Plans;
 pub use members_search::{
     MemberSearchParams, MemberSearchResponse, MemberSupplemental, SearchableMember,
 };

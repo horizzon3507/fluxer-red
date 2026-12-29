@@ -1,33 +1,26 @@
 //! The username, the local time, the images, the color and the badges of the profile.
 
-use fluxer_red_net::{Badge, Change, Own, Secret};
+use fluxer_red_net::{Badge, Change, NetError, Own, Secret};
 use rune::{Color, El, FileDialogOptions, ScrollSpec, TextEdit, Tx, col, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Field, Kit, RadioGroup, RadioItem, TextInput, headless::Dialog,
+    Button, ButtonVariant, ColorPicker, Field, Hsv, Kit, RadioGroup, RadioItem, TextInput,
+    headless::Dialog,
 };
 
 use crate::{
     app::State,
-    compose::{emoji::CHOICES, normalize},
+    compose::{self, emoji::CHOICES, normalize},
     settings::{divider, field, heading, hint, switch_control},
 };
 
 use super::{
-    BIO_LIMIT, DEFAULT_ACCENT, Form, button,
+    BIO_LIMIT, DEFAULT_ACCENT, Form, bio_len, button,
     editor::{Global, Mode, Slot},
 };
 
 const EVERYONE: u64 = 1;
 const FRIENDS: u64 = 2;
 const COMMUNITIES: u64 = 4;
-const SWATCHES: [u64; 6] = [
-    DEFAULT_ACCENT,
-    0xE06C75,
-    0x61AFEF,
-    0x1AAF6E,
-    0xF0B232,
-    0x8E44AD,
-];
 /// How many time zones the list shows at once.
 const EMOJIS: usize = 160;
 const ZONES: usize = 60;
@@ -39,6 +32,7 @@ pub(super) enum Modal {
     Rename,
     TimeZone,
     Emoji,
+    Color,
 }
 
 /// What is written in the dialogs.
@@ -48,7 +42,9 @@ pub(super) struct Fields {
     emoji: TextEdit,
     discriminator: TextEdit,
     password: TextEdit,
-    code: TextEdit,
+    pub(super) code: TextEdit,
+    /// Set once a code went out by email.
+    pub(super) ticket: String,
     zone: TextEdit,
 }
 
@@ -160,6 +156,8 @@ pub(super) fn picture(s: &State, banner: bool, k: &Kit) -> El {
         (&look.avatar, "Avatar", "avatar")
     };
     let mode = picture.mode.now;
+    let allowed = s.allowed();
+    let uploads = !banner || allowed.banner;
     let mut control = col().w_full().gap(10.);
     if form.scope.is_some() {
         let lower = name.to_lowercase();
@@ -181,6 +179,7 @@ pub(super) fn picture(s: &State, banner: bool, k: &Kit) -> El {
         for (value, words) in modes {
             let item = RadioItem::new(words, mode == value)
                 .key(format!("{key}-{value:?}"))
+                .aria_disabled(banner && value == Mode::Custom && !(uploads && allowed.community))
                 .on_select(move |s: &mut State| {
                     let member = &mut s.settings.form.member;
                     let picture = if banner {
@@ -195,13 +194,17 @@ pub(super) fn picture(s: &State, banner: bool, k: &Kit) -> El {
         control = control.child(radios.build(k).key(format!("{key}-mode")));
     }
     if form.scope.is_none() || mode == Mode::Custom {
-        let mut buttons = row().gap(8.).child(
-            Button::new(format!("Alterar {}", name.to_lowercase()))
-                .variant(ButtonVariant::Neutral)
-                .on_press(move |s: &mut State, tx: &mut Tx| choose(s, banner, tx))
-                .build(k)
-                .key(format!("change-{key}")),
-        );
+        let mut buttons = row().gap(8.);
+        if uploads {
+            buttons = buttons.child(
+                Button::new(format!("Alterar {}", name.to_lowercase()))
+                    .variant(ButtonVariant::Neutral)
+                    .disabled(banner && !allowed.community)
+                    .on_press(move |s: &mut State, tx: &mut Tx| choose(s, banner, tx))
+                    .build(k)
+                    .key(format!("change-{key}")),
+            );
+        }
         if mode == Mode::Custom {
             buttons = buttons.child(
                 Button::new(format!("Remover {}", name.to_lowercase()))
@@ -219,80 +222,89 @@ pub(super) fn picture(s: &State, banner: bool, k: &Kit) -> El {
                     .key(format!("remove-{key}")),
             );
         }
-        control = control.child(buttons).child(hint(
-            if banner {
-                "PNG, JPEG, GIF ou WebP de até 10 MB. A instância pode exigir assinatura para banners."
-            } else {
-                "PNG, JPEG, GIF ou WebP de até 10 MB."
-            },
-            k,
-        ));
+        control = control.child(buttons);
+        if uploads {
+            control = control.child(hint("PNG, JPEG, GIF ou WebP de até 10 MB.", k));
+        }
+    }
+    if !uploads {
+        let words = if allowed.premium_sold {
+            "Banners de perfil exigem Plutonium."
+        } else {
+            "Banners de perfil não estão habilitados nesta instância."
+        };
+        control = control.child(hint(words, k).key("banner-notice"));
     }
     field(name, control, k)
 }
 
-pub(super) fn accent(form: &Form, k: &Kit) -> El {
+pub(super) fn plan_notice(premium_sold: bool, k: &Kit) -> El {
+    let words = if premium_sold {
+        "Personalizar banner, cor de destaque e biografia em cada comunidade exige Plutonium. Apelidos, avatares e pronomes são de graça para todos. Avatares animados precisam do Plutonium."
+    } else {
+        "Personalizar banner, cor de destaque e biografia em cada comunidade não está habilitado nesta instância. Apelidos, avatares e pronomes estão disponíveis para todos."
+    };
+    hint(words, k).key("plan-notice")
+}
+
+pub(super) fn accent(form: &Form, open: bool, k: &Kit) -> El {
     let look = form.look();
     let shown = look
         .accent
         .now
         .or(form.scope.as_ref().and(form.global.look.accent.now))
         .unwrap_or(DEFAULT_ACCENT);
-    let dot = |rgb: u64| {
-        col()
-            .size(28., 28.)
-            .radius(14.)
-            .shrink_by(0.)
-            .fill(Color::srgb(rgb as u32))
-    };
-    let mut swatches = row().gap(8.).items_center();
-    for rgb in SWATCHES {
-        let mut swatch = dot(rgb)
-            .key(format!("accent-{rgb:06X}"))
-            .role("button")
-            .label(format!("Cor #{rgb:06X}"))
-            .focusable(true)
-            .focus_ring(2., 2., k.c.border_focus)
-            .on_press(move |s: &mut State, _: &mut Tx| {
-                s.settings.form.look_mut().set_accent(Some(rgb));
-            });
-        if shown == rgb {
-            swatch = swatch.border(2., k.c.text_base);
-        }
-        swatches = swatches.child(swatch);
-    }
+    let swatch = col()
+        .key("accent-swatch")
+        .size(32., 32.)
+        .radius(8.)
+        .shrink_by(0.)
+        .fill(Color::srgb(shown as u32))
+        .border(1., k.c.border_base)
+        .role("button")
+        .label("Abrir seletor de cores")
+        .focusable(open)
+        .focus_ring(2., 2., k.c.border_focus)
+        .on_press(|s: &mut State, _: &mut Tx| {
+            if s.allowed().community {
+                s.settings.form.modal = Some(Modal::Color);
+            }
+        });
     field(
         "Cor de destaque",
         col()
             .w_full()
             .gap(8.)
             .child(hint("Personaliza a borda e o banner do seu perfil.", k))
-            .child(swatches)
             .child(
                 row()
                     .w_full()
                     .gap(8.)
                     .items_center()
-                    .child(dot(shown).key("accent-shown"))
                     .child(
                         TextInput::new(&look.hex)
                             .label("Cor em hexadecimal")
                             .placeholder("#4641D9")
                             .width(Some(120.))
                             .max_len(7)
+                            .read_only(!open)
                             .on_edit(|s: &mut State| &mut s.settings.form.look_mut().hex)
                             .on_change(|s: &mut State, _| s.settings.form.look_mut().read_accent())
                             .build(k)
                             .key("accent-hex")
                             .border(1., k.c.border_base),
                     )
-                    .child(button(
-                        "accent-reset",
-                        "Redefinir cor",
-                        ButtonVariant::Ghost,
-                        |s, _| s.settings.form.look_mut().set_accent(None),
-                        k,
-                    )),
+                    .child(swatch)
+                    .child(
+                        Button::new("Redefinir cor")
+                            .variant(ButtonVariant::Ghost)
+                            .disabled(!open)
+                            .on_press(|s: &mut State, _: &mut Tx| {
+                                s.settings.form.look_mut().set_accent(None);
+                            })
+                            .build(k)
+                            .key("accent-reset"),
+                    ),
             ),
         k,
     )
@@ -384,10 +396,10 @@ pub(super) fn badges(form: &Form, k: &Kit) -> El {
                     k,
                 )));
         }
-        Some(Ok(badges)) if badges.is_empty() => {
+        Some(Ok(badges)) if badges.own.is_empty() => {
             return section.child(hint("Você ainda não tem insígnias.", k));
         }
-        Some(Ok(badges)) => badges,
+        Some(Ok(badges)) => &badges.own,
     };
     let mut query = String::new();
     if badges.len() > MANY_BADGES {
@@ -430,7 +442,7 @@ fn rename(s: &mut State) {
     let form = &s.settings.form;
     let fields = &form.fields;
     let (username, password) = (fields.username.text.trim(), fields.password.text.clone());
-    if username.is_empty() || password.is_empty() || !form.sent.is_empty() {
+    if username.is_empty() || !form.sent.is_empty() {
         return;
     }
     let change = Change::Username {
@@ -438,14 +450,27 @@ fn rename(s: &mut State) {
         discriminator: fields.discriminator.text.trim().into(),
         password: Secret::new(password),
         code: fields.code.text.trim().into(),
+        ticket: fields.ticket.clone(),
     };
     s.settings.form.trouble = None;
     s.change(change);
 }
 
-pub(super) fn emoji_button(k: &Kit) -> El {
+/// Why a change to the account wasn't taken.
+pub(super) fn unconfirmed(error: &NetError) -> String {
+    match error {
+        NetError::Api { code, .. } if code == "SUDO_MODE_REQUIRED" => "Confirme com a senha, \
+            o código do autenticador ou um código por e-mail. Chaves de acesso ainda não \
+            funcionam no app; nesse caso, troque o nome pelo site."
+            .into(),
+        _ => compose::explain(error),
+    }
+}
+
+pub(super) fn emoji_button(open: bool, k: &Kit) -> El {
     Button::new("Abrir seletor de emoji")
         .variant(ButtonVariant::Ghost)
+        .disabled(!open)
         .build(k)
         .key("bio-emoji")
         .on_press(|s: &mut State, _: &mut Tx| {
@@ -510,12 +535,40 @@ fn emoji_body(form: &Form, k: &Kit) -> El {
 fn pick_emoji(s: &mut State, glyph: &str) {
     close(s);
     let bio = &mut s.settings.form.look_mut().bio.edit;
-    if bio.text.chars().count() + glyph.chars().count() > BIO_LIMIT {
+    if bio_len(&bio.text) + bio_len(glyph) > BIO_LIMIT {
         s.settings.form.trouble =
             Some("A bio está longa demais. Encurte o texto e tente de novo.".into());
         return;
     }
     bio.insert(glyph);
+}
+
+fn color_body(form: &Form, k: &Kit) -> El {
+    let look = form.look();
+    let shown = look.accent.now.unwrap_or(DEFAULT_ACCENT);
+    let [_, r, g, b] = (shown as u32).to_be_bytes();
+    col()
+        .w_full()
+        .gap(16.)
+        .items_center()
+        .child(
+            ColorPicker::new(Hsv::from_srgb8([r, g, b]))
+                .label("Seletor de cores")
+                .size(360., 200.)
+                .on_change(|s: &mut State, hsv, _| {
+                    let [r, g, b] = hsv.to_srgb8();
+                    let rgb = u64::from(u32::from_be_bytes([0, r, g, b]));
+                    s.settings.form.look_mut().set_accent(Some(rgb));
+                })
+                .build(k),
+        )
+        .child(row().w_full().justify_end().child(button(
+            "color-done",
+            "Concluir",
+            ButtonVariant::Contrast,
+            |s, _| close(s),
+            k,
+        )))
 }
 
 fn close(s: &mut State) {
@@ -574,12 +627,23 @@ fn rename_body(form: &Form, k: &Kit) -> El {
         ))
         .child(line(
             "rename-code",
-            "Código de autenticação (se você usa)",
+            if fields.ticket.is_empty() {
+                "Código de autenticação (se você usa)"
+            } else {
+                "Código enviado por e-mail"
+            },
             &fields.code,
             8,
             false,
             |s| &mut s.settings.form.fields.code,
         ));
+    body = body.child(row().child(button(
+        "rename-email",
+        "Sem senha? Receber código por e-mail",
+        ButtonVariant::Ghost,
+        |s, _| s.send_email_code(),
+        k,
+    )));
     if let Some(trouble) = &form.trouble {
         body = body.child(super::trouble_line(trouble, k));
     }
@@ -713,6 +777,7 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
         Some(Modal::Rename) => ("Alterar nome de usuário", rename_body(form, k)),
         Some(Modal::TimeZone) => ("Horário local do perfil", zone_body(form, k)),
         Some(Modal::Emoji) => ("Inserir emoji", emoji_body(form, k)),
+        Some(Modal::Color) => ("Cor de destaque", color_body(form, k)),
     };
     Dialog::new("profile-modal")
         .open(true)
