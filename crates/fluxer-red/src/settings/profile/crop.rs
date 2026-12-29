@@ -94,8 +94,6 @@ struct Shape {
     round: bool,
     max: (u32, u32),
     min: (u32, u32),
-    /// The size of the frame on the screen.
-    frame: (f32, f32),
 }
 
 fn shape(banner: bool) -> Shape {
@@ -105,7 +103,6 @@ fn shape(banner: bool) -> Shape {
             round: false,
             max: (2048, 723),
             min: (680, 240),
-            frame: (357., 126.),
         }
     } else {
         Shape {
@@ -113,7 +110,6 @@ fn shape(banner: bool) -> Shape {
             round: true,
             max: (1024, 1024),
             min: (256, 256),
-            frame: (248., 248.),
         }
     }
 }
@@ -179,20 +175,21 @@ impl Crop {
         self.mask = Pixels::from_rgba(width, height, rgba);
     }
 
-    /// The frame, which fits the stage and never leaves the image.
+    /// The frame, the largest of its shape inside the image as first shown.
     fn frame(&self) -> (f32, f32) {
-        let shape = shape(self.slot.banner);
+        let aspect = shape(self.slot.banner).aspect;
+        let (width, height) = self.fitted();
+        let wide = width.min(height * aspect);
+        (wide, wide / aspect)
+    }
+
+    /// The size of the image on the screen before any zoom.
+    fn fitted(&self) -> (f32, f32) {
         let fit = self.fit();
-        let (width, height) = (
+        (
             self.turned.width as f32 * fit,
             self.turned.height as f32 * fit,
-        );
-        let wide = shape
-            .frame
-            .0
-            .min(width)
-            .min(height.min(shape.frame.1) * shape.aspect);
-        (wide, wide / shape.aspect)
+        )
     }
 
     fn fit(&self) -> f32 {
@@ -284,7 +281,9 @@ impl Crop {
 
     /// Whether saving sends the chosen file itself.
     pub(super) fn keeps_original(&self) -> bool {
-        !self.edited() && self.skippable()
+        let (frame, image) = (self.frame(), self.fitted());
+        let covers = (image.0 - frame.0).abs() <= 1. && (image.1 - frame.1).abs() <= 1.;
+        !self.edited() && self.skippable() && covers
     }
 }
 
@@ -500,7 +499,10 @@ mod tests {
         assert!(crop(512, 512, false).keeps_original());
         assert!(!crop(2048, 2048, false).skippable());
         assert!(!crop(800, 400, false).skippable());
-        assert!(crop(680, 240, true).skippable());
+        assert!(crop(680, 240, true).keeps_original());
+        // Near enough to skip, but saving would cut what the frame leaves out.
+        let near = crop(1000, 991, false);
+        assert!(near.skippable() && !near.keeps_original());
         let mut zoomed = crop(512, 512, false);
         zoomed.zoom(1.5);
         assert!(zoomed.skippable() && !zoomed.keeps_original());

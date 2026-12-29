@@ -130,9 +130,10 @@ impl Upload {
 
     pub(super) fn new(bytes: Vec<u8>, cache: &ImageCache) -> Result<Self, Refused> {
         let data = fluxer_red_net::data_url(&bytes).ok_or(Refused::NotAnImage)?;
+        // Streaming keeps an animation too large to hold from passing for a still.
         let motion = cache.load_with_limits(
             bytes.clone(),
-            ImageLimits::new().with_max_pixels(4096 * 4096),
+            ImageLimits::new().with_stream_animations_over(0),
         );
         let animated = motion.wait().is_ok() && motion.is_animated();
         let limits = ImageLimits::new()

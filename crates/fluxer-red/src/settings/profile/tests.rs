@@ -439,3 +439,20 @@ fn the_picker_keeps_the_hue_of_a_gray_and_opens_on_the_inherited_color() {
     let second = rt.state.settings.form.picker.unwrap();
     assert!(second.h > first.h && first.h > 0., "{first:?} {second:?}");
 }
+
+#[test]
+fn an_animation_too_large_to_hold_is_not_taken_for_a_still() {
+    // Six one-pixel frames on a 4000 by 4000 canvas.
+    let mut gif = b"GIF89a\xa0\x0f\xa0\x0f\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+    for _ in 0..6 {
+        gif.extend_from_slice(b",\0\0\0\0\x01\0\x01\0\0\x02\x02\x44\x01\0");
+    }
+    gif.push(b';');
+    let folder = std::env::temp_dir().join(format!("fluxer-red-large-gif-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("large.gif");
+    std::fs::write(&path, gif).unwrap();
+    let upload = Upload::read(&path, &ImageCache::new(Arc::new(|| {}))).unwrap();
+    std::fs::remove_dir_all(folder).unwrap();
+    assert!(upload.animated());
+}
