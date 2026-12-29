@@ -1164,16 +1164,20 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                 let profile = seed(s, c, member);
                 let id = id.clone();
                 menu = menu.item(
-                    MenuItem::new("Ver perfil")
-                        .icon(&glyphs::USER)
+                    moderation::action_item("Ver perfil", &glyphs::USER, false, false, k)
                         .key("members-action-profile")
                         .on_select(move |s: &mut State| s.open_profile(profile.clone())),
                 );
                 menu = moderation::menu(s, c, member, menu, k).separator().item(
-                    MenuItem::new("Copiar ID de usuário")
-                        .icon(&glyphs::SNOWFLAKE)
-                        .key("members-action-copy")
-                        .on_select_tx(move |_: &mut State, tx| tx.copy(id.clone())),
+                    moderation::action_item(
+                        "Copiar ID de usuário",
+                        &glyphs::SNOWFLAKE,
+                        false,
+                        false,
+                        k,
+                    )
+                    .key("members-action-copy")
+                    .on_select_tx(move |_: &mut State, tx| tx.copy(id.clone())),
                 );
             }
         }

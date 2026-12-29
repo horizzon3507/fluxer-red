@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use fluxer_red_net::NetError;
-use rune::{Color, Icon, Span, rich};
+use rune::{Color, Icon, Span, el, icon, rich};
 use rune_kit::{
     Button, ButtonMetrics, ButtonSkin, ButtonVariant, ControlSize, Dialog, DialogMetrics,
     MenuCheckPlacement, MenuEntry, Placement, RadioGroup, RadioItem, RadioLook, Select,
@@ -16,6 +16,9 @@ use super::{
 use crate::{app::State as App, glyphs, service::MemberModeration};
 
 const ADMINISTRATOR: u64 = 8;
+const MODERATION_ACCENT: u32 = 0x4641d9;
+const ACTION_MENU_WIDTH: f32 = 236.;
+const ROLES_MENU_WIDTH: f32 = 204.;
 const DAY: u64 = 86400;
 const TIMEOUTS: &[(&str, u64)] = &[
     ("60 segundos", 60),
@@ -232,11 +235,47 @@ fn member_context<'a>(
 
 pub(super) fn action_menu(menu: Menu, k: &Kit) -> Menu {
     menu.standard()
-        .min_width(236.)
+        .min_width(ACTION_MENU_WIDTH)
+        .padding(6.)
         .surface_fill(Color::srgb(if k.dark { 0x2a2730 } else { 0xfbfbfc }))
         .border_color(k.c.border_base)
         .check_placement(MenuCheckPlacement::Trailing)
-        .check_color(Color::srgb(0x4641d9))
+        .check_color(Color::TRANSPARENT)
+}
+
+pub(super) fn action_item(
+    label: &str,
+    glyph: &'static Icon,
+    danger: bool,
+    disabled: bool,
+    k: &Kit,
+) -> MenuItem {
+    let ink = if disabled {
+        k.c.text_weak
+    } else if danger {
+        k.c.danger.fg
+    } else {
+        k.c.text_strong
+    };
+    MenuItem::new("")
+        .a11y_label(label)
+        .aria_disabled(disabled)
+        .lead(
+            row()
+                .w(ACTION_MENU_WIDTH - 30.)
+                .gap(8.)
+                .items_center()
+                .justify_between()
+                .child(
+                    text(label)
+                        .font(k.ty.text_small_medium)
+                        .color(ink)
+                        .wrap()
+                        .shrink()
+                        .min_w(0.),
+                )
+                .child(icon(glyph, k.text_size(16.)).color(ink).shrink_by(0.)),
+        )
 }
 
 pub(super) fn menu(
@@ -258,11 +297,8 @@ pub(super) fn menu(
         .is_some_and(|f| f.pending.is_some());
     let item = |label, key, action, danger, glyph: &'static Icon| {
         let id = member.user_id.clone();
-        MenuItem::new(label)
+        action_item(label, glyph, danger, pending, k)
             .key(key)
-            .icon(glyph)
-            .danger(danger)
-            .aria_disabled(pending)
             .on_select_tx(move |s: &mut App, tx| {
                 if let Some((_, _, member)) = member_context(s, &id) {
                     s.members_page.moderation.form = Some(Form::new(action, member));
@@ -291,9 +327,13 @@ pub(super) fn menu(
         menu = menu.separator();
         if caps.timeout {
             menu = menu.item(if checking {
-                MenuItem::new("Verificando suspensão temporária…")
-                    .icon(&glyphs::CLOCK)
-                    .aria_disabled(true)
+                action_item(
+                    "Verificando suspensão temporária…",
+                    &glyphs::CLOCK,
+                    false,
+                    true,
+                    k,
+                )
             } else if timed_out(c, &member.user_id) {
                 item(
                     "Remover suspensão temporária",
@@ -340,7 +380,7 @@ pub(super) fn menu(
                     s.members_page.moderation.roles_open,
                 )
                 .submenu_placement(Placement::LeftStart)
-                .submenu_min_width(204.)
+                .submenu_min_width(ROLES_MENU_WIDTH)
                 .on_submenu(|s: &mut App, open| s.members_page.moderation.roles_open = open),
         );
     }
@@ -641,30 +681,49 @@ fn roles(
     roles.sort_by(|a, b| compare_roles(b, a));
     let mut entries = Vec::with_capacity(roles.len());
     for role in roles {
-        let item = MenuItem::new(&role.name)
-            .lead(dot(role, k))
+        let label = row().gap(8.).items_center().child(dot(role, k)).child(
+            text(&role.name)
+                .font(k.ty.text_small_medium)
+                .color(k.c.text_strong)
+                .truncate()
+                .shrink()
+                .min_w(0.),
+        );
+        let item = MenuItem::new("")
+            .a11y_label(&role.name)
             .key(format!("members-moderation-role-{}", role.id));
         entries.push(MenuEntry::item(if c.can_manage_roles {
             let checked = member.role_ids.contains(&role.id);
+            let disabled = pending || !can_manage_role(c, me, role);
             let id = role.id.clone();
             let target = member.user_id.clone();
-            item.checked(checked)
-                .aria_disabled(pending || !can_manage_role(c, me, role))
-                .on_select_tx(move |s: &mut App, tx| {
-                    if let Some((_, _, member)) = member_context(s, &target) {
-                        let assigned = !member.role_ids.contains(&id);
-                        s.members_page.moderation.form = Some(Form::new(Action::Roles, member));
-                        s.send_moderation(
-                            MemberModeration::SetMemberRole {
-                                role: id.clone(),
-                                assigned,
-                            },
-                            tx,
-                        );
-                    }
-                })
+            item.lead(
+                row()
+                    .w(ROLES_MENU_WIDTH - 56.)
+                    .items_center()
+                    .justify_between()
+                    .gap(8.)
+                    .opacity(if disabled { 0.45 } else { 1. })
+                    .child(label.shrink().min_w(0.))
+                    .child(role_checkbox(checked, k)),
+            )
+            .checked(checked)
+            .aria_disabled(disabled)
+            .on_select_tx(move |s: &mut App, tx| {
+                if let Some((_, _, member)) = member_context(s, &target) {
+                    let assigned = !member.role_ids.contains(&id);
+                    s.members_page.moderation.form = Some(Form::new(Action::Roles, member));
+                    s.send_moderation(
+                        MemberModeration::SetMemberRole {
+                            role: id.clone(),
+                            assigned,
+                        },
+                        tx,
+                    );
+                }
+            })
         } else {
-            item.aria_disabled(true)
+            item.lead(label).aria_disabled(true)
         }));
     }
     let error = s
@@ -683,6 +742,18 @@ fn roles(
         ));
     }
     entries
+}
+
+fn role_checkbox(checked: bool, k: &Kit) -> El {
+    let size = k.text_size(16.);
+    let box_el = el().size(size, size).shrink_by(0.).radius(4.).center();
+    if checked {
+        box_el
+            .fill(Color::srgb(MODERATION_ACCENT))
+            .child(icon(k.glyph.check_small, k.text_size(14.)).color(Color::WHITE))
+    } else {
+        box_el.border(1., Color::srgb(if k.dark { 0x8d8898 } else { 0x75717f }))
+    }
 }
 
 fn dialog_kit(k: &Kit) -> Kit {
@@ -711,8 +782,11 @@ fn dialog_kit(k: &Kit) -> Kit {
     k.metrics.radio_look = Some(RadioLook {
         size: 18.,
         dot_size: 6.,
-        checked_fill: Some(Color::srgb(0x4641d9)),
-        checked_border: Some(Color::srgb(0x4641d9)),
+        border_width: 1.,
+        unchecked_fill: Some(Color::srgb(if k.dark { 0x2c2932 } else { 0xd0cfd4 })),
+        unchecked_border: Some(Color::srgb(if k.dark { 0x8d8898 } else { 0x75717f })),
+        checked_fill: Some(Color::srgb(MODERATION_ACCENT)),
+        checked_border: Some(Color::srgb(MODERATION_ACCENT)),
         dot_fill: Some(Color::WHITE),
         ..RadioLook::flat(&k)
     });

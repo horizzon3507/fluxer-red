@@ -77,6 +77,29 @@ fn roles_submenu_stays_open_and_updates_role_assignments() {
 }
 
 #[test]
+fn roles_submenu_disables_managed_roles_for_the_owner() {
+    let mut rt = scene();
+    rt.update(|s, _| {
+        let Session::SignedIn {
+            link: crate::session::Link::Live(d),
+            ..
+        } = &mut s.session
+        else {
+            unreachable!();
+        };
+        d.communities[0].roles[0].managed = true;
+    });
+    rt.frame(0.);
+    click(&mut rt, "member-actions-2");
+    click(&mut rt, "members-action-roles");
+    click(&mut rt, "members-moderation-role-90");
+    let (_, _, member) = member_context(&rt.state, "2").unwrap();
+    assert!(!member.role_ids.iter().any(|id| id == "90"));
+    assert!(rt.state.members_page.moderation.form.is_none());
+    assert!(rt.state.members_page.moderation.roles_open);
+}
+
+#[test]
 fn moderation_failure_keeps_form_and_reenables_submit() {
     let mut rt = scene();
     click(&mut rt, "member-actions-2");
