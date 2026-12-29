@@ -15,18 +15,27 @@ struct Bench {
     asks: Sender<Ask>,
     news: Receiver<RoomNews>,
     thread: JoinHandle<()>,
+    /// Gets one for each time the API was found somewhere else.
+    moved: Receiver<()>,
 }
 
 impl Bench {
     fn open(mock: Mock, id: &'static str) -> Self {
-        let token = Secret::new(mock.sign_in());
         let instance = Instance::discover(mock.address()).unwrap();
+        Self::read(mock, instance, id)
+    }
+
+    fn read(mock: Mock, instance: Instance, id: &'static str) -> Self {
+        let token = Secret::new(mock.sign_in());
         let (asks, asked) = channel();
         let (send, news) = channel();
+        let (found, moved) = channel();
         let thread = thread::spawn(move || {
             let mut tell = |news| drop(send.send(news));
             instance
-                .read_channel(&token, "1", id, &asked, &mut tell)
+                .read_channel(&token, "1", id, &asked, &mut tell, &mut |_| {
+                    let _ = found.send(());
+                })
                 .unwrap();
         });
         Self {
@@ -34,6 +43,7 @@ impl Bench {
             asks,
             news,
             thread,
+            moved,
         }
     }
 
@@ -108,6 +118,18 @@ fn a_refusal_is_told_and_too_many_requests_wait() {
     thread::sleep(Duration::from_millis(20));
     bench.mock.refuse(None);
     assert_eq!(bench.page().messages.len(), 2);
+}
+
+#[test]
+fn a_channel_opened_on_a_retired_api_finds_the_new_one() {
+    let mock = Mock::start();
+    let (address, gateway) = (mock.address().to_owned(), mock.gateway_address());
+    mock.announce("http://127.0.0.1:1", &gateway);
+    let retired = Instance::discover(&address).unwrap();
+    mock.announce(&address, &gateway);
+    let bench = Bench::read(mock, retired, "200");
+    assert_eq!(bench.page().messages.len(), 2);
+    bench.moved.try_recv().expect("told where the API is now");
 }
 
 #[test]

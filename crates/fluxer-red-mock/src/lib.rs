@@ -37,6 +37,8 @@ struct State {
     typed: usize,
     refusal: Option<(u16, Value)>,
     refuses_discovery: bool,
+    /// The addresses discovery gives instead of its own, as of a proxy in front.
+    announced: Option<(String, String)>,
     concurrent_preferences: Option<String>,
     gateway: gateway::State,
     moderation: moderation::State,
@@ -80,6 +82,21 @@ impl Mock {
 
     pub fn address(&self) -> &str {
         &self.address
+    }
+
+    /// Makes discovery send clients to these addresses, for a proxy in front.
+    pub fn announce(&self, address: &str, gateway: &str) {
+        self.state().announced = Some((address.to_owned(), gateway.to_owned()));
+    }
+
+    /// The address of the gateway itself.
+    pub fn gateway_address(&self) -> String {
+        self.state().gateway.url.clone()
+    }
+
+    /// Adds communities with an icon each, to measure a big account.
+    pub fn populate(&self, communities: usize) {
+        self.state().gateway.populate(communities);
     }
 
     /// Does what the person would do in the browser: `completed`, `denied` or `expired`.
@@ -218,7 +235,7 @@ fn answer(mut request: Request, state: &mut State, address: &str) {
                 | "guilds/10/users/2/avatars/guild-bia.png"
                 | "emojis/9.png"
                 | "emojis/10.png"
-        );
+        ) || (asset.starts_with("icons/") && asset.ends_with("/ico-bench.png"));
         return files::send(
             request,
             (known && token.is_none()).then_some(files::PICTURE),
@@ -267,15 +284,21 @@ fn api(
     let has_secret = body["poll_secret"] == POLL_SECRET;
     match (method, parts.as_slice()) {
         (_, [".well-known", ..]) if state.refuses_discovery => (401, json!({})),
-        (Method::Get, [".well-known", "fluxer"]) => (
-            200,
-            json!({ "endpoints": {
-                "api_public": format!("{address}/api"),
-                "gateway": state.gateway.url,
-                "webapp": address,
-                "media": format!("{address}/media"),
-            }}),
-        ),
+        (Method::Get, [".well-known", "fluxer"]) => {
+            let (address, gateway) = state
+                .announced
+                .clone()
+                .unwrap_or_else(|| (address.to_owned(), state.gateway.url.clone()));
+            (
+                200,
+                json!({ "endpoints": {
+                    "api_public": format!("{address}/api"),
+                    "gateway": gateway,
+                    "webapp": address,
+                    "media": format!("{address}/media"),
+                }}),
+            )
+        }
         (Method::Post, ["api", "v1", "auth", "handoff", "initiate"]) => {
             state.codes_made += 1;
             let code = format!("MOCKAB{:06}", state.codes_made);

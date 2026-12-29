@@ -74,6 +74,21 @@ struct Session {
     list: Option<(String, Vec<(usize, usize)>)>,
 }
 
+impl State {
+    pub(crate) fn populate(&mut self, communities: usize) {
+        self.guilds.extend((0..communities).map(|i| {
+            let id = (5000 + i).to_string();
+            json!({
+                "id": id,
+                "properties": { "name": format!("Comunidade {i}"), "icon": "ico-bench", "owner_id": "2" },
+                "roles": [{ "id": id, "name": "@everyone", "permissions": "101440" }],
+                "members": [{ "user": { "id": "1" }, "roles": [] }],
+                "channels": [],
+            })
+        }));
+    }
+}
+
 impl Default for State {
     fn default() -> Self {
         let channel = |id: &str, kind: u64, name: &str, parent: Option<&str>, position: u64| json!({ "id": id, "type": kind, "name": name, "parent_id": parent, "position": position });

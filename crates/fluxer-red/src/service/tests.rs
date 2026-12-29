@@ -5,19 +5,30 @@ use serde_json::json;
 
 use super::*;
 
-struct Bench {
-    mock: Mock,
-    service: Service,
+pub(super) struct Bench {
+    pub(super) mock: Mock,
+    pub(super) service: Service,
     answers: Receiver<(Attempt, Answer)>,
     rooms: Receiver<(Attempt, RoomNews)>,
     notices: Receiver<(Attempt, Notice)>,
     writes: Receiver<(String, Write, Result<(), NetError>)>,
-    files: Receiver<FileNews>,
+    pub(super) files: Receiver<FileNews>,
 }
 
 impl Bench {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mock = Mock::start();
+        let address = mock.address().into();
+        Self::on(mock, address, Credentials::memory())
+    }
+
+    /// Makes the service anew, as closing the app and opening it does.
+    pub(super) fn restart(&mut self, address: String, vault: Credentials) {
+        let mock = std::mem::replace(&mut self.mock, Mock::start());
+        *self = Self::on(mock, address, vault);
+    }
+
+    fn on(mock: Mock, address: String, vault: Credentials) -> Self {
         let (send, answers) = channel();
         let report: Report = Arc::new(move |attempt, answer| {
             let _ = send.send((attempt, answer));
@@ -38,10 +49,9 @@ impl Bench {
         let file_report: FileReport = Arc::new(move |news| {
             let _ = send.send(news);
         });
-        let address = mock.address().into();
         let mut service = Service::new(
             address,
-            Credentials::memory(),
+            vault,
             report,
             room_report,
             write_report,
@@ -62,7 +72,7 @@ impl Bench {
         }
     }
 
-    fn next(&self) -> Answer {
+    pub(super) fn next(&self) -> Answer {
         loop {
             match self.any() {
                 Answer::Own(_) => {}
@@ -78,13 +88,13 @@ impl Bench {
             .1
     }
 
-    fn room(&self) -> (Attempt, RoomNews) {
+    pub(super) fn room(&self) -> (Attempt, RoomNews) {
         self.rooms
             .recv_timeout(Duration::from_secs(10))
             .expect("news of the channel")
     }
 
-    fn login_until_code(&mut self) {
+    pub(super) fn login_until_code(&mut self) {
         self.service.sign_in(Attempt(1));
         assert!(matches!(self.next(), Answer::Code { .. }));
     }
@@ -953,4 +963,70 @@ fn inline_gif_retains_both_frames() {
     let image = decode_motion(bytes.to_vec(), 4096 * 4096).unwrap();
     assert!(image.is_animated());
     assert_eq!(image.frame_count(), 2);
+}
+
+#[test]
+fn an_asset_kept_on_disk_needs_no_download_and_goes_with_the_login() {
+    let mut bench = Bench::new();
+    let folder = std::env::temp_dir().join(format!("fluxer-red-assets-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    bench.service.keep_assets_in(folder.clone());
+    let kept = || std::fs::read_dir(&folder).map_or(0, Iterator::count);
+    let icon = || Asset::Icon {
+        community: "10".into(),
+        hash: "ico-fluxer".into(),
+    };
+    let loads = || {
+        bench.service.asset(icon());
+        let news = bench.files.recv_timeout(Duration::from_secs(10));
+        matches!(news, Ok(FileNews::Asset { image: Some(_), .. }))
+    };
+    assert!(loads());
+    assert_eq!(kept(), 1);
+
+    // A file that isn't an image any more is downloaded again.
+    let path = std::fs::read_dir(&folder)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let downloaded = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"damaged").unwrap();
+    assert!(loads());
+    assert_eq!(std::fs::read(&path).unwrap(), downloaded);
+
+    bench.login_until_code();
+    bench.mock.settle_login("completed");
+    let Answer::SignedIn(account) = bench.next() else {
+        panic!("not signed in");
+    };
+    bench.service.sign_out(account.token);
+    while folder.exists() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn the_server_is_looked_for_again_only_after_a_failure() {
+    let mut bench = Bench::new();
+    bench.login_until_code();
+    bench.mock.settle_login("completed");
+    let Answer::SignedIn(account) = bench.next() else {
+        panic!("not signed in");
+    };
+    let answers = |bench: &mut Bench| {
+        bench
+            .service
+            .favorite_channels(Attempt(1), account.token.clone(), None);
+        matches!(bench.next(), Answer::FavoriteChannels(Ok(_)))
+    };
+    bench.mock.refuse_discovery(true);
+    assert!(answers(&mut bench));
+    bench.mock.refuse(Some((503, json!({}))));
+    assert!(!answers(&mut bench));
+    bench.mock.refuse(None);
+    assert!(!answers(&mut bench));
+    bench.mock.refuse_discovery(false);
+    assert!(answers(&mut bench));
 }

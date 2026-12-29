@@ -144,7 +144,7 @@ fn main() {
             let file_report = Arc::new(move |news| {
                 files.update(move |s: &mut app::State, tx| s.on_file(news, tx));
             });
-            let service = Service::new(
+            let mut service = Service::new(
                 address,
                 Credentials::system(),
                 report,
@@ -153,6 +153,9 @@ fn main() {
                 notice_report,
                 file_report,
             );
+            if let Some(dirs) = rune::dirs::AppDirs::new(APP_ID) {
+                service.keep_assets_in(dirs.cache().join("assets"));
+            }
             s.connect(service, tx);
         });
     })
