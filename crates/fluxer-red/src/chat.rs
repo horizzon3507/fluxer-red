@@ -641,6 +641,7 @@ fn person(id: &str, name: &str) -> Person {
         id: id.into(),
         name: name.into(),
         avatar: avatar.into(),
+        mention: 0,
     }
 }
 

@@ -138,6 +138,7 @@ pub fn sample(s: &mut State) {
         id: id.into(),
         name: name.into(),
         avatar: String::new(),
+        mention: 0,
     };
     s.desk.typing.people = vec![
         (person("2", ""), f64::MAX),

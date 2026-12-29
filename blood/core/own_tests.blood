@@ -84,3 +84,27 @@ test "how loud a place is comes whole, to be sent back" {
     }
     assert false
 }
+
+test "the mention preference comes with the account" {
+    let g = signed_in()?
+    assert g.own.mention == 0
+    assert hear_own(mut g, "USER_UPDATE", "{\"id\":\"1\",\"mention_reply_flags\":6}")? == .Directory
+    assert g.own.mention == 6
+    assert hear_own(mut g, "USER_UPDATE", "{\"id\":\"1\",\"mention_flags\":1}")? == .Directory
+    assert g.own.mention == 1
+    assert hear_own(mut g, "USER_UPDATE", "{\"id\":\"1\",\"username\":\"marina\"}")? == .Directory
+    assert g.own.mention == 0
+}
+
+test "suppressed mentions come with how loud a place is" {
+    let g = signed_in()?
+    assert hear_own(mut g, "USER_GUILD_SETTINGS_UPDATE", "{\"guild_id\":\"10\",\"message_notifications\":1,\"muted\":false,\"mute_config\":null,\"version\":3,\"suppress_everyone\":true,\"suppress_roles\":true}")? == .Directory
+    let now = own_now(g.own, g.directory.communities, g.reads)
+    if now.rules.lookup("10") is Some(rules) {
+        assert rules.no_everyone
+        assert rules.no_roles
+        assert rules.version == 3
+        return
+    }
+    assert false
+}

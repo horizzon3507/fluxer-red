@@ -187,6 +187,7 @@ impl State {
                 sticker,
                 files: vec![],
                 reply: answer.as_ref().map(|a| a.id.clone()),
+                reply_mention: answer.as_ref().and_then(|a| a.mention).unwrap_or(false),
             },
             answer,
         });

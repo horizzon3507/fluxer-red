@@ -14,6 +14,8 @@ pub struct Draft {
     pub text: String,
     /// The message it answers.
     pub reply: Option<String>,
+    /// Whether the answer mentions the one answered. Only read when `reply` is there.
+    pub reply_mention: bool,
     pub files: Vec<Attachment>,
     pub sticker: Option<crate::Sticker>,
 }
@@ -45,6 +47,7 @@ impl Instance {
         }
         if let Some(id) = &draft.reply {
             body["message_reference"] = json!({ "message_id": id });
+            body["allowed_mentions"] = json!({ "replied_user": draft.reply_mention });
         }
         let url = self.url(&format!("/channels/{channel}/messages"));
         let sent: Value = if draft.files.is_empty() {
@@ -155,6 +158,7 @@ impl Instance {
                     .filter(|n| !n.is_empty())
                     .unwrap_or(u.username),
                 avatar: u.avatar.unwrap_or_default(),
+                mention: 0,
             })
             .collect())
     }

@@ -509,9 +509,54 @@ fn a_mute_reaches_the_server_and_keeps_the_other_channels() {
             muted: true,
             ..Volume::default()
         },
+        no_everyone: false,
+        no_roles: false,
     });
     own(&bench, |own| {
         own.rules.get("").is_some_and(|r| r.volume.muted)
     });
     assert_eq!(bench.mock.notifications(None)["muted"], true);
+}
+
+#[test]
+fn suppress_and_badges_choices_reach_the_server_and_come_back() {
+    let mock = Mock::start();
+    let token = mock.sign_in();
+    let instance = Instance::discover(mock.address()).unwrap();
+    let secret = Secret::new(token.clone());
+    let bench = Bench::new(mock, token);
+    instance
+        .change(
+            &secret,
+            &Change::Volume {
+                community: "10".into(),
+                volume: Volume {
+                    badges: 1,
+                    ..Volume::default()
+                },
+                no_everyone: true,
+                no_roles: true,
+            },
+        )
+        .unwrap();
+    own(&bench, |own| {
+        let rules = &own.rules["10"];
+        rules.no_everyone && rules.no_roles && rules.volume.badges == 1
+    });
+    let server = bench.mock.notifications(Some("10"));
+    assert_eq!(server["suppress_everyone"], true);
+    assert_eq!(server["suppress_roles"], true);
+    assert_eq!(server["unread_badges"], 1);
+}
+
+#[test]
+fn the_mention_preference_reaches_the_server_and_comes_back() {
+    let mock = Mock::start();
+    let token = mock.sign_in();
+    let instance = Instance::discover(mock.address()).unwrap();
+    let secret = Secret::new(token.clone());
+    let bench = Bench::new(mock, token);
+    instance.change(&secret, &Change::Mention(6)).unwrap();
+    own(&bench, |own| own.mention == 6);
+    assert_eq!(bench.mock.account()["mention_reply_flags"], 6);
 }

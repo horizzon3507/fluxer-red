@@ -539,6 +539,7 @@ fn someone_writing_shows_until_their_message_or_ten_seconds() {
         id: "2".into(),
         name: String::new(),
         avatar: String::new(),
+        mention: 0,
     };
     let one = bia.clone();
     rt.update(|s, tx| s.on_typing(one, tx));
@@ -892,11 +893,13 @@ fn reactors_dialog_shows_who_reacted_and_gates_removal_by_moderator_permission()
                 id: "1".into(),
                 name: "Marina".into(),
                 avatar: "ava-marina".into(),
+                mention: 0,
             },
             fluxer_red_net::Person {
                 id: "2".into(),
                 name: "Bia".into(),
                 avatar: "ava-bia".into(),
+                mention: 0,
             },
         ]
     };
@@ -1276,4 +1279,89 @@ fn slowmode_keeps_the_sticker_for_manual_retry_without_holding_the_queue() {
     press(&mut rt, "retry-sticker");
     assert_eq!(compose(&rt).queue[0].draft.nonce, nonce);
     assert_eq!(compose(&rt).first, Phase::Busy);
+}
+
+#[test]
+fn an_answer_mentions_by_default_and_the_toggle_turns_it_off() {
+    let mut rt = start_sized("chat", (1080., 720.));
+    press(&mut rt, "more-3");
+    press(&mut rt, "answer");
+    assert_eq!(compose(&rt).answer.as_ref().unwrap().mention, Some(true));
+    assert!(rt.find("answer-mention").is_some());
+    press(&mut rt, "answer-mention");
+    assert_eq!(compose(&rt).answer.as_ref().unwrap().mention, Some(false));
+    rt.paste("Valeu");
+    key(&mut rt, Key::Enter, false);
+    assert!(!compose(&rt).queue[0].draft.reply_mention);
+}
+
+#[test]
+fn the_answered_persons_preference_sets_the_default() {
+    let mut rt = start_sized("chat", (1080., 720.));
+    rt.update(|s, _| {
+        let chat = s.chat.as_mut().unwrap();
+        if let crate::chat::Loaded::Ready { page, .. } = &mut chat.page {
+            page.messages
+                .iter_mut()
+                .find(|m| m.id == "3")
+                .unwrap()
+                .author
+                .mention = 2;
+        }
+    });
+    press(&mut rt, "more-3");
+    press(&mut rt, "answer");
+    assert_eq!(compose(&rt).answer.as_ref().unwrap().mention, Some(false));
+    rt.paste("Valeu");
+    key(&mut rt, Key::Enter, false);
+    assert!(!compose(&rt).queue[0].draft.reply_mention);
+}
+
+#[test]
+fn a_own_message_answer_has_no_mention_toggle() {
+    let mut rt = start_sized("chat", (1080., 720.));
+    rt.update(|s, _| {
+        let chat = s.chat.as_mut().unwrap();
+        if let crate::chat::Loaded::Ready { page, .. } = &mut chat.page {
+            page.messages
+                .iter_mut()
+                .find(|m| m.id == "3")
+                .unwrap()
+                .author
+                .id = "1".into();
+        }
+    });
+    press(&mut rt, "more-3");
+    press(&mut rt, "answer");
+    assert_eq!(compose(&rt).answer.as_ref().unwrap().mention, None);
+    assert!(rt.find("answer-mention").is_none());
+}
+
+#[test]
+fn a_sticker_answer_mentions_only_with_the_toggle_on() {
+    let mut rt = start_sized("chat", (1080., 720.));
+    rt.update(|s, _| crate::compose::expressions::sample(s, true));
+    settle(&mut rt);
+    key(&mut rt, Key::Escape, false);
+    press(&mut rt, "more-3");
+    press(&mut rt, "answer");
+    press(&mut rt, "insert-sticker");
+    press(&mut rt, "sticker-1f525");
+    let draft = &compose(&rt).queue[0].draft;
+    assert_eq!(draft.reply.as_deref(), Some("3"));
+    assert!(draft.reply_mention, "on by default");
+
+    let mut rt = start_sized("chat", (1080., 720.));
+    rt.update(|s, _| crate::compose::expressions::sample(s, true));
+    settle(&mut rt);
+    key(&mut rt, Key::Escape, false);
+    press(&mut rt, "more-3");
+    press(&mut rt, "answer");
+    press(&mut rt, "answer-mention");
+    press(&mut rt, "insert-sticker");
+    press(&mut rt, "sticker-1f525");
+    assert!(
+        !compose(&rt).queue[0].draft.reply_mention,
+        "off after the toggle"
+    );
 }

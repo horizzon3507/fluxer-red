@@ -291,3 +291,26 @@ fn dismissing_search_or_inbox_marks_the_revealed_chat() {
         assert_eq!(marked(&rt), Some("99"));
     }
 }
+
+#[test]
+fn the_badge_counts_unread_mentions_only_with_the_choice_on() {
+    let mut rt = reading("99", "98");
+    rt.update(|s, _| {
+        live(
+            s,
+            vec![
+                Channel {
+                    mentions: 2,
+                    ..channel("200", "99", "98")
+                },
+                Channel {
+                    mentions: 3,
+                    ..channel("201", "99", "98")
+                },
+            ],
+        );
+    });
+    assert_eq!(rt.state.badge_count(), 5);
+    rt.update(|s, _| s.prefs.change(|p| p.badge = false));
+    assert_eq!(rt.state.badge_count(), 0);
+}

@@ -744,6 +744,7 @@ mod tests {
                         id: "2".into(),
                         name: "Bia".into(),
                         avatar: "ava-bia".into(),
+                        mention: 0,
                     }],
                 }],
                 relationships: vec![],

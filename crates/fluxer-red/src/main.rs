@@ -91,8 +91,12 @@ fn main() {
         .color_scheme(Store::loaded().now.theme.scheme());
     let handle = app.handle();
     let focus = handle.clone();
-    // Headless runs skip `on_ready`, so they never reach the network or the keychain.
-    app.on_window_focus(move |event| {
+    let windowed = handle.clone();
+    app.on_window(move |window: &rune::WindowHandle| {
+        let window = window.clone();
+        windowed.update(move |s: &mut app::State, _| s.window = Some(window));
+    })
+    .on_window_focus(move |event| {
         let focused = event.focused();
         focus.update(move |s: &mut app::State, _| s.set_focused(focused));
     })

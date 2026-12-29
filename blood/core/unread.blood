@@ -252,7 +252,7 @@ priv fn put_relationship(mut reads: Reads, wire: WireRelationship) {
     let kind = wire.kind ?? 0
     reads.blocked.retain(|id: str| -> bool { id != wire.id })
     if kind == BLOCKED { reads.blocked.push(wire.id.clone()) }
-    let existing = Person { id: wire.id.clone(), name: "", avatar: "" }
+    let existing = Person { id: wire.id.clone(), name: "", avatar: "", mention: 0 }
     let status = ""
     if kind == FRIEND { status = (reads.group_status.lookup(wire.id) ?? "").clone() }
     for old in reads.relationships {

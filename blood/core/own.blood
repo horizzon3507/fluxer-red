@@ -22,6 +22,8 @@ pub struct Own {
     pub fixed: Vec<str>
     /// How loud each place is, by community, with direct messages under an empty ID. Only `own_now` fills it.
     pub rules: std.Map<str, Rules>
+    /// How the account wants replies to mention it, or 0 for no preference.
+    pub mention: u64
 }
 
 /// The line under the name. Any of it can be empty.
@@ -46,6 +48,8 @@ priv struct WireOwn {
     priv avatar: Option<str>
     priv bio: Option<str>
     priv pronouns: Option<str>
+    priv mention_reply_flags: Option<u64>
+    priv mention_flags: Option<u64>
 }
 
 @derive(std.Json)
@@ -115,6 +119,7 @@ pub fn new_own() -> Own {
         nicks: std.Map.new()
         fixed: Vec.new()
         rules: std.Map.new()
+        mention: 0
     }
 }
 
@@ -174,6 +179,8 @@ priv fn put_profile(mut own: Own, user: WireOwn) {
     own.avatar = (user.avatar ?? "").clone()
     own.bio = (user.bio ?? "").clone()
     own.pronouns = (user.pronouns ?? "").clone()
+    // The user object always comes whole: no mention field is no preference.
+    own.mention = user.mention_reply_flags ?? user.mention_flags ?? 0
 }
 
 priv fn put_settings(mut own: Own, settings: WireSettings) {

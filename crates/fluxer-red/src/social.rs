@@ -389,6 +389,7 @@ impl State {
                 nonce: nonce.clone(),
                 text: url.clone(),
                 reply: None,
+                reply_mention: true,
                 files: vec![],
             };
             service.send_invite(

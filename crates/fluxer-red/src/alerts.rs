@@ -162,7 +162,11 @@ impl State {
     /// One for each channel, so a busy one doesn't fill the screen.
     fn notification(&self, notice: &Notice) -> Option<Notification> {
         let (title, text) = self.notice_words(notice)?;
-        Some(Notification::new(&notice.channel, title).body(text))
+        Some(
+            Notification::new(&notice.channel, title)
+                .body(text)
+                .sound(self.prefs.now.sound),
+        )
     }
 
     pub fn notice_words(&self, notice: &Notice) -> Option<(String, String)> {
@@ -217,6 +221,43 @@ impl State {
     pub fn open_notice(&mut self, channel: &str, tx: &mut Tx) {
         self.dismiss_settings();
         self.go_to_channel(channel, tx);
+    }
+
+    /// Keeps the count on the app's icon in the dock or the taskbar what the account has of
+    /// unread mentions. Nothing shows with the choice off, or when there is nothing unread.
+    /// The unread mentions of every community and direct message, or nothing when the
+    /// account doesn't want the badge.
+    pub fn badge_count(&self) -> u64 {
+        if !self.prefs.now.badge {
+            return 0;
+        }
+        self.directory().map_or(0, |directory| {
+            directory
+                .communities
+                .iter()
+                .flat_map(|community| community.channels.iter())
+                .chain(directory.direct.iter())
+                .map(|channel| channel.mentions)
+                .sum()
+        })
+    }
+
+    pub fn sync_badge(&mut self) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        let count = self.badge_count();
+        if self.badged == Some(count) {
+            return;
+        }
+        self.badged = Some(count);
+        let words = match count {
+            1 => "1 menção não lida".to_owned(),
+            n => format!("{n} menções não lidas"),
+        };
+        window.set_taskbar(
+            rune::Taskbar::new().badge(u32::try_from(count).unwrap_or(u32::MAX), words),
+        );
     }
 
     /// What to say on a list about these channels: if something is unread, and how many mentions.
