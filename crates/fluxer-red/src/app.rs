@@ -1621,6 +1621,58 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_typeahead_opens_an_offscreen_dm() {
+        let mut rt = large_dm_sidebar();
+        press(&mut rt, "channel-1000");
+        rt.update(|_, tx| tx.focus("channel-1000", true));
+        rt.frame(1. / 60.);
+        assert!(rt.find("channel-1069").is_none());
+        for letter in ["p", "e", "r"] {
+            rt.key(KeyEvent::from(Key::Text(letter.into())));
+            rt.frame(1. / 60.);
+        }
+        settle(&mut rt);
+        assert_eq!(open(&rt).as_deref(), Some("1069"));
+        assert_eq!(rt.presented_focus_key(), Some("channel-1069"));
+    }
+
+    #[test]
+    fn sidebar_tab_enters_the_offscreen_dm_selected_by_quick_navigation() {
+        let mut rt = large_dm_sidebar();
+        assert!(rt.find("channel-1069").is_none());
+        rt.update(|s, tx| s.go_to_channel("1069", tx));
+        settle(&mut rt);
+        assert_eq!(open(&rt).as_deref(), Some("1069"));
+        assert!(rt.find("channel-1069").is_some());
+        rt.update(|_, tx| tx.focus("place", true));
+        rt.frame(1. / 60.);
+        rt.key(KeyEvent::from(Key::Tab));
+        settle(&mut rt);
+        assert_eq!(rt.presented_focus_key(), Some("channel-1069"));
+    }
+
+    fn large_dm_sidebar() -> Runtime<State> {
+        let mut state = State::new();
+        let mut places = directory();
+        let template = places.direct[0].clone();
+        places.direct = (0..70)
+            .map(|i| fluxer_red_net::Channel {
+                id: (1000 + i).to_string(),
+                name: match i {
+                    68 => "Pedro".into(),
+                    69 => "Perla".into(),
+                    _ => format!("Conversa {i}"),
+                },
+                ..template.clone()
+            })
+            .collect();
+        signed_in(&mut state, "Marina", true, Link::Live(places));
+        let mut rt = Runtime::new(state, view, (1080., 720.), Env::new(true, 1.));
+        settle(&mut rt);
+        rt
+    }
+
+    #[test]
     fn collapsed_categories_keep_mentions_but_hide_read_threads() {
         let mut state = State::new();
         let mut places = directory();

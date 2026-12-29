@@ -977,9 +977,18 @@ fn channels(
         let leading = Rc::new(leading);
         let keys_leading = Rc::clone(&leading);
         let heights_leading = Rc::clone(&leading);
+        let labels_leading = Rc::clone(&leading);
         let rows = Rc::new(rows);
         let keys = Rc::clone(&rows);
         let heights = Rc::clone(&rows);
+        let labels = Rc::clone(&rows);
+        let selected = if friends_open {
+            Some("friends-row".to_owned())
+        } else if members_open && community.is_some_and(|c| c.can_view_members_page) {
+            Some("community-members-wrap".to_owned())
+        } else {
+            open.map(|channel| format!("channel-{}", channel.id))
+        };
         let row_count = leading.len() + rows.len();
         let row_kit = k.clone();
         let list = col()
@@ -988,6 +997,8 @@ fn channels(
             .label("Canais")
             .focus_group()
             .focus_follows()
+            .reveal_selected(true)
+            .virtual_selected_row(selected.as_deref())
             .w_full()
             .px(8.)
             .growth(rune::GrowthSpec::default())
@@ -1088,30 +1099,29 @@ fn channels(
                                 let (id, url) = (channel.id.clone(), channel.url.clone());
                                 let place = community.map(|c| c.id.clone());
                                 let link = channel.kind == LINK;
-                                let mut item = SidebarRow::new(
-                                    name.trim_start_matches("# ")
-                                        .trim_start_matches("    ↳ ")
-                                        .to_owned(),
-                                )
-                                .height(k.text_size(if community.is_some() { 34. } else { 42. }))
-                                .title_style(rune::TextStyle {
-                                    weight: 500.,
-                                    ..k.ty.body
-                                })
-                                .selected(!friends_open && active)
-                                .on_select(
-                                    move |s: &mut State, tx: &mut Tx| {
-                                        if !link {
-                                            s.social.friends_open = false;
-                                            s.home.open(place.clone(), id.clone());
-                                            s.follow_home(tx);
-                                        } else if url.starts_with("https://")
-                                            || url.starts_with("http://")
-                                        {
-                                            let _ = tx.open_url(&url);
-                                        }
-                                    },
-                                );
+                                let mut item =
+                                    SidebarRow::new(sidebar_channel_title(channel, &name))
+                                        .height(k.text_size(if community.is_some() {
+                                            34.
+                                        } else {
+                                            42.
+                                        }))
+                                        .title_style(rune::TextStyle {
+                                            weight: 500.,
+                                            ..k.ty.body
+                                        })
+                                        .selected(!friends_open && active)
+                                        .on_select(move |s: &mut State, tx: &mut Tx| {
+                                            if !link {
+                                                s.social.friends_open = false;
+                                                s.home.open(place.clone(), id.clone());
+                                                s.follow_home(tx);
+                                            } else if url.starts_with("https://")
+                                                || url.starts_with("http://")
+                                            {
+                                                let _ = tx.open_url(&url);
+                                            }
+                                        });
                                 if community.is_none() && channel.kind != NOTES {
                                     let asset = (channel.people.len() == 1)
                                         .then(|| avatars::person_asset(&channel.people[0]))
@@ -1251,6 +1261,30 @@ fn channels(
                     }
                 },
             )
+            .virtual_row_labels(move |s: &State, i| {
+                if let Some((_, el)) = labels_leading.get(i) {
+                    return Cow::Owned(el.label_ref().unwrap_or_default().to_owned());
+                }
+                let Some(entry) = labels.get(i - labels_leading.len()) else {
+                    return Cow::Borrowed("");
+                };
+                let Some(directory) = s.directory() else {
+                    return Cow::Borrowed("");
+                };
+                let community = community_index.and_then(|i| directory.communities.get(i));
+                community
+                    .map_or(&directory.direct, |c| &c.channels)
+                    .get(entry.0)
+                    .map_or(Cow::Borrowed(""), |channel| {
+                        let name = channel_name(channel, community.is_some());
+                        let title = sidebar_channel_title(channel, &name);
+                        Cow::Owned(if title.len() == name.len() {
+                            name
+                        } else {
+                            title.to_owned()
+                        })
+                    })
+            })
             .virtual_overscan(0.5, 0.25)
             .virtual_row_heights(move |_: &State, i| {
                 heights_leading
@@ -1453,6 +1487,14 @@ pub fn channel_name(channel: &Channel, in_community: bool) -> String {
         GROUP => "Grupo sem nome".into(),
         _ if in_community => "Canal sem nome".into(),
         _ => "Pessoa desconhecida".into(),
+    }
+}
+
+fn sidebar_channel_title<'a>(channel: &Channel, name: &'a str) -> &'a str {
+    if channel.kind == CATEGORY {
+        name
+    } else {
+        name.trim_start_matches("# ").trim_start_matches("    ↳ ")
     }
 }
 
