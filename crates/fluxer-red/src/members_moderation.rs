@@ -2,16 +2,18 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use fluxer_red_net::NetError;
+use rune::{Color, Icon, Span, rich};
 use rune_kit::{
-    Button, ButtonVariant, Checkbox, Dialog, RadioGroup, RadioItem, Select, SelectAppearance,
-    SelectOption, SelectState, TextArea,
+    Button, ButtonMetrics, ButtonSkin, ButtonVariant, ControlSize, Dialog, DialogMetrics,
+    MenuCheckPlacement, MenuEntry, Placement, RadioGroup, RadioItem, RadioLook, Select,
+    SelectAppearance, SelectOption, SelectState, TextArea,
 };
 
 use super::{
     Community, El, Kit, Menu, MenuItem, Phase, Role, SearchableMember, Session, TextEdit,
     Timestamp, Tx, col, dot, row, text,
 };
-use crate::{app::State as App, service::MemberModeration};
+use crate::{app::State as App, glyphs, service::MemberModeration};
 
 const ADMINISTRATOR: u64 = 8;
 const DAY: u64 = 86400;
@@ -57,6 +59,7 @@ enum Action {
 
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) roles_open: bool,
     form: Option<Form>,
     lookup: Option<(Arc<()>, String)>,
 }
@@ -227,20 +230,44 @@ fn member_context<'a>(
     Some((c, &account.user.id, member))
 }
 
-pub(super) fn menu(s: &App, c: &Community, member: &SearchableMember, mut menu: Menu) -> Menu {
+pub(super) fn action_menu(menu: Menu, k: &Kit) -> Menu {
+    menu.standard()
+        .min_width(236.)
+        .surface_fill(Color::srgb(if k.dark { 0x2a2730 } else { 0xfbfbfc }))
+        .border_color(k.c.border_base)
+        .check_placement(MenuCheckPlacement::Trailing)
+        .check_color(Color::srgb(0x4641d9))
+}
+
+pub(super) fn menu(
+    s: &App,
+    c: &Community,
+    member: &SearchableMember,
+    mut menu: Menu,
+    k: &Kit,
+) -> Menu {
     let Session::SignedIn { account, .. } = &s.session else {
         return menu;
     };
     let caps = capabilities(c, &account.user.id, member);
-    let item = |label, key, action, danger| {
+    let pending = s
+        .members_page
+        .moderation
+        .form
+        .as_ref()
+        .is_some_and(|f| f.pending.is_some());
+    let item = |label, key, action, danger, glyph: &'static Icon| {
         let id = member.user_id.clone();
         MenuItem::new(label)
             .key(key)
+            .icon(glyph)
             .danger(danger)
+            .aria_disabled(pending)
             .on_select_tx(move |s: &mut App, tx| {
                 if let Some((_, _, member)) = member_context(s, &id) {
                     s.members_page.moderation.form = Some(Form::new(action, member));
                     s.members_page.menu = None;
+                    s.members_page.moderation.roles_open = false;
                     tx.instant();
                 }
             })
@@ -251,6 +278,7 @@ pub(super) fn menu(s: &App, c: &Community, member: &SearchableMember, mut menu: 
             "members-action-nick",
             Action::Nickname,
             false,
+            &glyphs::PENCIL_SIMPLE,
         ));
     }
     let checking = s
@@ -263,16 +291,25 @@ pub(super) fn menu(s: &App, c: &Community, member: &SearchableMember, mut menu: 
         menu = menu.separator();
         if caps.timeout {
             menu = menu.item(if checking {
-                MenuItem::new("Verificando silenciamento…").aria_disabled(true)
+                MenuItem::new("Verificando suspensão temporária…")
+                    .icon(&glyphs::CLOCK)
+                    .aria_disabled(true)
             } else if timed_out(c, &member.user_id) {
                 item(
-                    "Remover silenciamento",
+                    "Remover suspensão temporária",
                     "members-action-remove-timeout",
                     Action::RemoveTimeout,
                     false,
+                    &glyphs::CLOCK_HISTORY,
                 )
             } else {
-                item("Silenciar", "members-action-timeout", Action::Timeout, true)
+                item(
+                    "Suspensão temporária",
+                    "members-action-timeout",
+                    Action::Timeout,
+                    true,
+                    &glyphs::CLOCK,
+                )
             });
         }
         if caps.kick {
@@ -281,6 +318,7 @@ pub(super) fn menu(s: &App, c: &Community, member: &SearchableMember, mut menu: 
                 "members-action-kick",
                 Action::Kick,
                 true,
+                &glyphs::BOOT,
             ));
         }
         if caps.ban {
@@ -289,13 +327,22 @@ pub(super) fn menu(s: &App, c: &Community, member: &SearchableMember, mut menu: 
                 "members-action-ban",
                 Action::Ban,
                 true,
+                &glyphs::GAVEL,
             ));
         }
     }
     if caps.roles {
-        menu = menu
-            .separator()
-            .item(item("Cargos", "members-action-roles", Action::Roles, false));
+        menu = menu.separator().item(
+            MenuItem::new("Cargos")
+                .key("members-action-roles")
+                .submenu(
+                    roles(s, c, &account.user.id, member, k, pending),
+                    s.members_page.moderation.roles_open,
+                )
+                .submenu_placement(Placement::LeftStart)
+                .submenu_min_width(204.)
+                .on_submenu(|s: &mut App, open| s.members_page.moderation.roles_open = open),
+        );
     }
     menu
 }
@@ -515,11 +562,7 @@ impl App {
                 MemberModeration::TimeoutMember { .. } => {}
             }
         }
-        if matches!(command, MemberModeration::SetMemberRole { .. }) {
-            self.moderation_form().error = None;
-        } else {
-            p.moderation.form = None;
-        }
+        p.moderation.form = None;
         if self.service.is_some() && self.home.members_open {
             self.send_members(true, tx);
         }
@@ -534,7 +577,7 @@ fn selector(
     help: &str,
     options: &[(&str, u64)],
 ) -> El {
-    Select::options(
+    let selector = Select::options(
         "members-moderation-duration",
         options
             .iter()
@@ -556,67 +599,149 @@ fn selector(
             f.duration = value;
         }
     })
-    .build(k, layer)
+    .build(k, layer);
+    col()
+        .gap(5.)
+        .child(field_label(k, label))
+        .child(selector.h(44.))
+        .child(copy(k, help).color(k.c.text_muted))
 }
 
 fn copy(k: &Kit, label: impl Into<String>) -> El {
     text(label.into()).font(k.ty.ui).color(k.c.text_base).wrap()
 }
 
-fn roles(s: &App, c: &Community, f: &Form, k: &Kit) -> El {
-    let Some((_, me, member)) = member_context(s, &f.user) else {
-        return copy(k, "O membro não está mais disponível.");
-    };
+fn field_label(k: &Kit, label: &str) -> El {
+    text(label).font(k.ty.ui_medium).color(k.c.text_base).wrap()
+}
+
+fn confirmation(k: &Kit, before: &str, tag: &str, after: &str) -> El {
+    rich(
+        format!("{before}{tag}{after}"),
+        vec![Span::new(before.len(), before.len() + tag.len()).weight(700.)],
+    )
+    .font(k.ty.ui)
+    .color(k.c.text_base)
+    .wrap()
+}
+
+fn roles(
+    s: &App,
+    c: &Community,
+    me: &str,
+    member: &SearchableMember,
+    k: &Kit,
+    pending: bool,
+) -> Vec<MenuEntry> {
     let mut roles: Vec<_> = c
         .roles
         .iter()
         .filter(|role| c.can_manage_roles || member.role_ids.contains(&role.id))
         .collect();
     roles.sort_by(|a, b| compare_roles(b, a));
-    let mut content = col().gap(8.);
-    if roles.is_empty() {
-        content = content.child(copy(k, "Nenhum cargo"));
-    }
+    let mut entries = Vec::with_capacity(roles.len());
     for role in roles {
-        let label = row()
-            .gap(8.)
-            .items_center()
-            .child(dot(role, k))
-            .child(copy(k, &role.name));
-        content = content.child(if c.can_manage_roles {
+        let item = MenuItem::new(&role.name)
+            .lead(dot(role, k))
+            .key(format!("members-moderation-role-{}", role.id));
+        entries.push(MenuEntry::item(if c.can_manage_roles {
             let checked = member.role_ids.contains(&role.id);
-            let mut checkbox = Checkbox::new(checked).label(&role.name).content(label);
-            if f.pending.is_none() && can_manage_role(c, me, role) {
-                let id = role.id.clone();
-                checkbox = checkbox.on_toggle_tx(move |s: &mut App, tx| {
-                    s.send_moderation(
-                        MemberModeration::SetMemberRole {
-                            role: id.clone(),
-                            assigned: !checked,
-                        },
-                        tx,
-                    );
-                });
-            } else {
-                checkbox = checkbox.aria_disabled(true);
-            }
-            checkbox
-                .build(k)
-                .key(format!("members-moderation-role-{}", role.id))
+            let id = role.id.clone();
+            let target = member.user_id.clone();
+            item.checked(checked)
+                .aria_disabled(pending || !can_manage_role(c, me, role))
+                .on_select_tx(move |s: &mut App, tx| {
+                    if let Some((_, _, member)) = member_context(s, &target) {
+                        let assigned = !member.role_ids.contains(&id);
+                        s.members_page.moderation.form = Some(Form::new(Action::Roles, member));
+                        s.send_moderation(
+                            MemberModeration::SetMemberRole {
+                                role: id.clone(),
+                                assigned,
+                            },
+                            tx,
+                        );
+                    }
+                })
         } else {
-            label
-        });
+            item.aria_disabled(true)
+        }));
     }
-    content
+    let error = s
+        .members_page
+        .moderation
+        .form
+        .as_ref()
+        .filter(|f| f.action == Action::Roles && f.user == member.user_id)
+        .and_then(|f| f.error);
+    if let Some(error) = error {
+        entries.push(MenuEntry::item(
+            MenuItem::new(error)
+                .wrap(true)
+                .danger(true)
+                .aria_disabled(true),
+        ));
+    }
+    entries
 }
 
-pub(super) fn overlay(s: &App, c: &Community, k: &Kit, layer: &mut Vec<El>) {
+fn dialog_kit(k: &Kit) -> Kit {
+    let mut k = k.clone();
+    let field = Color::srgb(if k.dark { 0x2a2730 } else { 0xfbfbfc });
+    k.c.bg_base = field;
+    k.c.bg_button_neutral = field;
+    k.c.scrim = Color::BLACK.alpha(0.86);
+    k.metrics.divider_thickness = Some(0.);
+    let mut buttons = ButtonMetrics::kit(&k);
+    buttons.large.height = 36.;
+    buttons.large.padding_x = 12.;
+    buttons.large.radius = 8.;
+    k.metrics.button = Some(buttons);
+    k.metrics.dialog = Some(DialogMetrics {
+        fill: Some(Color::srgb(if k.dark { 0x1a181e } else { 0xebeced })),
+        border_width: 1.,
+        radius: 8.,
+        title: Some(rune::TextStyle {
+            size: 18.,
+            weight: 700.,
+            ..k.ty.ui
+        }),
+        ..DialogMetrics::kit(&k)
+    });
+    k.metrics.radio_look = Some(RadioLook {
+        size: 18.,
+        dot_size: 6.,
+        checked_fill: Some(Color::srgb(0x4641d9)),
+        checked_border: Some(Color::srgb(0x4641d9)),
+        dot_fill: Some(Color::WHITE),
+        ..RadioLook::flat(&k)
+    });
+    k
+}
+
+fn dialog_button(label: &str, k: &Kit, fill: Option<Color>) -> Button {
+    let skin = ButtonSkin::for_variant(k, ButtonVariant::Neutral);
+    let skin = if let Some(fill) = fill {
+        skin.fill(fill).ink(Color::WHITE)
+    } else {
+        skin.ring(Some((1., k.c.border_base)))
+    };
+    Button::new(label)
+        .control_size(ControlSize::Large)
+        .skin(skin)
+}
+
+pub(super) fn overlay(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let Some(f) = &s.members_page.moderation.form else {
         return;
     };
+    if f.action == Action::Roles {
+        return;
+    }
+    let k = &dialog_kit(k);
     let busy = f.pending.is_some();
     let mut popup = Vec::new();
-    let mut body = col().gap(12.);
+    let mut body = col().gap(16.).pb(12.);
     let tag = &f.tag;
     let (title, submit) = match f.action {
         Action::Nickname => {
@@ -630,7 +755,7 @@ pub(super) fn overlay(s: &App, c: &Community, k: &Kit, layer: &mut Vec<El>) {
                 .on_submit(|s: &mut App, tx| s.submit_moderation(tx))
                 .build(k)
                 .key("members-moderation-nickname");
-            let mut field = row().items_center().gap(8.).child(input.grow(1.));
+            let mut field = row().items_center().gap(8.).child(input.h(44.).grow(1.));
             if !f.nickname.text.is_empty() {
                 field = field.child(
                     Button::new("×")
@@ -645,25 +770,41 @@ pub(super) fn overlay(s: &App, c: &Community, k: &Kit, layer: &mut Vec<El>) {
                         .key("members-moderation-clear"),
                 );
             }
-            body = body.child(copy(k, "Apelido")).child(field);
+            body = body.child(col().gap(5.).child(field_label(k, "Apelido")).child(field));
             ("Alterar apelido".into(), "Salvar")
         }
         Action::Timeout => {
-            body = body.child(copy(k, format!("Impedir que {tag} envie mensagens, reaja e entre em canais de voz pela duração especificada.")))
+            body = body.child(confirmation(k, "Impedir que ", tag, " envie mensagens, reaja e entre em canais de voz pela duração especificada."))
                 .child(selector(f, k, &mut popup, "Duração da suspensão temporária", "Por quanto tempo a pessoa ficará suspensa.", TIMEOUTS))
-                .child(copy(k, "Motivo (opcional)"))
+                .child(col().gap(5.).child(field_label(k, "Motivo (opcional)"))
                 .child(TextArea::new(&f.reason).label("Motivo (opcional)").width(None)
                     .max_len(512).read_only(busy).auto_grow(3, 5)
-                    .on_edit(|s: &mut App| &mut s.moderation_form().reason).build(k).key("members-moderation-reason"))
-                .child(copy(k, "Este motivo será exibido no registro de atividades em Configurações da comunidade → Registro de atividades."));
-            (format!("Silenciar {tag}"), "Silenciar")
+                    .on_edit(|s: &mut App| &mut s.moderation_form().reason).build(k).key("members-moderation-reason")))
+                .child(copy(k, "Este motivo será exibido no registro de atividades em Configurações da comunidade > Registro de atividades.").color(k.c.text_muted));
+            (
+                format!("Suspender temporariamente {tag}"),
+                "Suspensão temporária",
+            )
         }
         Action::RemoveTimeout => {
-            body = body.child(copy(k, format!("Remover a suspensão temporária permitirá que {tag} envie mensagens, reaja e participe de canais de voz novamente.")));
-            ("Remover silenciamento".into(), "Remover silenciamento")
+            body = body.child(confirmation(
+                k,
+                "Remover a suspensão temporária permitirá que ",
+                tag,
+                " envie mensagens, reaja e participe de canais de voz novamente.",
+            ));
+            (
+                "Remover suspensão temporária".into(),
+                "Remover suspensão temporária",
+            )
         }
         Action::Kick => {
-            body = body.child(copy(k, format!("Tem certeza de que deseja expulsar {tag} da comunidade? Essa pessoa poderá entrar novamente com um novo convite.")));
+            body = body.child(confirmation(
+                k,
+                "Tem certeza de que deseja expulsar ",
+                tag,
+                " da comunidade? Essa pessoa poderá entrar novamente com um novo convite.",
+            ));
             ("Expulsar membro".into(), "Expulsar")
         }
         Action::Ban => {
@@ -677,20 +818,30 @@ pub(super) fn overlay(s: &App, c: &Community, k: &Kit, layer: &mut Vec<El>) {
             ));
             if f.duration == u64::MAX {
                 let label = "Duração personalizada do banimento (segundos)";
-                body = body.child(copy(k, label)).child(
-                    super::TextInput::new(&f.custom)
-                        .label(label)
-                        .width(None)
-                        .read_only(busy)
-                        .on_edit(|s: &mut App| &mut s.moderation_form().custom)
-                        .build(k)
-                        .key("members-moderation-custom"),
+                body = body.child(
+                    col()
+                        .gap(5.)
+                        .child(field_label(k, label))
+                        .child(
+                            super::TextInput::new(&f.custom)
+                                .label(label)
+                                .width(None)
+                                .read_only(busy)
+                                .on_edit(|s: &mut App| &mut s.moderation_form().custom)
+                                .build(k)
+                                .key("members-moderation-custom"),
+                        )
+                        .child(
+                            copy(k, "Qualquer valor de 60 a 63072000 segundos.")
+                                .color(k.c.text_muted),
+                        ),
                 );
             }
             let mut radios = RadioGroup::new()
                 .label("Excluir histórico de mensagens")
+                .hide_label()
                 .disabled(busy)
-                .gap(4.);
+                .gap(14.);
             for &(label, seconds) in HISTORY {
                 radios = radios.item(
                     RadioItem::new(label, f.delete_seconds == seconds)
@@ -699,25 +850,32 @@ pub(super) fn overlay(s: &App, c: &Community, k: &Kit, layer: &mut Vec<El>) {
                 );
             }
             body = body
-                .child(radios.build(k))
-                .child(copy(k, "Motivo (opcional)"))
                 .child(
-                    super::TextInput::new(&f.reason)
-                        .label("Motivo (opcional)")
-                        .width(None)
-                        .placeholder("Insira um motivo para o banimento")
-                        .max_len(512)
-                        .read_only(busy)
-                        .on_edit(|s: &mut App| &mut s.moderation_form().reason)
-                        .build(k)
-                        .key("members-moderation-reason"),
+                    col()
+                        .gap(12.)
+                        .child(field_label(k, "Excluir histórico de mensagens"))
+                        .child(radios.build(k)),
+                )
+                .child(
+                    col()
+                        .gap(5.)
+                        .child(field_label(k, "Motivo (opcional)"))
+                        .child(
+                            super::TextInput::new(&f.reason)
+                                .label("Motivo (opcional)")
+                                .width(None)
+                                .placeholder("Insira um motivo para o banimento")
+                                .max_len(512)
+                                .read_only(busy)
+                                .on_edit(|s: &mut App| &mut s.moderation_form().reason)
+                                .build(k)
+                                .key("members-moderation-reason")
+                                .h(44.),
+                        ),
                 );
-            (format!("Banir {tag}"), "Banir")
+            (format!("Banir {tag}"), "Banir membro")
         }
-        Action::Roles => {
-            body = body.child(roles(s, c, f, k));
-            ("Cargos".into(), "")
-        }
+        Action::Roles => return,
     };
     if let Some(error) = f.error {
         body = body.child(
@@ -729,37 +887,38 @@ pub(super) fn overlay(s: &App, c: &Community, k: &Kit, layer: &mut Vec<El>) {
     let mut footer = row().justify_end().gap(8.);
     if f.action != Action::Nickname {
         footer = footer.child(
-            Button::new(if f.action == Action::Roles {
-                "Fechar"
-            } else {
-                "Cancelar"
-            })
-            .variant(ButtonVariant::Ghost)
-            .disabled(busy)
-            .on_press(App::close_moderation)
-            .build(k),
+            dialog_button("Cancelar", k, None)
+                .disabled(busy)
+                .on_press(App::close_moderation)
+                .build(k),
         );
     }
     if !submit.is_empty() {
         footer = footer.child(
-            Button::new(submit)
-                .variant(if f.action == Action::Nickname {
-                    ButtonVariant::Submit
+            dialog_button(
+                submit,
+                k,
+                Some(Color::srgb(if f.action == Action::Nickname {
+                    0x4641d9
+                } else if k.dark {
+                    0xcb3437
                 } else {
-                    ButtonVariant::Danger
-                })
-                .disabled(busy)
-                .on_press(App::submit_moderation)
-                .build(k)
-                .key("members-moderation-submit"),
+                    0xde474a
+                })),
+            )
+            .disabled(busy)
+            .on_press(App::submit_moderation)
+            .build(k)
+            .key("members-moderation-submit"),
         );
     }
     Dialog::new("members-moderation", title)
         .open(true)
-        .width(if f.action == Action::Ban { 480. } else { 432. })
+        .width(440.)
         .fit()
         .body_padded(true)
         .body_scrollable(true)
+        .focus_return(format!("member-actions-{}", f.user))
         .close_label("Fechar")
         .close_disabled(busy)
         .on_close(App::close_moderation)

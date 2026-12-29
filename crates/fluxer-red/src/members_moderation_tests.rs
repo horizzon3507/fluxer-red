@@ -63,6 +63,20 @@ fn custom_ban_duration_clamps_and_rejects_non_numeric_input() {
 }
 
 #[test]
+fn roles_submenu_stays_open_and_updates_role_assignments() {
+    let mut rt = scene();
+    click(&mut rt, "member-actions-2");
+    click(&mut rt, "members-action-roles");
+    assert!(rt.state.members_page.moderation.roles_open);
+    for assigned in [true, false] {
+        click(&mut rt, "members-moderation-role-90");
+        let (_, _, member) = member_context(&rt.state, "2").unwrap();
+        assert_eq!(member.role_ids.iter().any(|id| id == "90"), assigned);
+        assert!(rt.state.members_page.moderation.roles_open);
+    }
+}
+
+#[test]
 fn moderation_failure_keeps_form_and_reenables_submit() {
     let mut rt = scene();
     click(&mut rt, "member-actions-2");

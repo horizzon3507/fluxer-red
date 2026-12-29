@@ -360,6 +360,7 @@ fn menu_trigger(s: &State, pick: Pick, button: El, k: &Kit) -> El {
                 .on_press(move |s: &mut State, tx: &mut Tx| {
                     let menu = &mut s.members_page.menu;
                     *menu = (menu.as_ref() != Some(&pick)).then(|| pick.clone());
+                    s.members_page.moderation.roles_open = false;
                     if let Some(Pick::Actions(id)) = menu.clone() {
                         s.check_member_timeout(&id, tx);
                     }
@@ -1045,13 +1046,14 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
     let Some(c) = s.directory().and_then(|d| s.home.community(d)) else {
         return;
     };
-    moderation::overlay(s, c, k, layer);
+    moderation::overlay(s, k, layer);
     let Some(pick) = &p.menu else {
         return;
     };
-    let mut menu = Menu::new(pick.key())
-        .open(true)
-        .on_close(|s: &mut State| s.members_page.menu = None);
+    let mut menu = Menu::new(pick.key()).open(true).on_close(|s: &mut State| {
+        s.members_page.menu = None;
+        s.members_page.moderation.roles_open = false;
+    });
     match pick {
         Pick::Sort => {
             for (oldest, label) in [
@@ -1158,15 +1160,18 @@ pub fn overlay(s: &State, k: &Kit, layer: &mut Vec<El>) {
                     menu = menu.item(MenuItem::new(role.name.clone()).lead(dot(role, k)));
                 }
             } else {
+                menu = moderation::action_menu(menu, k);
                 let profile = seed(s, c, member);
                 let id = id.clone();
                 menu = menu.item(
                     MenuItem::new("Ver perfil")
+                        .icon(&glyphs::USER)
                         .key("members-action-profile")
                         .on_select(move |s: &mut State| s.open_profile(profile.clone())),
                 );
-                menu = moderation::menu(s, c, member, menu).separator().item(
-                    MenuItem::new("Copiar ID do usuário")
+                menu = moderation::menu(s, c, member, menu, k).separator().item(
+                    MenuItem::new("Copiar ID de usuário")
+                        .icon(&glyphs::SNOWFLAKE)
                         .key("members-action-copy")
                         .on_select_tx(move |_: &mut State, tx| tx.copy(id.clone())),
                 );
