@@ -12,6 +12,13 @@ test "an edit refreshes only the latest direct message preview" {
     assert g.directory.direct[0].preview == "bia: Editada"
 }
 
+test "direct message previews keep mentions but hide spoiler mentions" {
+    let g = new_gateway()
+    assert receive(mut g, b"{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"user\":{\"id\":\"1\"},\"guilds\":[],\"private_channels\":[{\"id\":\"200\",\"type\":1}]}}", 0)? == .Ready
+    assert receive(mut g, b"{\"op\":0,\"s\":2,\"t\":\"MESSAGE_CREATE\",\"d\":{\"id\":\"900\",\"channel_id\":\"200\",\"content\":\"<@2> <#3> <@&4> ||<@5>||\",\"author\":{\"id\":\"2\",\"username\":\"bia\"}}}", 0)? == .Directory
+    assert g.directory.direct[0].preview == "bia: @menção #canal @cargo [spoiler]"
+}
+
 test "a session starts, beats and resumes" {
     let g = new_gateway()
     assert receive(mut g, b"{\"op\":10,\"d\":{\"heartbeat_interval\":41250}}", 0)? == .Hello(41250)

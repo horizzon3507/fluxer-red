@@ -268,7 +268,11 @@ priv fn direct_preview(message: NewMessage) -> str {
     for block in parse_markdown(message.content ?? "") {
         let words: Vec<str> = []
         for run in block.runs {
-            let word = if (run.style & SPOILER) != 0 { "[spoiler]" } else { run.text.clone() }
+            let word = if (run.style & SPOILER) != 0 { "[spoiler]" }
+                else if run.kind == "user" { "@menção" }
+                else if run.kind == "channel" { "#canal" }
+                else if run.kind == "role" { "@cargo" }
+                else { run.text.clone() }
             words.push(move word)
         }
         lines.push(std.text.join(words, ""))
