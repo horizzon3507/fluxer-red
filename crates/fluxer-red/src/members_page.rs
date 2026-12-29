@@ -212,10 +212,17 @@ impl State {
 
     pub fn reconcile_members_page(&mut self, tx: &mut Tx) {
         let access = self
-            .directory()
-            .and_then(|d| self.home.community(d))
-            .filter(|c| c.available && c.can_view_members_page && c.id == self.members_page.guild)
-            .map(|c| c.can_view_invites);
+            .home
+            .members_open
+            .then(|| {
+                self.directory()
+                    .and_then(|d| self.home.community(d))
+                    .filter(|c| {
+                        c.available && c.can_view_members_page && c.id == self.members_page.guild
+                    })
+                    .map(|c| c.can_view_invites)
+            })
+            .flatten();
         if !self.home.members_open || access.is_none() {
             self.home.members_open = false;
             if !self.members_page.guild.is_empty() {

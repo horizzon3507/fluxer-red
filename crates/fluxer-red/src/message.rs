@@ -37,7 +37,17 @@ const TOGETHER: i64 = 7 * 60;
 const DEFAULT: u64 = 0;
 const REPLY: u64 = 19;
 
-pub fn view(s: &State, message: &Message, before: Option<&Message>, today: Date, k: &Kit) -> El {
+pub struct RowPrep {
+    before: Option<String>,
+    today: Date,
+    zone: TimeZone,
+    content: u64,
+    goes_on: bool,
+    day_label: Option<String>,
+    clock: String,
+}
+
+fn prepare(s: &State, message: &Message, before: Option<&Message>, today: Date) -> RowPrep {
     let time = local(message, &s.zone);
     let earlier = before.and_then(|m| local(m, &s.zone));
     let new_day = match (&time, &earlier) {
@@ -62,28 +72,45 @@ pub fn view(s: &State, message: &Message, before: Option<&Message>, today: Date,
             timestamp(t, today)
         })
         .unwrap_or_default();
-    let version =
-        row_version(s, message, goes_on, day_label.as_deref(), &clock) ^ u64::from(k.dark);
+    let mut h = DefaultHasher::new();
+    message.hash(&mut h);
+    RowPrep {
+        before: before.map(|m| m.id.clone()),
+        today,
+        zone: s.zone.clone(),
+        content: h.finish(),
+        goes_on,
+        day_label,
+        clock,
+    }
+}
+
+pub fn view(s: &State, message: &Message, before: Option<&Message>, today: Date, k: &Kit) -> El {
+    let mut cache = s.chat.as_ref().unwrap().row_prep.borrow_mut();
+    let prior_id = before.map(|m| m.id.as_str());
+    if cache
+        .get(&message.id)
+        .is_none_or(|p| p.before.as_deref() != prior_id || p.today != today || p.zone != s.zone)
+    {
+        cache.insert(message.id.clone(), prepare(s, message, before, today));
+    }
+    let p = &cache[&message.id];
+    let version = row_version(s, message, p) ^ u64::from(k.dark);
     memo(message.id.as_str(), version, || {
         #[cfg(test)]
         ROW_BUILDS.set(ROW_BUILDS.get() + 1);
-        build(s, message, goes_on, day_label.as_deref(), &clock, k)
+        build(s, message, p.goes_on, p.day_label.as_deref(), &p.clock, k)
     })
 }
 
-fn row_version(
-    s: &State,
-    message: &Message,
-    goes_on: bool,
-    day_label: Option<&str>,
-    clock: &str,
-) -> u64 {
+fn row_version(s: &State, message: &Message, prep: &RowPrep) -> u64 {
     let mut h = DefaultHasher::new();
     s.prefs.now.hash(&mut h);
-    message.hash(&mut h);
-    goes_on.hash(&mut h);
-    day_label.hash(&mut h);
-    clock.hash(&mut h);
+    prep.content.hash(&mut h);
+    prep.goes_on.hash(&mut h);
+    prep.day_label.hash(&mut h);
+    prep.clock.hash(&mut h);
+    prep.zone.iana_name().hash(&mut h);
     is_revealed(s, message).hash(&mut h);
     for b in &message.blocks {
         for run in &b.runs {
@@ -1196,7 +1223,8 @@ mod tests {
         let mut rt = chat_runtime();
         reset_builds();
         rt.update(|s, _| {
-            let Loaded::Ready { page, .. } = &mut s.chat.as_mut().unwrap().page else {
+            let chat = s.chat.as_mut().unwrap();
+            let Loaded::Ready { page, .. } = &mut chat.page else {
                 panic!("chat scene should be ready");
             };
             let last = page.messages.last_mut().unwrap();
@@ -1207,6 +1235,7 @@ mod tests {
             {
                 run.text.push_str(" (editada)");
             }
+            chat.row_prep.get_mut().remove(&last.id);
         });
         rt.frame(1.0 / 60.0);
         assert_eq!(builds(), 1);

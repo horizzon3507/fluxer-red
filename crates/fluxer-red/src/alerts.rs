@@ -24,6 +24,7 @@ pub struct Alerts {
     marked: HashMap<String, String>,
     /// The message of the notification on the screen for each channel.
     shown: HashMap<String, String>,
+    badge_inputs: Option<(u64, bool)>,
 }
 
 impl Alerts {
@@ -72,25 +73,41 @@ impl State {
 
     /// Whether the person is looking at the newest messages of this channel.
     pub fn sees(&self, channel: &str) -> bool {
-        let friends_visible = self.social.friends_open
-            && self
-                .directory()
-                .and_then(|d| self.home.community(d))
-                .is_none();
-        self.alerts.focused
-            && !self.people_cover()
+        self.chat
+            .as_ref()
+            .is_some_and(|chat| chat.channel == channel)
+            && self.seen_channel() == Some(channel)
+    }
+
+    fn seen_channel(&self) -> Option<&str> {
+        if !self.alerts.focused {
+            return None;
+        }
+        let (community, channel) = self
+            .directory()
+            .map(|d| self.home.selection(d))
+            .unwrap_or_default();
+        self.seen_channel_in(community.is_some(), channel)
+    }
+
+    pub fn seen_channel_in(&self, in_community: bool, selected: Option<&Channel>) -> Option<&str> {
+        let chat = self.chat.as_ref()?;
+        if !self.alerts.focused
+            || !chat.at_end
+            || !chat.fresh
+            || !matches!(chat.page, Loaded::Ready { stale: false, .. })
+        {
+            return None;
+        }
+        let friends_visible = self.social.friends_open && !in_community;
+        (!self.people_cover_channel(selected, in_community)
             && !self.search.open
             && !self.favorites.open
             && !self.home.stars.picking()
             && self.settings.open.is_none()
             && self.social.quick.is_none()
-            && !friends_visible
-            && self.chat.as_ref().is_some_and(|chat| {
-                chat.channel == channel
-                    && chat.at_end
-                    && chat.fresh
-                    && matches!(chat.page, Loaded::Ready { stale: false, .. })
-            })
+            && !friends_visible)
+            .then_some(chat.channel.as_str())
     }
 
     /// Remembers what the page being asked for will have. The page adds the messages after it.
@@ -246,6 +263,11 @@ impl State {
         let Some(window) = &self.window else {
             return;
         };
+        let inputs = (self.directory_revision, self.prefs.now.badge);
+        if self.alerts.badge_inputs == Some(inputs) {
+            return;
+        }
+        self.alerts.badge_inputs = Some(inputs);
         let count = self.badge_count();
         if self.badged == Some(count) {
             return;
@@ -262,16 +284,23 @@ impl State {
 
     /// What to say on a list about these channels: if something is unread, and how many mentions.
     pub fn unread<'a>(&self, channels: impl IntoIterator<Item = &'a Channel>) -> (bool, u64) {
-        channels
-            .into_iter()
-            .filter(|channel| !self.sees(&channel.id))
-            .fold((false, 0), |(unread, mentions), channel| {
-                (
-                    unread || channel.unread,
-                    mentions.saturating_add(channel.mentions),
-                )
-            })
+        unread_except(channels, self.seen_channel())
     }
+}
+
+pub fn unread_except<'a>(
+    channels: impl IntoIterator<Item = &'a Channel>,
+    seen: Option<&str>,
+) -> (bool, u64) {
+    channels
+        .into_iter()
+        .filter(|channel| seen != Some(channel.id.as_str()))
+        .fold((false, 0), |(unread, mentions), channel| {
+            (
+                unread || channel.unread,
+                mentions.saturating_add(channel.mentions),
+            )
+        })
 }
 
 /// Orders IDs, which are numbers without leading zeros. An empty one is before all others.

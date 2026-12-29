@@ -1,6 +1,9 @@
 //! Compose-box autocomplete for `@member`, `#channel`, and `:emoji` triggers.
 
-use std::collections::HashSet;
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 use rune::{El, Key, KeyEvent, Tx, col, row, text};
 use rune_kit::Kit;
@@ -42,6 +45,98 @@ pub struct Autocomplete {
     pub selected: usize,
     /// Byte offset of a trigger the user explicitly dismissed with Escape.
     dismissed: Option<usize>,
+    mentions: RefCell<MentionIndex>,
+}
+
+#[derive(Default)]
+struct MentionIndex {
+    chat: Option<(rune::machine::Attempt, u64)>,
+    directory: Option<u64>,
+    members: u64,
+    guild: String,
+    entries: Vec<(String, String, Candidate)>,
+}
+
+fn mention_matches(s: &State, guild: &str, q: &str) -> Vec<Candidate> {
+    let chat = s.chat.as_ref().map(|c| (c.attempt, c.message_revision));
+    let directory = s.directory().map(|_| s.directory_revision);
+    let members = s.people.mention_revision;
+    let mut index = s.autocomplete.mentions.borrow_mut();
+    if index.chat != chat
+        || index.directory != directory
+        || index.members != members
+        || index.guild != guild
+    {
+        let mut entries = Vec::new();
+        let mut seen = HashSet::new();
+        let mut by_id = HashMap::new();
+        for member in s.people.rows().iter().filter(|m| !m.status.is_empty()) {
+            by_id.entry(member.id.as_str()).or_insert(member);
+        }
+        let mut add = |id: &str, name: &str, avatar: Option<Asset>, fallback_tag: &str| {
+            if id.is_empty() || name.is_empty() || !seen.insert(id.to_owned()) {
+                return;
+            }
+            let member = by_id.get(id);
+            let tag = member
+                .map(|m| m.tag.as_str())
+                .filter(|t| !t.is_empty())
+                .unwrap_or(fallback_tag);
+            entries.push((
+                name.to_lowercase(),
+                tag.to_lowercase(),
+                Candidate {
+                    label: name.to_owned(),
+                    avatar,
+                    status: member.map_or_else(String::new, |m| m.status.clone()),
+                    detail: tag.to_owned(),
+                    insert: format!("<@{id}> "),
+                },
+            ));
+        };
+        if let Some(page) = s.chat.as_ref().and_then(|chat| chat.page()) {
+            for m in page.messages.iter().rev() {
+                add(
+                    &m.author.id,
+                    display_name(&m.author),
+                    avatars::person_asset(&m.author),
+                    &m.author_tag,
+                );
+            }
+        }
+        for row in s
+            .people
+            .visible_rows()
+            .iter()
+            .filter(|m| !m.status.is_empty())
+        {
+            add(
+                &row.id,
+                &row.name,
+                avatars::member_asset(guild, row),
+                &row.tag,
+            );
+        }
+        if let Some(directory) = s.directory() {
+            for p in directory.direct.iter().flat_map(|dm| &dm.people) {
+                add(&p.id, display_name(p), avatars::person_asset(p), "");
+            }
+        }
+        *index = MentionIndex {
+            chat,
+            directory,
+            members,
+            guild: guild.to_owned(),
+            entries,
+        };
+    }
+    index
+        .entries
+        .iter()
+        .filter(|(name, tag, _)| name.contains(q) || tag.contains(q))
+        .take(MAX_ITEMS)
+        .map(|(_, _, candidate)| candidate.clone())
+        .collect()
 }
 
 impl Autocomplete {
@@ -127,66 +222,11 @@ pub fn candidates(s: &State) -> Option<(Trigger, Vec<Candidate>)> {
     let mut out = Vec::new();
     match trigger.kind {
         TriggerKind::Member => {
-            let mut seen = HashSet::new();
-            let mut add = |id: &str, name: &str, avatar: Option<Asset>, fallback_tag: &str| {
-                if id.is_empty() || name.is_empty() || !seen.insert(id.to_owned()) {
-                    return;
-                }
-                let member = s
-                    .people
-                    .rows()
-                    .iter()
-                    .find(|m| !m.status.is_empty() && m.id == id);
-                let tag = member
-                    .map(|m| m.tag.as_str())
-                    .filter(|t| !t.is_empty())
-                    .unwrap_or(fallback_tag);
-                if q.is_empty()
-                    || name.to_lowercase().contains(&q)
-                    || tag.to_lowercase().contains(&q)
-                {
-                    out.push(Candidate {
-                        label: name.to_owned(),
-                        avatar,
-                        status: member.map_or_else(String::new, |m| m.status.clone()),
-                        detail: tag.to_string(),
-                        insert: format!("<@{id}> "),
-                    });
-                }
-            };
-            if let Some(chat) = &s.chat
-                && let Some(page) = chat.page()
-            {
-                for m in page.messages.iter().rev() {
-                    add(
-                        &m.author.id,
-                        display_name(&m.author),
-                        avatars::person_asset(&m.author),
-                        &m.author_tag,
-                    );
-                }
-            }
             let guild = s
                 .directory()
                 .and_then(|d| s.home.community(d))
                 .map_or("", |g| g.id.as_str());
-            for row in s.people.visible_rows() {
-                if !row.status.is_empty() {
-                    add(
-                        &row.id,
-                        &row.name,
-                        avatars::member_asset(guild, row),
-                        &row.tag,
-                    );
-                }
-            }
-            if let Some(directory) = s.directory() {
-                for dm in &directory.direct {
-                    for p in &dm.people {
-                        add(&p.id, display_name(p), avatars::person_asset(p), "");
-                    }
-                }
-            }
+            out = mention_matches(s, guild, &q);
             if !guild.is_empty() && s.open_channel().is_some_and(|ch| ch.can_mention_everyone) {
                 let broadcasts = [
                     (
@@ -282,6 +322,11 @@ impl State {
 
     /// Handles Up / Down / Tab / Enter / Escape while autocomplete is open.
     pub fn on_autocomplete_key(&mut self, key: &KeyEvent) -> bool {
+        if !matches!(key.key, Key::Down | Key::Up | Key::Tab | Key::Escape)
+            && !(key.key == Key::Enter && !key.mods.shift)
+        {
+            return false;
+        }
         let Some((trigger, list)) = candidates(self) else {
             return false;
         };

@@ -28,6 +28,8 @@ pub struct Avatars {
     busy: usize,
     /// Bumped each time a decoded image lands, so memos know when an asset changed.
     next_rev: u64,
+    icon_revision: u64,
+    avatar_revision: u64,
 }
 
 enum Slot {
@@ -38,6 +40,22 @@ enum Slot {
 }
 
 impl Avatars {
+    pub fn icon_revision(&self) -> u64 {
+        self.icon_revision
+    }
+
+    pub fn avatar_revision(&self) -> u64 {
+        self.avatar_revision
+    }
+
+    fn changed(&mut self, asset: &Asset) {
+        match asset {
+            Asset::Icon { .. } => self.icon_revision += 1,
+            Asset::Avatar { .. } => self.avatar_revision += 1,
+            _ => {}
+        }
+    }
+
     pub fn get(&self, asset: &Asset) -> Option<&Image> {
         match self.all.get(asset) {
             Some(Slot::Ready(_, image)) => Some(image),
@@ -63,11 +81,22 @@ impl Avatars {
         }
         self.next_rev += 1;
         let rev = self.next_rev;
+        self.changed(&asset);
         self.all.insert(asset, Slot::Ready(rev, image));
         self.trim();
     }
 
     pub fn forget(&mut self) {
+        if self.all.iter().any(|(asset, slot)| {
+            matches!(asset, Asset::Icon { .. }) && matches!(slot, Slot::Ready(..))
+        }) {
+            self.icon_revision += 1;
+        }
+        if self.all.iter().any(|(asset, slot)| {
+            matches!(asset, Asset::Avatar { .. }) && matches!(slot, Slot::Ready(..))
+        }) {
+            self.avatar_revision += 1;
+        }
         self.all.clear();
         self.order.clear();
     }
@@ -91,8 +120,10 @@ impl Avatars {
             }) else {
                 break;
             };
-            if let Some(oldest) = self.order.remove(index) {
-                self.all.remove(&oldest);
+            if let Some(oldest) = self.order.remove(index)
+                && matches!(self.all.remove(&oldest), Some(Slot::Ready(..)))
+            {
+                self.changed(&oldest);
             }
         }
     }
@@ -147,6 +178,7 @@ impl State {
         self.desk.expressions.loaded(&asset);
         self.avatars.busy = self.avatars.busy.saturating_sub(1);
         if let Some(slot) = self.avatars.all.get_mut(&asset) {
+            let changed = image.is_some() || matches!(slot, Slot::Ready(..));
             *slot = match image {
                 Some(image) => {
                     self.avatars.next_rev += 1;
@@ -154,6 +186,9 @@ impl State {
                 }
                 None => Slot::Failed,
             };
+            if changed {
+                self.avatars.changed(&asset);
+            }
         }
         self.avatars.trim();
         // Drain the pending batch without re-enqueuing images evicted by this download.
@@ -187,6 +222,7 @@ impl State {
             if out.len() < MAX_COUNT && seen.insert(asset.clone()) {
                 out.push(asset);
             }
+            out.len() < MAX_COUNT
         };
         if let Session::SignedIn { account, .. } = &self.session
             && let Some(asset) = account_asset(&account.user)
@@ -194,7 +230,9 @@ impl State {
             push(asset);
         }
         for asset in self.desk.expressions.pending() {
-            push(asset);
+            if !push(asset) {
+                return out;
+            }
         }
         if let Some(card) = &self.profile {
             if let Some(asset) = card.avatar_asset() {
@@ -205,10 +243,18 @@ impl State {
             }
         }
         if self.home.exploring {
-            self.discovery.assets().for_each(&mut push);
+            for asset in self.discovery.assets() {
+                if !push(asset) {
+                    return out;
+                }
+            }
         }
         if self.home.members_open {
-            crate::members_page::assets(self).for_each(&mut push);
+            for asset in crate::members_page::assets(self) {
+                if !push(asset) {
+                    return out;
+                }
+            }
         }
         let open_community = self.directory().and_then(|d| self.home.community(d));
         if let Some(community) = open_community
@@ -242,61 +288,81 @@ impl State {
         if let Some(chat) = &self.chat
             && let Some(page) = chat.page()
         {
-            // Queue visible stickers before offscreen message authors so a long chat history
-            // cannot crowd out stickers currently on screen.
             let count = page.messages.len();
-            let end = (chat.rows.end + 4).min(count);
-            let start = chat.rows.start.saturating_sub(5).min(end);
+            let (start, end) = if chat.rows.is_empty() {
+                // A chat that has not laid out yet opens at the newest messages.
+                (0, count)
+            } else {
+                (
+                    chat.rows.start.saturating_sub(5).min(count),
+                    chat.rows.end.saturating_add(4).min(count),
+                )
+            };
             for message in &page.messages[start..end] {
                 for sticker in &message.stickers {
-                    if let Some(asset) = crate::embeds::sticker_asset(sticker) {
-                        push(asset);
+                    if let Some(asset) = crate::embeds::sticker_asset(sticker)
+                        && !push(asset)
+                    {
+                        return out;
                     }
                 }
             }
-            for message in page.messages.iter().rev() {
-                if let Some(asset) = person_asset(&message.author) {
-                    push(asset);
+            for message in page.messages[start..end].iter().rev() {
+                if let Some(asset) = person_asset(&message.author)
+                    && !push(asset)
+                {
+                    return out;
                 }
                 for reaction in &message.reactions {
-                    if let Some(asset) = emoji_asset_for(self, &reaction.id) {
-                        push(asset);
+                    if let Some(asset) = emoji_asset_for(self, &reaction.id)
+                        && !push(asset)
+                    {
+                        return out;
                     }
                 }
                 for block in &message.blocks {
                     for run in &block.runs {
                         if run.kind == fluxer_red_net::RunKind::Emoji
                             && let Some(asset) = emoji_asset_for(self, &run.target)
+                            && !push(asset)
                         {
-                            push(asset);
+                            return out;
                         }
                     }
                 }
             }
         }
         for person in self.desk.reactors_people() {
-            if let Some(asset) = person_asset(person) {
-                push(asset);
+            if let Some(asset) = person_asset(person)
+                && !push(asset)
+            {
+                return out;
             }
         }
         if let Some(community) = open_community {
             for emoji in &community.emojis {
-                push(Asset::Emoji {
+                if !push(Asset::Emoji {
                     id: emoji.id.clone(),
                     animated: emoji.animated,
-                });
+                }) {
+                    return out;
+                }
             }
         }
         if let Some(directory) = self.directory() {
             for community in &directory.communities {
-                if let Some(asset) = community_asset(community) {
-                    push(asset);
+                if let Some(asset) = community_asset(community)
+                    && !push(asset)
+                {
+                    return out;
                 }
             }
             for channel in &directory.direct {
                 for person in &channel.people {
-                    if let Some(asset) = person_asset(person) {
-                        push(asset);
+                    if let Some(asset) = person_asset(person)
+                        && !push(asset)
+                    {
+                        return out;
                     }
                 }
             }

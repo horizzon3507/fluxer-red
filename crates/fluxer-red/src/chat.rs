@@ -1,6 +1,6 @@
 //! The messages of the open channel.
 
-use std::ops::Range;
+use std::{cell::RefCell, collections::HashMap, ops::Range};
 
 use fluxer_red_net::{
     Ask, Block, BlockKind, Channel, Directory, Message, NetError, Page, Person, Reaction, Reply,
@@ -70,6 +70,8 @@ impl RecentChats {
 
 /// What the app has of one channel.
 pub struct Chat {
+    pub message_revision: u64,
+    pub row_prep: RefCell<HashMap<String, message::RowPrep>>,
     pub attempt: Attempt,
     pub channel: String,
     pub page: Loaded,
@@ -122,6 +124,8 @@ pub enum Trouble {
 impl Chat {
     pub fn new(attempt: Attempt, channel: String) -> Self {
         Self {
+            message_revision: 0,
+            row_prep: Default::default(),
             attempt,
             channel,
             page: Loaded::Waiting,
@@ -138,6 +142,8 @@ impl Chat {
 
     pub fn from_cached(attempt: Attempt, channel: String, cached: CachedChat) -> Self {
         Self {
+            message_revision: 0,
+            row_prep: Default::default(),
             attempt,
             channel,
             page: Loaded::Ready {
@@ -158,6 +164,8 @@ impl Chat {
     pub fn on(&mut self, news: RoomNews) {
         match news {
             RoomNews::Page(page) => {
+                self.message_revision += 1;
+                self.row_prep.get_mut().clear();
                 if let (Some(covers), Some(last)) = (&mut self.covers, page.messages.last())
                     && compare(&last.id, covers).is_gt()
                 {
@@ -166,6 +174,8 @@ impl Chat {
                 self.page = Loaded::Ready { page, stale: false };
             }
             RoomNews::Older(page) => {
+                self.message_revision += 1;
+                self.row_prep.get_mut().clear();
                 self.older = Older::Idle;
                 let stale = matches!(self.page, Loaded::Ready { stale: true, .. });
                 self.page = Loaded::Ready { page, stale };
@@ -181,7 +191,13 @@ impl Chat {
                     {
                         *stale = true;
                     }
-                    page => *page = Loaded::Failed(t),
+                    page => {
+                        if matches!(page, Loaded::Ready { .. }) {
+                            self.message_revision += 1;
+                            self.row_prep.get_mut().clear();
+                        }
+                        *page = Loaded::Failed(t);
+                    }
                 }
             }
             RoomNews::OlderFailed(error) => {
@@ -306,6 +322,10 @@ pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
     let field = compose::view(s, chat, &name, k);
     let (id, channel) = (chat.channel.clone(), chat.channel.clone());
     let count = page.messages.len();
+    let waiting = s.desk.waiting(&chat.channel);
+    let outgoing = (0..waiting)
+        .map(|i| s.desk.waiting_id(&chat.channel, i))
+        .collect::<Vec<_>>();
     let shortest = match s.prefs.now.density {
         Density::Cozy => 24.0,
         Density::Compact => 20.0,
@@ -319,7 +339,7 @@ pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
         .py(12.0)
         .growth(GrowthSpec::default())
         .virtual_rows(
-            count + 1 + s.desk.waiting(&chat.channel),
+            count + 1 + waiting,
             // The shortest a row gets. A higher guess would build too few of them.
             shortest,
             move |s: &State, i| match messages(s).get(i.wrapping_sub(1)) {
@@ -342,6 +362,7 @@ pub fn view(s: &State, chat: &Chat, name: String, k: &Kit) -> El {
                 message::view(s, message, before, today, &kit)
             },
         )
+        .virtual_rows_version((chat.attempt, chat.message_revision, outgoing))
         .on_visible_rows(|s: &mut State, rows| {
             if let Some(chat) = &mut s.chat {
                 chat.rows = rows.clone();

@@ -144,6 +144,19 @@ impl State {
             account.user.avatar = Some(own.avatar.clone()).filter(|hash| !hash.is_empty());
         }
         self.settings.form.sync(&own);
+        if self.own.as_ref().map_or_else(
+            || own.rules.values().any(|r| !r.channels.is_empty()),
+            |old| {
+                old.rules
+                    .iter()
+                    .filter_map(|(id, r)| (!r.channels.is_empty()).then_some((id, &r.channels)))
+                    .ne(own.rules.iter().filter_map(|(id, r)| {
+                        (!r.channels.is_empty()).then_some((id, &r.channels))
+                    }))
+            },
+        ) {
+            self.channel_rules_revision += 1;
+        }
         self.own = Some(own);
         self.show_avatars();
     }
