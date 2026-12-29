@@ -130,7 +130,7 @@ impl State {
         if compare(newest, &channel.last).is_lt() {
             return None;
         }
-        let new = compare(newest, &channel.seen).is_gt() || channel.mentions > 0;
+        let new = compare(newest, &channel.seen).is_gt() || channel.unread_mentions > 0;
         let (channel, newest) = (channel.id.clone(), newest.to_owned());
         let marked = self.alerts.marked.get(&channel);
         if newest.is_empty() || marked.is_some_and(|marked| compare(&newest, marked).is_le()) {
@@ -237,7 +237,7 @@ impl State {
                 .iter()
                 .flat_map(|community| community.channels.iter())
                 .chain(directory.direct.iter())
-                .map(|channel| channel.mentions)
+                .map(|channel| channel.unread_mentions)
                 .sum()
         })
     }

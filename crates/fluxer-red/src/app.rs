@@ -556,6 +556,7 @@ pub fn spec() -> AppSpec<State> {
                     c.last = id.into();
                 }
                 places.communities[0].channels[3].mentions = 1;
+                places.communities[0].channels[3].unread_mentions = 1;
                 signed_in(s, "Marina", true, Link::Live(places));
                 s.home.open(Some("10".into()), "102".into());
                 s.chat = Some(sample_chat(chat::samples()));
@@ -762,11 +763,13 @@ pub fn spec() -> AppSpec<State> {
                 let channels = &mut places.communities[0].channels;
                 channels[0].unread = true;
                 (channels[3].unread, channels[3].mentions) = (true, 3);
+                channels[3].unread_mentions = 3;
                 places.communities[2].channels = vec![Channel {
                     unread: true,
                     ..channels[2].clone()
                 }];
                 (places.direct[1].unread, places.direct[1].mentions) = (true, 120);
+                places.direct[1].unread_mentions = 120;
                 signed_in(s, "Marina", true, Link::Live(places));
                 s.home.open(Some("10".into()), "102".into());
                 s.chat = Some(sample_chat(chat::samples()));
@@ -950,6 +953,7 @@ fn directory() -> Directory {
         seen: String::new(),
         unread: false,
         mentions: 0,
+        unread_mentions: 0,
         can_write: true,
         can_mention_everyone: false,
         can_delete: false,

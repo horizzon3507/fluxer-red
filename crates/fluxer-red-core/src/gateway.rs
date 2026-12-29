@@ -90,8 +90,10 @@ pub struct Channel {
     pub seen: String,
     /// Something here is new to the account and not muted.
     pub unread: bool,
-    /// How many unread messages are for the account.
+    /// How many unread mentions the channel list shows.
     pub mentions: u64,
+    /// Unread mentions regardless of the channel list indicator.
+    pub unread_mentions: u64,
     /// Whether the account can send messages here.
     #[serde(default)]
     pub can_write: bool,

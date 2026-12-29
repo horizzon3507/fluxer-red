@@ -197,7 +197,8 @@ impl State {
             // a mention at the channel's end is safe then.
             let known = known[c.id.as_str()];
             let later = c.last.is_empty() || compare(&h.message.id, &c.last).is_lt();
-            if known < c.mentions || (((filtered && community) || known > c.mentions) && later) {
+            let total = c.unread_mentions;
+            if known < total || (((filtered && community) || known > total) && later) {
                 continue;
             }
             let last = latest.entry(c.id.clone()).or_insert_with(|| c.seen.clone());
@@ -901,6 +902,33 @@ mod tests {
     }
 
     #[test]
+    fn marking_mentions_as_read_targets_channels_with_hidden_indicators() {
+        let mut rt = scene("chat-mentions");
+        let s = &mut rt.state;
+        let crate::session::Session::SignedIn {
+            link: crate::session::Link::Live(places),
+            ..
+        } = &mut s.session
+        else {
+            panic!("expected a live directory");
+        };
+        let channel = places.communities[0]
+            .channels
+            .iter_mut()
+            .find(|c| c.id == "102")
+            .unwrap();
+        channel.seen = "903".into();
+        channel.last = "905".into();
+        channel.unread_mentions = 1;
+        assert_eq!((channel.unread, channel.mentions), (false, 0));
+        assert_eq!(s.badge_count(), 1);
+
+        let (ids, targets) = s.mention_targets();
+        assert_eq!(ids, ["904"]);
+        assert_eq!(targets["102"], "904");
+    }
+
+    #[test]
     fn bulk_read_does_not_clear_a_newer_badge() {
         let mut rt = scene("chat-unreads");
         let s = &mut rt.state;
@@ -924,6 +952,7 @@ mod tests {
         } = &mut s.session
         {
             places.communities[0].channels[3].mentions = 2;
+            places.communities[0].channels[3].unread_mentions = 2;
         }
         let (_, targets) = s.mention_targets();
         assert!(
@@ -937,6 +966,7 @@ mod tests {
         } = &mut s.session
         {
             places.communities[0].channels[3].mentions = 1;
+            places.communities[0].channels[3].unread_mentions = 1;
         }
         s.favorites.feed.filters.exclude_roles = true;
         let (_, targets) = s.mention_targets();
@@ -952,6 +982,7 @@ mod tests {
         {
             let dm = &mut places.direct[0];
             dm.mentions = 1;
+            dm.unread_mentions = 1;
             dm.seen = "1".into();
             dm.last = "905".into();
             dm.id.clone()
