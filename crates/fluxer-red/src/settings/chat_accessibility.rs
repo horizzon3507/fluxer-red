@@ -215,7 +215,11 @@ fn speech_controls(s: &State, k: &Kit, popups: &mut Vec<El>) -> El {
         "Reproduzir amostra"
     };
     let description = if s.settings.tts_failed {
-        "A reprodução de fala falhou. Tente novamente ou verifique se a saída de áudio está funcionando."
+        if cfg!(target_os = "linux") {
+            "A reprodução de fala falhou. Verifique se o Speech Dispatcher (speech-dispatcher) está instalado e em execução e se a saída de áudio está funcionando."
+        } else {
+            "A reprodução de fala falhou. Tente novamente ou verifique se a saída de áudio está funcionando."
+        }
     } else {
         "Ouça a frase de exemplo falada na velocidade escolhida."
     };
