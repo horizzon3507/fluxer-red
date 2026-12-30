@@ -93,7 +93,7 @@ pub(super) fn button_kit(k: &Kit, height: f32) -> Kit {
         metrics.radius = 8.;
     }
     kit.metrics.button = Some(buttons);
-    kit.ty.ui_medium.weight = 600.;
+    kit.ty.ui_medium = type_of(k, 13., 18., 600.);
     kit
 }
 
@@ -401,6 +401,7 @@ pub(super) fn accent(form: &Form, open: bool, k: &Kit) -> El {
             .w_full()
             .h(44.)
             .radius(8.)
+            .fill(k.c.bg_base)
             .clip_rounded(8.)
             .border(1., k.c.border_base)
             .child(hex)
