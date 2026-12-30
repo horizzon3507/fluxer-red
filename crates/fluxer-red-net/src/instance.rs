@@ -137,6 +137,7 @@ impl Instance {
                 limits,
                 premium_sold: !features.self_hosted
                     || policy.premium_mode.as_deref() == Some("mirror"),
+                self_hosted: features.self_hosted,
             },
             discovery_enabled: features.discovery_enabled != Some(false)
                 && !community.single_community,

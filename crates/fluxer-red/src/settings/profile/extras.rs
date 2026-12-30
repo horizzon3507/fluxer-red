@@ -1,7 +1,7 @@
 //! The username, the local time, the images, the color and the badges of the profile.
 
-use fluxer_red_net::{Badge, Change, NetError, Own, Secret};
-use rune::{Color, El, FileDialogOptions, ScrollSpec, TextEdit, Tx, col, row, text};
+use fluxer_red_net::{Badge, BadgeChoice, Change, NetError, Secret};
+use rune::{Color, El, FileDialogOptions, Icon, ScrollSpec, TextEdit, Tx, col, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, ColorPicker, Field, Hsv, Kit, RadioGroup, RadioItem, TextInput,
     headless::Dialog,
@@ -10,12 +10,19 @@ use rune_kit::{
 use crate::{
     app::State,
     compose::{self, emoji::CHOICES, normalize},
+    glyphs::SMILEY_FILL,
     settings::{divider, field, heading, hint, switch_control},
 };
 
 use super::{
     BIO_LIMIT, Form, bio_len, button, crop,
-    editor::{Global, Mode, Slot},
+    editor::{Mode, Slot},
+};
+
+static EYEDROPPER: Icon = Icon {
+    name: "profile-eyedropper",
+    view: 16.,
+    body: r#"<path fill="currentColor" d="M10.6 1.6a2.1 2.1 0 0 1 3.8 3.8L12.6 7.2l.7.7-1.4 1.4-5.2-5.2 1.4-1.4.7.7ZM6.9 5.8l3.3 3.3L5 14.3H3.2l-.9.9-1.5-1.5.9-.9V11Z"/>"#,
 };
 
 const EVERYONE: u64 = 1;
@@ -49,31 +56,24 @@ pub(super) struct Fields {
     zone: TextEdit,
 }
 
-pub(super) fn username(own: &Own, k: &Kit) -> El {
-    let tag = match own.discriminator.as_str() {
-        "" | "0" => own.username.clone(),
-        number => format!("{}#{number}", own.username),
-    };
+fn filled(button: Button) -> Button {
+    button.skin_with(|skin| {
+        skin.fill(Color::srgb(0x413cdd))
+            .sheen(None)
+            .shadows(vec![])
+            .ring(None)
+            .hover(Color::srgb(0x3833c2))
+            .pressed(Color::srgb(0x312ca9))
+            .ink(Color::WHITE)
+    })
+}
+
+pub(super) fn username(k: &Kit) -> El {
     field(
         "Nome de usuário",
-        row()
-            .w_full()
-            .gap(12.)
-            .items_center()
-            .child(
-                text(tag)
-                    .key("username")
-                    .font(k.ty.body)
-                    .color(k.c.text_base)
-                    .grow(1.)
-                    .min_w(0.)
-                    .truncate(),
-            )
-            .child(button(
-                "change-username",
-                "Alterar nome de usuário",
-                ButtonVariant::Neutral,
-                |s, _| {
+        row().w_full().child(
+            filled(Button::new("Alterar nome de usuário"))
+                .on_press(|s: &mut State, _: &mut Tx| {
                     let Some(own) = &s.own else { return };
                     s.settings.form.trouble = None;
                     s.settings.form.fields = Fields {
@@ -82,28 +82,26 @@ pub(super) fn username(own: &Own, k: &Kit) -> El {
                         ..Fields::default()
                     };
                     s.settings.form.modal = Some(Modal::Rename);
-                },
-                k,
-            )),
+                })
+                .build(k)
+                .key("change-username"),
+        ),
         k,
     )
 }
 
-pub(super) fn local_time(global: &Global, k: &Kit) -> El {
-    let zone = match global.timezone.now.as_str() {
-        "" => "Não definido",
-        zone => zone,
-    };
+pub(super) fn local_time(k: &Kit) -> El {
     field(
-        "Horário local do perfil",
+        "Hora local do perfil",
         col()
             .w_full()
             .gap(8.)
             .child(hint(
-                "Mostre no perfil que horas são para você. Só a diferença de UTC aparece.",
+                "Defina seu fuso horário uma vez para que o Fluxer mantenha sua diferença em relação \
+                 ao UTC atualizada nas mudanças de horário de verão. Outras pessoas só podem ver essa \
+                 diferença, não o identificador exato do seu fuso horário.",
                 k,
             ))
-            .child(hint(zone, k).key("time-zone"))
             .child(row().child(button(
                 "edit-local-time",
                 "Editar horário local do perfil",
@@ -162,23 +160,30 @@ pub(super) fn picture(s: &State, banner: bool, k: &Kit) -> El {
     let mut control = col().w_full().gap(10.);
     if form.scope.is_some() {
         let lower = name.to_lowercase();
-        let modes = [
+        let (inherit, unset) = if banner {
             (
-                Mode::Inherit,
-                format!("Mostrar o {lower} do perfil global nesta comunidade"),
-            ),
+                "Mostrar seu banner de perfil global nesta comunidade",
+                "Mostrar apenas a cor de destaque, ignorando seu perfil global",
+            )
+        } else {
+            (
+                "Mostrar o avatar do seu perfil global nesta comunidade",
+                "Mostrar avatar padrão, ignorando seu perfil global",
+            )
+        };
+        let modes = [
+            (Mode::Inherit, "Usar perfil global", inherit.to_owned()),
             (
                 Mode::Custom,
-                format!("Enviar um {lower} só para esta comunidade"),
+                "Usar imagem personalizada",
+                format!("Enviar um {lower} personalizado para esta comunidade"),
             ),
-            (
-                Mode::Unset,
-                format!("Mostrar o {lower} padrão, ignorando o perfil global"),
-            ),
+            (Mode::Unset, "Não mostrar", unset.to_owned()),
         ];
         let mut radios = RadioGroup::new().label(name).hide_label();
-        for (value, words) in modes {
+        for (value, words, about) in modes {
             let item = RadioItem::new(words, mode == value)
+                .description(about)
                 .key(format!("{key}-{value:?}"))
                 .aria_disabled(banner && value == Mode::Custom && !(uploads && allowed.community))
                 .on_select(move |s: &mut State| {
@@ -198,8 +203,7 @@ pub(super) fn picture(s: &State, banner: bool, k: &Kit) -> El {
         let mut buttons = row().gap(8.);
         if uploads {
             buttons = buttons.child(
-                Button::new(format!("Alterar {}", name.to_lowercase()))
-                    .variant(ButtonVariant::Neutral)
+                filled(Button::new(format!("Alterar {}", name.to_lowercase())))
                     .disabled(banner && !allowed.community)
                     .on_press(move |s: &mut State, tx: &mut Tx| choose(s, banner, tx))
                     .build(k)
@@ -224,9 +228,6 @@ pub(super) fn picture(s: &State, banner: bool, k: &Kit) -> El {
             );
         }
         control = control.child(buttons);
-        if uploads {
-            control = control.child(hint("PNG, JPEG, GIF ou WebP de até 10 MB.", k));
-        }
     }
     if !uploads {
         let words = if allowed.premium_sold {
@@ -253,59 +254,65 @@ pub(super) fn accent(form: &Form, open: bool, k: &Kit) -> El {
     let shown = form.shown_accent();
     let swatch = col()
         .key("accent-swatch")
-        .size(32., 32.)
+        .size(44., 44.)
         .radius(8.)
         .shrink_by(0.)
+        .center()
         .fill(Color::srgb(shown as u32))
         .border(1., k.c.border_base)
         .role("button")
         .label("Abrir seletor de cores")
         .focusable(open)
         .focus_ring(2., 2., k.c.border_focus)
+        .child(icon(&EYEDROPPER, 18.).color(k.c.white))
         .on_press(|s: &mut State, _: &mut Tx| {
             if s.allowed().community {
                 s.settings.form.picker = None;
                 s.settings.form.modal = Some(Modal::Color);
             }
         });
-    field(
-        "Cor de destaque",
-        col()
+    let mut control = col().w_full().gap(8.).child(
+        row()
             .w_full()
-            .gap(8.)
-            .child(hint("Personaliza a borda e o banner do seu perfil.", k))
+            .gap(4.)
+            .items_center()
             .child(
-                row()
-                    .w_full()
-                    .gap(8.)
-                    .items_center()
-                    .child(
-                        TextInput::new(&look.hex)
-                            .label("Cor em hexadecimal")
-                            .placeholder("#4641D9")
-                            .width(Some(120.))
-                            .max_len(7)
-                            .read_only(!open)
-                            .on_edit(|s: &mut State| &mut s.settings.form.look_mut().hex)
-                            .on_change(|s: &mut State, _| s.settings.form.look_mut().read_accent())
-                            .build(k)
-                            .key("accent-hex")
-                            .border(1., k.c.border_base),
-                    )
-                    .child(swatch)
-                    .child(
-                        Button::new("Redefinir cor")
-                            .variant(ButtonVariant::Ghost)
-                            .disabled(!open)
-                            .on_press(|s: &mut State, _: &mut Tx| {
-                                s.settings.form.look_mut().set_accent(None);
-                            })
-                            .build(k)
-                            .key("accent-reset"),
-                    ),
-            ),
+                TextInput::new(&look.hex)
+                    .height(44.)
+                    .label("Cor em hexadecimal")
+                    .placeholder("#4641D9")
+                    .width(None)
+                    .max_len(7)
+                    .read_only(!open)
+                    .on_edit(|s: &mut State| &mut s.settings.form.look_mut().hex)
+                    .on_change(|s: &mut State, _| s.settings.form.look_mut().read_accent())
+                    .build(k)
+                    .key("accent-hex")
+                    .border(1., k.c.border_base)
+                    .grow(1.)
+                    .min_w(0.),
+            )
+            .child(swatch),
+    );
+    control = control.child(hint(
+        "Personaliza a cor da borda e do banner no seu perfil",
         k,
-    )
+    ));
+    if look.accent.now.is_some() {
+        control = control.child(
+            row().child(
+                Button::new("Redefinir cor")
+                    .variant(ButtonVariant::Ghost)
+                    .disabled(!open)
+                    .on_press(|s: &mut State, _: &mut Tx| {
+                        s.settings.form.look_mut().set_accent(None);
+                    })
+                    .build(k)
+                    .key("accent-reset"),
+            ),
+        );
+    }
+    field("Cor de destaque", control, k)
 }
 
 fn hide(s: &mut State, key: &str) {
@@ -323,44 +330,61 @@ fn hide(s: &mut State, key: &str) {
 fn variants(form: &Form, badge: &Badge, k: &Kit) -> Vec<El> {
     let choice = &form.global.badges.now;
     let mut switches = vec![];
-    let mut add = |key: &str, words: &str, on: bool, flip: fn(&mut State)| {
+    let mut add = |key: &str, words: &str, about: &str, on: bool, flip: fn(&mut BadgeChoice)| {
         switches.push(switch_control(
             key,
             words,
-            "",
+            about,
             on,
             Some(move |s: &mut State, _: &mut Tx| {
-                flip(s);
+                flip(&mut s.settings.form.global.badges.now);
                 s.read_badges();
             }),
             k,
         ));
     };
+    if choice.hidden.contains(&badge.key) {
+        return switches;
+    }
+    let date = |choice: &mut BadgeChoice| choice.date_hidden ^= true;
     match badge.kind.as_str() {
-        "visionary" => add(
-            "badge-mask",
-            "Mostrar Visionary como uma assinatura comum",
-            choice.masked,
-            |s| s.settings.form.global.badges.now.masked ^= true,
-        ),
+        "visionary" => {
+            add(
+                "badge-mask",
+                "Exibir Visionary como assinatura",
+                "Mostrar sua assinatura Visionary como uma assinatura comum",
+                choice.masked,
+                |choice| choice.masked ^= true,
+            );
+            add(
+                "badge-date",
+                "Ocultar data de compra do Visionary",
+                "Remover do selo a data da sua primeira compra do Visionary",
+                choice.date_hidden,
+                date,
+            );
+        }
         "plutonium" | "premium" => add(
             "badge-date",
-            "Ocultar a data da compra",
+            "Ocultar data de compra do Plutonium",
+            "Remover do selo a data da sua primeira compra do Plutonium",
             choice.date_hidden,
-            |s| s.settings.form.global.badges.now.date_hidden ^= true,
+            date,
         ),
         "operator_pass" => {
             add(
                 "badge-pass-date",
-                "Ocultar quando você conseguiu o Operator Pass",
+                "Ocultar quando você obteve o Operator Pass",
+                "",
                 choice.pass_date_hidden,
-                |s| s.settings.form.global.badges.now.pass_date_hidden ^= true,
+                |choice| choice.pass_date_hidden ^= true,
             );
             add(
                 "badge-pass-count",
-                "Ocultar quantos Operator Passes você tem",
+                "Ocultar quantos Operator Pass você tem",
+                "",
                 choice.pass_count_hidden,
-                |s| s.settings.form.global.badges.now.pass_count_hidden ^= true,
+                |choice| choice.pass_count_hidden ^= true,
             );
         }
         _ => {}
@@ -368,21 +392,37 @@ fn variants(form: &Form, badge: &Badge, k: &Kit) -> Vec<El> {
     switches
 }
 
-pub(super) fn badges(form: &Form, k: &Kit) -> El {
+/// What the official community takes from whoever hides a badge.
+fn role_note(kind: &str) -> Option<&'static str> {
+    match kind {
+        "visionary" => Some(
+            "Enquanto este selo estiver oculto ou exibido como assinatura, Fluxer Labs mostra \
+             você sem o cargo Visionary, e você continua com o #operators. Quem está no \
+             #operators pode ver que você está lá.",
+        ),
+        "operator_pass" => Some(
+            "Enquanto este selo estiver oculto, Fluxer Labs mostra você sem o cargo Operator, e \
+             você continua com o #operators. Quem está no #operators pode ver que você está lá.",
+        ),
+        _ => None,
+    }
+}
+
+pub(super) fn badges(form: &Form, official: bool, k: &Kit) -> El {
     let mut section = col()
         .key("badges")
         .w_full()
         .gap(12.)
-        .child(heading("Insígnias", k))
+        .child(heading("Selos", k))
         .child(hint(
-            "Escolha quais insígnias as outras pessoas veem no seu perfil.",
+            "Escolha quais selos outras pessoas veem no seu perfil.",
             k,
         ));
     let badges = match &form.badges {
-        None => return section.child(hint("Carregando insígnias…", k)),
+        None => return section.child(hint("Carregando selos…", k)),
         Some(Err(())) => {
             return section
-                .child(hint("Não deu para carregar suas insígnias.", k))
+                .child(hint("Não foi possível carregar seus selos.", k))
                 .child(row().child(button(
                     "badges-retry",
                     "Tentar de novo",
@@ -395,7 +435,7 @@ pub(super) fn badges(form: &Form, k: &Kit) -> El {
                 )));
         }
         Some(Ok(badges)) if badges.own.is_empty() => {
-            return section.child(hint("Você ainda não tem insígnias.", k));
+            return section.child(hint("Você ainda não tem selos.", k));
         }
         Some(Ok(badges)) => &badges.own,
     };
@@ -404,8 +444,8 @@ pub(super) fn badges(form: &Form, k: &Kit) -> El {
         query = form.badge_search.text.trim().to_lowercase();
         section = section.child(
             TextInput::new(&form.badge_search)
-                .label("Filtrar insígnias")
-                .placeholder("Filtrar insígnias")
+                .label("Filtrar selos")
+                .placeholder("Filtrar selos")
                 .width(None)
                 .on_edit(|s: &mut State| &mut s.settings.form.badge_search)
                 .build(k)
@@ -417,21 +457,47 @@ pub(super) fn badges(form: &Form, k: &Kit) -> El {
         .filter(|badge| badge.label.to_lowercase().contains(&query))
         .peekable();
     if shown.peek().is_none() {
-        section = section.child(hint("Nenhuma insígnia encontrada.", k));
+        section = section.child(hint("Nenhum selo corresponde.", k));
     }
     for badge in shown {
         let key = badge.key.clone();
         let on = !form.global.badges.now.hidden.contains(&key);
-        section = section
-            .child(switch_control(
-                &format!("badge-{key}"),
-                &badge.label,
-                "Mostrar no seu perfil",
-                on,
-                Some(move |s: &mut State, _: &mut Tx| hide(s, &key)),
-                k,
-            ))
-            .children(variants(form, badge, k));
+        let toggle = switch_control(
+            &format!("badge-{key}"),
+            &badge.label,
+            "",
+            on,
+            Some(move |s: &mut State, _: &mut Tx| hide(s, &key)),
+            k,
+        );
+        let art = badge.caption.as_deref().unwrap_or_default();
+        section = section.child(
+            row()
+                .w_full()
+                .gap(12.)
+                .items_center()
+                .child(
+                    text(art.to_owned())
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_muted)
+                        .w(72.)
+                        .shrink_by(0.)
+                        .truncate()
+                        .a11y_hidden(),
+                )
+                .child(col().grow(1.).min_w(0.).child(toggle)),
+        );
+        if let Some(note) = role_note(&badge.kind).filter(|_| official) {
+            section = section.child(
+                col()
+                    .w_full()
+                    .pl(84.)
+                    .child(hint(note, k).key(format!("badge-note-{}", badge.kind))),
+            );
+        }
+        for variant in variants(form, badge, k) {
+            section = section.child(col().w_full().pl(84.).child(variant));
+        }
     }
     section
 }
@@ -466,14 +532,22 @@ pub(super) fn unconfirmed(error: &NetError) -> String {
 }
 
 pub(super) fn emoji_button(open: bool, k: &Kit) -> El {
-    Button::new("Abrir seletor de emoji")
-        .variant(ButtonVariant::Ghost)
-        .disabled(!open)
-        .build(k)
+    col()
         .key("bio-emoji")
+        .size(32., 32.)
+        .radius(6.)
+        .center()
+        .role("button")
+        .label("Abrir seletor de emoji")
+        .focusable(open)
+        .focus_ring(2., -2., k.c.border_focus)
+        .hover(k.c.layer_03)
+        .child(icon(&SMILEY_FILL, 20.).color(k.c.text_muted))
         .on_press(|s: &mut State, _: &mut Tx| {
-            s.settings.form.fields.emoji = TextEdit::default();
-            s.settings.form.modal = Some(Modal::Emoji);
+            if s.allowed().community {
+                s.settings.form.fields.emoji = TextEdit::default();
+                s.settings.form.modal = Some(Modal::Emoji);
+            }
         })
 }
 

@@ -6,6 +6,7 @@ pub struct Plans {
     pub(crate) limits: Limits,
     /// Whether this instance sells premium.
     pub premium_sold: bool,
+    pub self_hosted: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
@@ -98,6 +99,7 @@ mod tests {
             )
             .unwrap(),
             premium_sold: true,
+            self_hosted: false,
         };
         let premium = ["premium".to_owned()];
         assert!(plans.per_guild_profiles(&premium) && plans.banner(&premium));

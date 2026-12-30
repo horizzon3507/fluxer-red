@@ -970,29 +970,24 @@ pub fn spec() -> AppSpec<State> {
                 s.on_own(settings::profile::sample());
                 s.settings.open = Some(Tab::Profile);
                 s.choose_profile(Some("10".into()));
+                s.on_member_profile(
+                    "10",
+                    Ok(fluxer_red_net::Profile {
+                        guild_member: Some(fluxer_red_net::GuildMemberProfile {
+                            joined_at: Some("2025-12-31T12:00:00Z".into()),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }),
+                );
+                sample_badges(s);
             }),
             ("settings-profile-badges", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
                 s.on_own(settings::profile::sample());
                 s.settings.open = Some(Tab::Profile);
-                let badges: Vec<_> = [
-                    ("visionary", "Visionary do Fluxer", "Visionary"),
-                    ("bug_hunter", "Caça-bugs do Fluxer", "Bugs"),
-                ]
-                .map(|(key, label, caption)| {
-                    let mut badge = fluxer_red_net::Badge::default();
-                    badge.key = key.into();
-                    badge.kind = key.into();
-                    badge.label = label.into();
-                    badge.caption = Some(caption.into());
-                    badge
-                })
-                .into();
-                s.on_badges(Ok(fluxer_red_net::BadgePreview {
-                    shown: badges.clone(),
-                    own: badges,
-                }));
+                sample_badges(s);
             }),
             ("settings-community", |s| {
                 in_channel(s);
@@ -1062,6 +1057,26 @@ pub fn spec() -> AppSpec<State> {
         ],
         ..AppSpec::new("fluxer-red", (1080.0, 720.0), State::new, view)
     }
+}
+
+fn sample_badges(s: &mut State) {
+    let badges: Vec<_> = [
+        ("visionary", "Visionary do Fluxer", "Visionary"),
+        ("bug_hunter", "Caça-bugs do Fluxer", "Bugs"),
+    ]
+    .map(|(key, label, caption)| {
+        let mut badge = fluxer_red_net::Badge::default();
+        badge.key = key.into();
+        badge.kind = key.into();
+        badge.label = label.into();
+        badge.caption = Some(caption.into());
+        badge
+    })
+    .into();
+    s.on_badges(Ok(fluxer_red_net::BadgePreview {
+        shown: badges.clone(),
+        own: badges,
+    }));
 }
 
 fn in_channel(s: &mut State) {

@@ -259,6 +259,7 @@ pub struct Preview {
     pub community: Option<String>,
     pub avatar: PreviewImage,
     pub banner: PreviewImage,
+    pub joined_at: Option<String>,
     pub custom: String,
     pub timezone: String,
     pub badges: Vec<Badge>,
@@ -291,6 +292,7 @@ pub fn settings_preview(s: &State, preview: Preview, k: &Kit) -> El {
         },
         guild_member: preview.community.as_ref().map(|_| GuildMemberProfile {
             avatar: member_avatar,
+            joined_at: preview.joined_at,
             ..GuildMemberProfile::default()
         }),
         guild_member_profile: preview.community.as_ref().map(|_| ProfileDetails {
@@ -329,6 +331,26 @@ pub fn settings_preview(s: &State, preview: Preview, k: &Kit) -> El {
                 .pixels_fit(upload.image.pixels(), SurfaceFit::Fill),
         );
     }
+    let mut badges = row().key("preview-badges").items_center().gap(6.);
+    for badge in &preview.badges {
+        let image = badge
+            .image
+            .clone()
+            .and_then(|url| s.avatars.get(&Asset::Badge(url)));
+        badges = badges.child(match image {
+            Some(image) => el()
+                .size(20., 20.)
+                .label(badge.label.clone())
+                .pixels_fit(image.pixels(), SurfaceFit::Fit),
+            None => text(badge.caption.clone().unwrap_or_else(|| badge.label.clone()))
+                .font(k.ty.small_medium)
+                .color(k.c.text_muted),
+        });
+    }
+    let mut under_banner = row().w_full().h(35.).px(12.).items_center();
+    if !preview.badges.is_empty() {
+        under_banner = under_banner.child(col().grow(1.)).child(badges);
+    }
     let mut content = col()
         .fill(background(k))
         .radius(5.5)
@@ -340,54 +362,22 @@ pub fn settings_preview(s: &State, preview: Preview, k: &Kit) -> El {
                 .w_full()
                 .h(140.)
                 .child(top)
+                .child(under_banner)
                 .child(face.absolute(10., 55.)),
         );
-    if !preview.badges.is_empty() {
-        let mut badges = row().key("preview-badges").w_full().px(16.).gap(6.);
-        for badge in &preview.badges {
-            let image = badge
-                .image
-                .clone()
-                .and_then(|url| s.avatars.get(&Asset::Badge(url)));
-            badges = badges.child(match image {
-                Some(image) => el()
-                    .size(20., 20.)
-                    .label(badge.label.clone())
-                    .pixels_fit(image.pixels(), SurfaceFit::Fit),
-                None => text(badge.caption.clone().unwrap_or_else(|| badge.label.clone()))
-                    .font(k.ty.small_medium)
-                    .color(k.c.text_muted),
-            });
-        }
-        content = content.child(badges);
-    }
-    content = content.child(details(s, &card, loaded, name, false, k));
-    let mut extra = col().w_full().px(16.).pt(8.).gap(4.);
-    if !preview.custom.is_empty() {
-        extra = extra.child(
-            text(preview.custom)
-                .key("preview-custom")
-                .font(k.ty.ui)
-                .color(k.c.text_muted)
-                .wrap(),
-        );
-    }
-    if let Ok(zone) = jiff::tz::TimeZone::get(&preview.timezone)
-        && !preview.timezone.is_empty()
-    {
-        let now = Timestamp::now().to_zoned_datetime(zone);
-        extra = extra.child(
-            text(format!(
-                "Horário local: {:02}:{:02}",
-                now.hour(),
-                now.minute()
-            ))
-            .key("preview-time")
-            .font(k.ty.small)
-            .color(k.c.text_muted),
-        );
-    }
-    let content = content.child(extra).child(
+    let status = (!preview.custom.is_empty()).then(|| {
+        text(preview.custom)
+            .key("preview-custom")
+            .font(k.ty.ui)
+            .color(k.c.text_muted)
+            .wrap()
+    });
+    let time = jiff::tz::TimeZone::get(&preview.timezone)
+        .ok()
+        .filter(|_| !preview.timezone.is_empty() && card.seed.community.is_none())
+        .map(|zone| local_time(zone, k));
+    content = content.child(details(s, &card, loaded, name, false, [status, time], k));
+    let content = content.child(
         col()
             .key("profile-actions")
             .px(12.)
@@ -404,6 +394,47 @@ pub fn settings_preview(s: &State, preview: Preview, k: &Kit) -> El {
         .fill(accent)
         .border(2.5, accent)
         .child(content)
+}
+
+fn local_time(zone: jiff::tz::TimeZone, k: &Kit) -> El {
+    let now = Timestamp::now();
+    let there = now.to_zoned_datetime(zone);
+    let here = now.to_zoned_datetime(jiff::tz::TimeZone::system());
+    let minutes = (there.offset().seconds() - here.offset().seconds()) / 60;
+    col()
+        .key("preview-time")
+        .gap(4.)
+        .child(text("Hora local").font(k.ty.ui_medium).color(k.c.text_base))
+        .child(
+            text(format!("{:02}:{:02}", there.hour(), there.minute()))
+                .font(k.ty.ui)
+                .color(k.c.text_base),
+        )
+        .child(
+            text(time_difference(minutes))
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+                .wrap(),
+        )
+}
+
+fn time_difference(minutes: i32) -> String {
+    if minutes == 0 {
+        return "Mesmo fuso horário que o seu".to_owned();
+    }
+    let plural = |n: i32, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    let (hours, rest) = (minutes.abs() / 60, minutes.abs() % 60);
+    let duration = match (hours, rest) {
+        (0, _) => plural(rest, "minuto"),
+        (_, 0) => plural(hours, "hora"),
+        _ => format!("{} {}", plural(hours, "hora"), plural(rest, "minuto")),
+    };
+    let side = if minutes > 0 {
+        "à sua frente"
+    } else {
+        "atrás de você"
+    };
+    format!("{duration} {side}")
 }
 
 fn card_info<'a>(card: &'a ProfileCard, k: &Kit) -> (Option<&'a Profile>, &'a str, Color) {
@@ -436,7 +467,7 @@ fn card_content(s: &State, card: &ProfileCard, is_self: bool, k: &Kit) -> (El, C
         .w_full()
         .shrink_by(0.)
         .child(header(s, card, name, accent, k))
-        .child(details(s, card, loaded, name, false, k))
+        .child(details(s, card, loaded, name, false, Default::default(), k))
         .child(
             col()
                 .key("profile-actions")
@@ -597,6 +628,7 @@ fn membership(
         .ok()
         .and_then(|id| Timestamp::from_millisecond(1_420_070_400_000 + (id >> 22) as i64).ok());
     if card.view == View::Preview
+        && joined.is_none()
         && let Some(created) = created
     {
         return Some(
@@ -679,6 +711,7 @@ fn details(
     loaded: Option<&Profile>,
     name: &str,
     stack_dates: bool,
+    [after_name, after_bio]: [Option<El>; 2],
     k: &Kit,
 ) -> El {
     let bio = loaded.map(Profile::bio).unwrap_or("");
@@ -691,6 +724,9 @@ fn details(
             .gap(8.)
             .child(identity(card, loaded, name, k))
     };
+    if let Some(row) = after_name {
+        body = body.child(row);
+    }
     if !bio.is_empty() {
         body = body.child(
             text(bio.to_owned())
@@ -700,10 +736,15 @@ fn details(
                 .wrap(),
         );
     }
+    if let Some(section) = after_bio {
+        body = body.child(section);
+    }
     if let Some(meta) = loaded.and_then(|profile| membership(s, card, profile, stack_dates, k)) {
         body = body.child(meta);
     }
-    if let Some(member) = loaded.and_then(|p| p.guild_member.as_ref()) {
+    if card.view != View::Preview
+        && let Some(member) = loaded.and_then(|p| p.guild_member.as_ref())
+    {
         let roles = match member.roles.len() {
             0 => text("Este usuário não tem cargos nesta comunidade.")
                 .font(font(k, 12., 400., 16.).italic())
@@ -1055,6 +1096,13 @@ mod tests {
 
     use super::*;
     use crate::{app, session::Event};
+
+    #[test]
+    fn the_offset_is_told_from_the_viewers_side() {
+        assert_eq!(time_difference(0), "Mesmo fuso horário que o seu");
+        assert_eq!(time_difference(60), "1 hora à sua frente");
+        assert_eq!(time_difference(-330), "5 horas 30 minutos atrás de você");
+    }
 
     fn scene(name: &str) -> Runtime<State> {
         let spec = app::spec();

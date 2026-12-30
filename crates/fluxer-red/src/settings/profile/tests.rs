@@ -456,3 +456,32 @@ fn an_animation_too_large_to_hold_is_not_taken_for_a_still() {
     std::fs::remove_dir_all(folder).unwrap();
     assert!(upload.animated());
 }
+
+#[test]
+fn the_community_preview_shows_only_what_the_member_wrote() {
+    let mut rt = scene("settings-profile-badges", TALL);
+    assert!(rt.find("profile-bio").is_some());
+    assert!(rt.find("preview-time").is_some());
+    rt.update(|s, _| s.choose_profile(Some("10".into())));
+    settle(&mut rt);
+    assert!(rt.find("profile-bio").is_none(), "not the global one");
+    assert!(rt.find("preview-time").is_none());
+    assert!(rt.find("profile-roles").is_none());
+}
+
+#[test]
+fn a_hidden_badge_has_no_variants() {
+    let mut rt = scene("settings-profile-badges", TALL);
+    assert!(
+        rt.find("badge-note-visionary").is_none(),
+        "instance unknown"
+    );
+    rt.update(|s, _| s.plans = Some(Plans::default()));
+    settle(&mut rt);
+    assert!(rt.find("badge-note-visionary").is_some());
+    assert!(rt.find("badge-mask").is_some());
+    press(&mut rt, "badge-visionary");
+    assert!(rt.find("badge-mask").is_none());
+    assert!(rt.find("badge-date").is_none());
+    assert!(rt.find("badge-note-visionary").is_some());
+}

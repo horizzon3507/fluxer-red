@@ -452,6 +452,7 @@ impl State {
         let look = profile.guild_member_profile.unwrap_or_default();
         let flags = member.profile_flags.unwrap_or(0);
         let banner = member.banner.or(look.banner);
+        form.member.joined_at = member.joined_at;
         form.member
             .pronouns
             .sync(look.pronouns.as_deref().unwrap_or(""));
@@ -891,8 +892,8 @@ fn preview(s: &State, own: &Own, k: &Kit) -> El {
     let (name, pronouns, bio, accent) = match community {
         Some(_) => (
             or(look.name.words(), &or(global.name.words(), username)),
-            or(look.pronouns.words(), global.pronouns.words()),
-            or(look.bio.words(), global.bio.words()),
+            look.pronouns.words().to_owned(),
+            look.bio.words().to_owned(),
             look.accent.now.or(global.accent.now),
         ),
         None => (
@@ -940,6 +941,7 @@ fn preview(s: &State, own: &Own, k: &Kit) -> El {
                 &own.banner,
             ),
             community,
+            joined_at: form.member.joined_at.clone(),
             custom: form.custom.words().to_owned(),
             timezone: form.global.timezone.now.clone(),
             badges: match &form.badges {
@@ -1000,7 +1002,7 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
     let mut fields = col().gap(20.);
     match community {
         None => {
-            fields = fields.child(extras::username(own, k)).child(field(
+            fields = fields.child(extras::username(k)).child(field(
                 "Nome de exibição",
                 input(
                     "display-name",
@@ -1039,17 +1041,13 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
             );
         }
     }
-    let pronouns = match community {
-        Some(_) => global.pronouns.words(),
-        None => "",
-    };
     fields = fields.child(field(
         "Pronomes",
         input(
             "pronouns",
             "Pronomes",
             &look.pronouns,
-            pronouns,
+            "",
             PRONOUNS_LIMIT,
             |s| &mut s.settings.form.look_mut().pronouns.edit,
             k,
@@ -1057,7 +1055,7 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
         k,
     ));
     if community.is_none() {
-        fields = fields.child(extras::local_time(&form.global, k));
+        fields = fields.child(extras::local_time(k));
     }
     let allowed = s.allowed();
     let dimmed = if allowed.community { 1. } else { 0.5 };
@@ -1081,34 +1079,49 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
     fields = fields
         .child(extras::picture(s, true, k))
         .child(extras::accent(form, allowed.community, k).opacity(dimmed));
-    let count = bio_len(&look.bio.edit.text);
+    let left = BIO_LIMIT.saturating_sub(bio_len(&look.bio.edit.text));
+    let area = TextArea::new(&look.bio.edit)
+        .label("Sobre mim")
+        .placeholder(match community {
+            Some(_) => global.bio.words(),
+            None => "",
+        })
+        .width(None)
+        .auto_grow(3, 5)
+        .max_len(BIO_LIMIT)
+        .read_only(!allowed.community)
+        .on_edit(|s: &mut State| &mut s.settings.form.look_mut().bio.edit)
+        .build(k)
+        .key("bio")
+        .border(0., k.c.border_base)
+        .grow(1.)
+        .min_w(0.);
+    let tools = col()
+        .w(40.)
+        .shrink_by(0.)
+        .py(6.)
+        .gap(8.)
+        .items_center()
+        .child(extras::emoji_button(allowed.community, k))
+        .child(col().grow(1.))
+        .child(
+            text(left.to_string())
+                .key("bio-left")
+                .font(k.ty.small)
+                .color(k.c.text_muted),
+        );
+    let boxed = row()
+        .w_full()
+        .radius(8.)
+        .border(1., k.c.border_base)
+        .child(area)
+        .child(tools);
     fields = fields.child(
         col()
             .w_full()
             .gap(6.)
-            .child(field(
-                "Sobre mim",
-                TextArea::new(&look.bio.edit)
-                    .label("Sobre mim")
-                    .placeholder(match community {
-                        Some(_) => global.bio.words(),
-                        None => "",
-                    })
-                    .width(None)
-                    .auto_grow(2, 5)
-                    .max_len(BIO_LIMIT)
-                    .read_only(!allowed.community)
-                    .on_edit(|s: &mut State| &mut s.settings.form.look_mut().bio.edit)
-                    .build(k)
-                    .key("bio")
-                    .border(1., k.c.border_base),
-                k,
-            ))
-            .child(hint(
-                &format!("Você pode usar links, emoji e Markdown. {count}/{BIO_LIMIT}"),
-                k,
-            ))
-            .child(row().child(extras::emoji_button(allowed.community, k)))
+            .child(field("Sobre mim", boxed, k))
+            .child(hint("Você pode usar links, emojis e Markdown.", k))
             .opacity(dimmed),
     );
     if community.is_none() {
@@ -1206,7 +1219,7 @@ pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
         if form.scope.is_some() {
             page = page.child(
                 hint(
-                    "Você está editando seu perfil da comunidade. Ele só aparece nesta comunidade e substitui o perfil global.",
+                    "Você está editando seu perfil para esta comunidade. Ele só ficará visível aqui e substituirá seu perfil global.",
                     k,
                 )
                 .key("profile-scope-note"),
@@ -1215,7 +1228,7 @@ pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
         page = page.child(col().py(18.).w_full().child(divider(k)));
     }
     let title = match community_name {
-        Some(name) => format!("Personalização do perfil em {name}"),
+        Some(name) => format!("Personalização de perfil para {name}"),
         None => "Personalização do perfil".to_owned(),
     };
     page = page
@@ -1226,7 +1239,11 @@ pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
         ))
         .child(editor);
     if form.scope.is_none() {
-        page = page.child(divider(k)).child(extras::badges(form, k));
+        page = page.child(divider(k)).child(extras::badges(
+            form,
+            s.plans.as_ref().is_some_and(|plans| !plans.self_hosted),
+            k,
+        ));
     }
     page
 }

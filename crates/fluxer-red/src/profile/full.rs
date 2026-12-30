@@ -88,7 +88,15 @@ pub(super) fn panel(
     }
     let page = match (&card.view, info.loaded) {
         (View::Mutual, Some(profile)) => communities(s, profile, k),
-        _ => details(s, card, info.loaded, info.name, tight, k),
+        _ => details(
+            s,
+            card,
+            info.loaded,
+            info.name,
+            tight,
+            Default::default(),
+            k,
+        ),
     };
     content = content
         .child(body.child(page))

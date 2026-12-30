@@ -227,6 +227,8 @@ pub(super) struct Editor {
     pub hex: TextEdit,
     pub avatar: Picture,
     pub banner: Picture,
+    /// When a member entered the community.
+    pub joined_at: Option<String>,
 }
 
 impl Editor {
