@@ -900,7 +900,10 @@ fn a_change_to_the_account_reaches_the_server_and_comes_back() {
     let token = Secret::new(bench.mock.sign_in());
     bench.service.follow(Attempt(1), token.clone());
     assert!(matches!(bench.any(), Answer::Own(own) if own.status == "online"));
-    let change = Change::Status("idle".into());
+    let change = Change::Status {
+        status: "idle".into(),
+        resets_at: None,
+    };
     bench
         .service
         .change(Attempt(1), token.clone(), change.clone());

@@ -325,15 +325,115 @@ pub(super) fn answer(rt: &mut Runtime<State>, change: &Change, result: Result<()
 
 #[test]
 fn a_status_shows_at_once_and_goes_back_if_refused() {
-    let mut rt = scene("settings-profile", (1080.0, 2400.0));
+    let mut rt = scene("status-submenu", (1440., 900.));
     assert_eq!(rt.state.status(), Some("dnd"));
-    press(&mut rt, "status-1");
+    press(&mut rt, "idle");
     assert_eq!(rt.state.status(), Some("idle"));
-    let change = Change::Status("idle".into());
+    let change = Change::Status {
+        status: "idle".into(),
+        resets_at: None,
+    };
     assert_eq!(rt.state.settings.form.sent(), std::slice::from_ref(&change));
     answer(&mut rt, &change, Err(NetError::Unreachable("x".into())));
     assert_eq!(rt.state.status(), Some("dnd"));
-    assert!(rt.find("trouble").is_some());
+    press(&mut rt, "account-profile");
+    assert!(rt.find("footer-status-card").is_some());
+}
+
+#[test]
+fn footer_menu_opens_above_the_footer_and_links_to_profile() {
+    let mut rt = scene("chat", (1440., 900.));
+    assert!(rt.find("footer-status-card").is_none());
+    press(&mut rt, "account-profile");
+    let [_, y, _, h] = rt.presented("footer-status-card").unwrap().0;
+    assert!(y + h <= rt.presented("account").unwrap().0[1]);
+    assert!(rt.find("copy-username").is_some());
+    assert!(rt.find("copy-user-id").is_some());
+    press(&mut rt, "footer-edit-profile");
+    assert_eq!(rt.state.settings.open, Some(Tab::Profile));
+    assert!(rt.find("footer-status-card").is_none());
+    assert!(rt.find("status-0").is_none());
+    assert!(rt.find("custom").is_none());
+}
+
+#[test]
+fn a_duration_selection_sends_a_timed_status_and_closes_the_menus() {
+    let mut rt = scene("footer-menu", (1440., 900.));
+    let (x, y) = rt.find("footer-current-status").unwrap();
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    let (x, y) = rt.find("idle").unwrap();
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    let before = jiff::Timestamp::now();
+    press(&mut rt, "presence-for-15");
+    let [
+        Change::Status {
+            status,
+            resets_at: Some(at),
+        },
+    ] = rt.state.settings.form.sent()
+    else {
+        panic!("expected one timed status change");
+    };
+    assert_eq!(status, "idle");
+    assert!((at.parse::<jiff::Timestamp>().unwrap() - before).as_secs() >= 900);
+    assert!(rt.find("footer-duration-menu").is_none());
+    assert!(rt.find("footer-presence-menu").is_none());
+    assert!(rt.find("footer-status-card").is_none());
+}
+
+#[test]
+fn custom_status_can_be_set_edited_and_cleared() {
+    let mut rt = scene("custom-status", (1440., 900.));
+    assert!(rt.find("clear-custom-status").is_none());
+    press(&mut rt, "custom-status-text");
+    write(&mut rt, &"😀".repeat(65));
+    settle(&mut rt);
+    press(&mut rt, "clear-custom-status");
+    press(&mut rt, "custom-status-text");
+    write(&mut rt, "Revisando");
+    press(&mut rt, "save-custom-status");
+    let [Change::Custom(saved)] = rt.state.settings.form.sent() else {
+        panic!("expected a custom status");
+    };
+    assert_eq!(saved.text, "Revisando");
+    assert!(saved.until.parse::<jiff::Timestamp>().is_ok());
+    let first = saved.clone();
+    answer(
+        &mut rt,
+        &Change::Custom(first.clone()),
+        Err(NetError::Unreachable("x".into())),
+    );
+    assert!(rt.find("custom-status-panel").is_some());
+    press(&mut rt, "save-custom-status");
+    let sent = rt.state.settings.form.sent()[0].clone();
+    answer(&mut rt, &sent, Ok(()));
+    rt.update(|s, _| {
+        s.on_own(Own {
+            custom: first,
+            ..profile::sample()
+        })
+    });
+    press(&mut rt, "account-profile");
+    press(&mut rt, "edit-custom-status");
+    press(&mut rt, "custom-status-text");
+    rt.key(KeyEvent::from(Key::End));
+    write(&mut rt, " o projeto");
+    press(&mut rt, "save-custom-status");
+    assert!(
+        matches!(rt.state.settings.form.sent(), [Change::Custom(status)] if status.text == "Revisando o projeto")
+    );
+    let sent = rt.state.settings.form.sent()[0].clone();
+    answer(&mut rt, &sent, Ok(()));
+    press(&mut rt, "account-profile");
+    press(&mut rt, "edit-custom-status");
+    press(&mut rt, "clear-custom-status");
+    press(&mut rt, "save-custom-status");
+    assert_eq!(
+        rt.state.settings.form.sent(),
+        &[Change::Custom(Default::default())]
+    );
 }
 
 #[test]
@@ -460,9 +560,14 @@ fn a_saved_name_takes_in_what_comes_next() {
 #[test]
 fn the_last_status_chosen_goes_last() {
     let mut rt = scene("settings-profile", (1080.0, 2400.0));
-    press(&mut rt, "status-1");
-    press(&mut rt, "status-0");
-    let first = Change::Status("idle".into());
+    rt.update(|s, _| {
+        s.set_status("idle", 0);
+        s.set_status("online", 0);
+    });
+    let first = Change::Status {
+        status: "idle".into(),
+        resets_at: None,
+    };
     assert_eq!(rt.state.settings.form.sent(), std::slice::from_ref(&first));
     rt.update(|s, _| {
         s.on_own(Own {
@@ -472,7 +577,10 @@ fn the_last_status_chosen_goes_last() {
     });
     assert_eq!(rt.state.status(), Some("online"));
     answer(&mut rt, &first, Ok(()));
-    let last = Change::Status("online".into());
+    let last = Change::Status {
+        status: "online".into(),
+        resets_at: None,
+    };
     assert_eq!(rt.state.settings.form.sent(), std::slice::from_ref(&last));
     answer(&mut rt, &last, Ok(()));
     assert_eq!(rt.state.status(), Some("online"));
@@ -504,7 +612,6 @@ fn control_names_and_keywords_find_their_settings_tab() {
         ("Tamanho da fonte do chat", Tab::Look),
         ("Ativar notificações no computador", Tab::Notices),
         ("Nível de notificação", Tab::Community),
-        ("Status personalizado", Tab::Profile),
         ("Tema base", Tab::Themes),
         ("silenciar notificações", Tab::Community),
     ] {
