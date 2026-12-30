@@ -300,7 +300,7 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
         .px(16.)
         .items_center()
         .shrink_by(0.)
-        .child(if tab.sections().is_empty() {
+        .child(if tab.sections().is_empty() && tab != Tab::Profile {
             heading(tab.name(), k).grow(1.)
         } else {
             linked_heading(tab.name(), k).grow(1.)
@@ -646,7 +646,7 @@ fn section_menu(s: &State, tab: Tab, k: &Kit) -> El {
         }))
 }
 
-fn linked_heading(label: &'static str, k: &Kit) -> El {
+fn linked_heading(label: &str, k: &Kit) -> El {
     row()
         .items_center()
         .gap(12.)

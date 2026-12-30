@@ -1,17 +1,19 @@
 //! The username, the local time, the images, the color and the badges of the profile.
 
 use fluxer_red_net::{Badge, BadgeChoice, Change, NetError, Secret};
-use rune::{Color, El, FileDialogOptions, Icon, ScrollSpec, TextEdit, Tx, col, icon, row, text};
+use rune::{
+    Color, El, FileDialogOptions, Icon, ScrollSpec, TextEdit, TextStyle, Tx, col, icon, row, text,
+};
 use rune_kit::{
-    Button, ButtonVariant, ColorPicker, Field, Hsv, Kit, RadioGroup, RadioItem, TextInput,
-    headless::Dialog,
+    Button, ButtonMetrics, ButtonVariant, ColorPicker, Field, Hsv, Kit, RadioGroup, RadioItem,
+    RadioLook, TextInput, headless::Dialog,
 };
 
 use crate::{
     app::State,
     compose::{self, emoji::CHOICES, normalize},
     glyphs::SMILEY_FILL,
-    settings::{divider, field, heading, hint, switch_control},
+    settings::{divider, heading, hint, linked_heading, switch_control},
 };
 
 use super::{
@@ -56,6 +58,61 @@ pub(super) struct Fields {
     zone: TextEdit,
 }
 
+/// The type of the official client, in its size and line height.
+pub(super) fn type_of(k: &Kit, size: f32, line: f32, weight: f32) -> TextStyle {
+    let scale = k.ty.ui.size / 14.;
+    TextStyle {
+        size: size * scale,
+        line_height: line * scale,
+        weight,
+        ..k.ty.ui
+    }
+}
+
+pub(super) fn labeled(name: &str, control: El, k: &Kit) -> El {
+    col()
+        .w_full()
+        .gap(4.)
+        .child(
+            text(name.to_owned())
+                .font(type_of(k, 14., 20., 500.))
+                .color(k.c.text_base)
+                .a11y_hidden(),
+        )
+        .child(row().w_full().child(control))
+}
+
+/// The buttons of the page are taller than the kit's.
+pub(super) fn button_kit(k: &Kit, height: f32) -> Kit {
+    let mut kit = k.clone();
+    let mut buttons = ButtonMetrics::kit(k);
+    let scale = k.ty.ui.size / 14.;
+    for metrics in [&mut buttons.regular, &mut buttons.large] {
+        metrics.height = height * scale;
+        metrics.padding_x = 12.;
+        metrics.radius = 8.;
+    }
+    kit.metrics.button = Some(buttons);
+    kit.ty.ui_medium.weight = 600.;
+    kit
+}
+
+fn radio_kit(k: &Kit) -> Kit {
+    let mut kit = k.clone();
+    kit.metrics.radio_look = Some(RadioLook {
+        size: 18.,
+        dot_size: 6.,
+        border_width: 1.,
+        unchecked_fill: Some(Color::srgb(if k.dark { 0x36343a } else { 0xa3a4a9 })),
+        unchecked_border: Some(Color::srgb(if k.dark { 0x57555d } else { 0x42454d })),
+        checked_fill: Some(Color::srgb(0x413cdd)),
+        checked_border: Some(Color::srgb(0x413cdd)),
+        dot_fill: Some(Color::WHITE),
+        ..RadioLook::flat(k)
+    });
+    kit
+}
+
 fn filled(button: Button) -> Button {
     button.skin_with(|skin| {
         skin.fill(Color::srgb(0x413cdd))
@@ -68,10 +125,22 @@ fn filled(button: Button) -> Button {
     })
 }
 
+pub(super) fn outlined(button: Button, k: &Kit) -> Button {
+    let (fill, border) = if k.dark {
+        (0x2a2730, 0x423f48)
+    } else {
+        (0xfbfbfc, 0xdadbdf)
+    };
+    button.skin_with(move |skin| {
+        skin.fill(Color::srgb(fill))
+            .ring(Some((1., Color::srgb(border))))
+    })
+}
+
 pub(super) fn username(k: &Kit) -> El {
-    field(
+    labeled(
         "Nome de usuário",
-        row().w_full().child(
+        row().w_full().pt(4.).child(
             filled(Button::new("Alterar nome de usuário"))
                 .on_press(|s: &mut State, _: &mut Tx| {
                     let Some(own) = &s.own else { return };
@@ -83,7 +152,7 @@ pub(super) fn username(k: &Kit) -> El {
                     };
                     s.settings.form.modal = Some(Modal::Rename);
                 })
-                .build(k)
+                .build(&button_kit(k, 34.))
                 .key("change-username"),
         ),
         k,
@@ -91,27 +160,35 @@ pub(super) fn username(k: &Kit) -> El {
 }
 
 pub(super) fn local_time(k: &Kit) -> El {
-    field(
+    labeled(
         "Hora local do perfil",
         col()
             .w_full()
-            .gap(8.)
-            .child(hint(
-                "Defina seu fuso horário uma vez para que o Fluxer mantenha sua diferença em relação \
-                 ao UTC atualizada nas mudanças de horário de verão. Outras pessoas só podem ver essa \
-                 diferença, não o identificador exato do seu fuso horário.",
-                k,
-            ))
-            .child(row().child(button(
-                "edit-local-time",
-                "Editar horário local do perfil",
-                ButtonVariant::Outline,
-                |s, _| {
-                    s.settings.form.fields.zone = TextEdit::default();
-                    s.settings.form.modal = Some(Modal::TimeZone);
-                },
-                k,
-            ))),
+            .gap(12.)
+            .child(
+                hint(
+                    "Defina seu fuso horário uma vez para que o Fluxer mantenha sua diferença em \
+                     relação ao UTC atualizada nas mudanças de horário de verão. Outras pessoas só \
+                     podem ver essa diferença, não o identificador exato do seu fuso horário.",
+                    k,
+                )
+                .font(type_of(k, 13., 18.2, 400.)),
+            )
+            .child(
+                row().child(
+                    outlined(
+                        Button::new("Editar horário local do perfil")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|s: &mut State| {
+                                s.settings.form.fields.zone = TextEdit::default();
+                                s.settings.form.modal = Some(Modal::TimeZone);
+                            }),
+                        k,
+                    )
+                    .build(&button_kit(k, 36.))
+                    .key("edit-local-time"),
+                ),
+            ),
         k,
     )
 }
@@ -180,12 +257,34 @@ pub(super) fn picture(s: &State, banner: bool, k: &Kit) -> El {
             ),
             (Mode::Unset, "Não mostrar", unset.to_owned()),
         ];
-        let mut radios = RadioGroup::new().label(name).hide_label();
+        let mut radios = RadioGroup::new().label(name).hide_label().gap(6.);
         for (value, words, about) in modes {
+            let locked = banner && value == Mode::Custom && !(uploads && allowed.community);
+            let lines = col()
+                .pb(8.)
+                .gap(4.)
+                .min_w(0.)
+                .child(
+                    text(words)
+                        .font(type_of(k, 15., 21., 500.))
+                        .color(k.c.text_base),
+                )
+                .child(
+                    text(about.clone())
+                        .font(type_of(k, 14., 19.6, 400.))
+                        .color(if k.dark {
+                            k.c.text_muted
+                        } else {
+                            Color::srgb(0x4e535f)
+                        })
+                        .wrap(),
+                )
+                .opacity(if locked { 0.5 } else { 1. });
             let item = RadioItem::new(words, mode == value)
                 .description(about)
+                .content(lines)
                 .key(format!("{key}-{value:?}"))
-                .aria_disabled(banner && value == Mode::Custom && !(uploads && allowed.community))
+                .aria_disabled(locked)
                 .on_select(move |s: &mut State| {
                     let member = &mut s.settings.form.member;
                     let picture = if banner {
@@ -197,34 +296,43 @@ pub(super) fn picture(s: &State, banner: bool, k: &Kit) -> El {
                 });
             radios = radios.item(item);
         }
-        control = control.child(radios.build(k).key(format!("{key}-mode")));
+        control = control.child(
+            radios
+                .build(&radio_kit(k))
+                .key(format!("{key}-mode"))
+                .pt(9.),
+        );
     }
     if form.scope.is_none() || mode == Mode::Custom {
-        let mut buttons = row().gap(8.);
+        // A button stands further from its name than a field does.
+        let mut buttons = row().gap(8.).pt(if form.scope.is_none() { 4. } else { 0. });
         if uploads {
             buttons = buttons.child(
                 filled(Button::new(format!("Alterar {}", name.to_lowercase())))
                     .disabled(banner && !allowed.community)
                     .on_press(move |s: &mut State, tx: &mut Tx| choose(s, banner, tx))
-                    .build(k)
+                    .build(&button_kit(k, 34.))
                     .key(format!("change-{key}")),
             );
         }
         if mode == Mode::Custom {
             buttons = buttons.child(
-                Button::new(format!("Remover {}", name.to_lowercase()))
-                    .variant(ButtonVariant::Outline)
-                    .on_press(move |s: &mut State, _: &mut Tx| {
-                        let look = s.settings.form.look_mut();
-                        let picture = if banner {
-                            &mut look.banner
-                        } else {
-                            &mut look.avatar
-                        };
-                        picture.set(Mode::Inherit);
-                    })
-                    .build(k)
-                    .key(format!("remove-{key}")),
+                outlined(
+                    Button::new(format!("Remover {}", name.to_lowercase()))
+                        .variant(ButtonVariant::Outline)
+                        .on_press(move |s: &mut State, _: &mut Tx| {
+                            let look = s.settings.form.look_mut();
+                            let picture = if banner {
+                                &mut look.banner
+                            } else {
+                                &mut look.avatar
+                            };
+                            picture.set(Mode::Inherit);
+                        }),
+                    k,
+                )
+                .build(&button_kit(k, 34.))
+                .key(format!("remove-{key}")),
             );
         }
         control = control.child(buttons);
@@ -237,7 +345,7 @@ pub(super) fn picture(s: &State, banner: bool, k: &Kit) -> El {
         };
         control = control.child(hint(words, k).key("banner-notice"));
     }
-    field(name, control, k)
+    labeled(name, control, k)
 }
 
 pub(super) fn plan_notice(premium_sold: bool, k: &Kit) -> El {
@@ -254,16 +362,15 @@ pub(super) fn accent(form: &Form, open: bool, k: &Kit) -> El {
     let shown = form.shown_accent();
     let swatch = col()
         .key("accent-swatch")
-        .size(44., 44.)
-        .radius(8.)
+        .w(48.)
+        .h_full()
         .shrink_by(0.)
         .center()
         .fill(Color::srgb(shown as u32))
-        .border(1., k.c.border_base)
         .role("button")
         .label("Abrir seletor de cores")
         .focusable(open)
-        .focus_ring(2., 2., k.c.border_focus)
+        .focus_ring(2., -2., k.c.border_focus)
         .child(icon(&EYEDROPPER, 18.).color(k.c.white))
         .on_press(|s: &mut State, _: &mut Tx| {
             if s.allowed().community {
@@ -271,33 +378,39 @@ pub(super) fn accent(form: &Form, open: bool, k: &Kit) -> El {
                 s.settings.form.modal = Some(Modal::Color);
             }
         });
-    let mut control = col().w_full().gap(8.).child(
+    // The official field shows the default color as its value while none is chosen.
+    let mut typed = k.clone();
+    typed.c.text_faint = typed.c.text_base;
+    let hex = TextInput::new(&look.hex)
+        .plain()
+        .height(42.)
+        .label("Cor em hexadecimal")
+        .placeholder("#4641D9")
+        .width(None)
+        .max_len(7)
+        .read_only(!open)
+        .on_edit(|s: &mut State| &mut s.settings.form.look_mut().hex)
+        .on_change(|s: &mut State, _| s.settings.form.look_mut().read_accent())
+        .build(&typed)
+        .key("accent-hex")
+        .grow(1.)
+        .min_w(0.);
+    let mut control = col().w_full().gap(6.).child(
         row()
+            .key("accent-field")
             .w_full()
-            .gap(4.)
-            .items_center()
-            .child(
-                TextInput::new(&look.hex)
-                    .height(44.)
-                    .label("Cor em hexadecimal")
-                    .placeholder("#4641D9")
-                    .width(None)
-                    .max_len(7)
-                    .read_only(!open)
-                    .on_edit(|s: &mut State| &mut s.settings.form.look_mut().hex)
-                    .on_change(|s: &mut State, _| s.settings.form.look_mut().read_accent())
-                    .build(k)
-                    .key("accent-hex")
-                    .border(1., k.c.border_base)
-                    .grow(1.)
-                    .min_w(0.),
-            )
+            .h(44.)
+            .radius(8.)
+            .clip_rounded(8.)
+            .border(1., k.c.border_base)
+            .child(hex)
+            .child(col().w(1.).h_full().shrink_by(0.).fill(k.c.border_base))
             .child(swatch),
     );
-    control = control.child(hint(
-        "Personaliza a cor da borda e do banner no seu perfil",
-        k,
-    ));
+    control = control.child(
+        hint("Personaliza a cor da borda e do banner no seu perfil", k)
+            .font(type_of(k, 12., 16., 400.)),
+    );
     if look.accent.now.is_some() {
         control = control.child(
             row().child(
@@ -307,12 +420,12 @@ pub(super) fn accent(form: &Form, open: bool, k: &Kit) -> El {
                     .on_press(|s: &mut State, _: &mut Tx| {
                         s.settings.form.look_mut().set_accent(None);
                     })
-                    .build(k)
+                    .build(&button_kit(k, 36.))
                     .key("accent-reset"),
             ),
         );
     }
-    field("Cor de destaque", control, k)
+    labeled("Cor de destaque", control, k)
 }
 
 fn hide(s: &mut State, key: &str) {
@@ -413,7 +526,7 @@ pub(super) fn badges(form: &Form, official: bool, k: &Kit) -> El {
         .key("badges")
         .w_full()
         .gap(12.)
-        .child(heading("Selos", k))
+        .child(linked_heading("Selos", k))
         .child(hint(
             "Escolha quais selos outras pessoas veem no seu perfil.",
             k,
@@ -431,7 +544,7 @@ pub(super) fn badges(form: &Form, official: bool, k: &Kit) -> El {
                         s.settings.form.badges = None;
                         s.read_badges();
                     },
-                    k,
+                    &button_kit(k, 36.),
                 )));
         }
         Some(Ok(badges)) if badges.own.is_empty() => {
@@ -477,13 +590,14 @@ pub(super) fn badges(form: &Form, official: bool, k: &Kit) -> El {
                 .gap(12.)
                 .items_center()
                 .child(
-                    text(art.to_owned())
-                        .font(k.ty.ui_medium)
-                        .color(k.c.text_muted)
-                        .w(72.)
-                        .shrink_by(0.)
-                        .truncate()
-                        .a11y_hidden(),
+                    // A caption wider than the image it stands for spills to both sides.
+                    row().w(40.).shrink_by(0.).center().child(
+                        text(art.to_owned())
+                            .font(type_of(k, 16., 16., 700.))
+                            .color(crate::profile::caption_ink(k))
+                            .shrink_by(0.)
+                            .a11y_hidden(),
+                    ),
                 )
                 .child(col().grow(1.).min_w(0.).child(toggle)),
         );
@@ -491,12 +605,12 @@ pub(super) fn badges(form: &Form, official: bool, k: &Kit) -> El {
             section = section.child(
                 col()
                     .w_full()
-                    .pl(84.)
+                    .pl(52.)
                     .child(hint(note, k).key(format!("badge-note-{}", badge.kind))),
             );
         }
         for variant in variants(form, badge, k) {
-            section = section.child(col().w_full().pl(84.).child(variant));
+            section = section.child(col().w_full().pl(52.).child(variant));
         }
     }
     section

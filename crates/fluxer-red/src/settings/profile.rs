@@ -7,10 +7,14 @@ use fluxer_red_net::{
 use std::sync::Arc;
 
 use jiff::Timestamp;
-use rune::{Color, El, TextEdit, Tx, col, image::ImageCache, row, text};
+use rune::{
+    Color, El, TextEdit, Tx, col,
+    image::{Image, ImageCache, SurfaceFit},
+    row, text,
+};
 use rune_kit::{
-    Button, ButtonVariant, Field, Hsv, Kit, Select, SelectAppearance, SelectOption, SelectState,
-    TextArea, TextInput,
+    Button, ButtonVariant, Hsv, Kit, Select, SelectAppearance, SelectOption, SelectState, TextArea,
+    TextAreaMetrics, TextInput,
 };
 
 use crate::{app::State, avatars, compose, service::Service, session::Session};
@@ -26,11 +30,13 @@ pub use editor::{Refused, Slot, Upload};
 pub use extras::overlay;
 
 use super::{
-    divider, field, heading, hint,
+    divider, field, heading, hint, linked_heading,
     loudness::{self, Picker},
 };
 
 const CUSTOM_LIMIT: usize = 128;
+/// The width of the page in the official client.
+const PAGE_WIDTH: f32 = 644.;
 const NAME_LIMIT: usize = 32;
 const PRONOUNS_LIMIT: usize = 40;
 const BIO_LIMIT: usize = 320;
@@ -999,49 +1005,52 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
         "" => username,
         name => name,
     };
-    let mut fields = col().gap(20.);
+    let mut fields = col().gap(24.);
     match community {
         None => {
-            fields = fields.child(extras::username(k)).child(field(
-                "Nome de exibição",
-                input(
-                    "display-name",
+            fields = fields
+                .child(extras::username(k).pb(12.))
+                .child(extras::labeled(
                     "Nome de exibição",
-                    &look.name,
-                    username,
-                    NAME_LIMIT,
-                    |s| &mut s.settings.form.global.look.name.edit,
+                    input(
+                        "display-name",
+                        "Nome de exibição",
+                        &look.name,
+                        username,
+                        NAME_LIMIT,
+                        |s| &mut s.settings.form.global.look.name.edit,
+                        k,
+                    ),
                     k,
-                ),
-                k,
-            ));
+                ));
         }
         Some(id) if own.fixed.iter().any(|fixed| fixed == id) => {
-            fields = fields.child(field(
+            fields = fields.child(extras::labeled(
                 "Apelido na comunidade",
                 hint("Esta comunidade não deixa você mudar o apelido.", k),
                 k,
             ));
         }
         Some(_) => {
-            fields = fields.child(
-                Field::new()
-                    .label("Apelido na comunidade")
-                    .suffix("Este apelido só ficará visível nesta comunidade")
-                    .control(input(
-                        "nick",
-                        "Apelido na comunidade",
-                        &look.name,
-                        global_name,
-                        NAME_LIMIT,
-                        |s| &mut s.settings.form.member.name.edit,
-                        k,
-                    ))
-                    .build(k),
+            let nick = input(
+                "nick",
+                "Apelido na comunidade",
+                &look.name,
+                global_name,
+                NAME_LIMIT,
+                |s| &mut s.settings.form.member.name.edit,
+                k,
             );
+            let about = hint("Este apelido só ficará visível nesta comunidade", k)
+                .font(extras::type_of(k, 14., 21., 400.));
+            fields = fields.child(extras::labeled(
+                "Apelido na comunidade",
+                col().w_full().gap(4.).child(nick).child(about),
+                k,
+            ));
         }
     }
-    fields = fields.child(field(
+    fields = fields.child(extras::labeled(
         "Pronomes",
         input(
             "pronouns",
@@ -1055,11 +1064,18 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
         k,
     ));
     if community.is_none() {
-        fields = fields.child(extras::local_time(k));
+        fields = fields.child(extras::local_time(k).pt(1.));
     }
     let allowed = s.allowed();
     let dimmed = if allowed.community { 1. } else { 0.5 };
-    fields = fields.child(extras::picture(s, false, k));
+    // The official page leaves more room around the two images.
+    // Radios stand further from their names than a button does.
+    let (avatar, between, before_accent) = if form.scope.is_some() {
+        (-1., -4., -4.)
+    } else {
+        (1., 13., 12.)
+    };
+    fields = fields.child(extras::picture(s, false, k).mt(avatar));
     if !allowed.community {
         fields = fields.child(extras::plan_notice(allowed.premium_sold, k));
         let member = &form.member;
@@ -1072,18 +1088,26 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
                 "Usar perfil global",
                 ButtonVariant::Neutral,
                 |s, _| s.use_global_profile(),
-                k,
+                &extras::button_kit(k, 34.),
             )));
         }
     }
-    fields = fields
-        .child(extras::picture(s, true, k))
-        .child(extras::accent(form, allowed.community, k).opacity(dimmed));
+    fields = fields.child(extras::picture(s, true, k).mt(between)).child(
+        extras::accent(form, allowed.community, k)
+            .mt(before_accent)
+            .opacity(dimmed),
+    );
     let left = BIO_LIMIT.saturating_sub(bio_len(&look.bio.edit.text));
+    let words = global.bio.words().replace('\n', " ");
+    let mut roomy = k.clone();
+    roomy.metrics.text_area = Some(TextAreaMetrics {
+        style: extras::type_of(k, 14., 20., 400.),
+        padding: 12.,
+    });
     let area = TextArea::new(&look.bio.edit)
         .label("Sobre mim")
         .placeholder(match community {
-            Some(_) => global.bio.words(),
+            Some(_) => &words,
             None => "",
         })
         .width(None)
@@ -1091,15 +1115,17 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
         .max_len(BIO_LIMIT)
         .read_only(!allowed.community)
         .on_edit(|s: &mut State| &mut s.settings.form.look_mut().bio.edit)
-        .build(k)
+        .plain()
+        .build(&roomy)
         .key("bio")
-        .border(0., k.c.border_base)
+        .ml(4.)
         .grow(1.)
         .min_w(0.);
     let tools = col()
         .w(40.)
         .shrink_by(0.)
-        .py(6.)
+        .pt(10.)
+        .pb(14.)
         .gap(8.)
         .items_center()
         .child(extras::emoji_button(allowed.community, k))
@@ -1112,6 +1138,8 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
         );
     let boxed = row()
         .w_full()
+        .min_h(102.)
+        .fill(k.c.bg_base)
         .radius(8.)
         .border(1., k.c.border_base)
         .child(area)
@@ -1120,7 +1148,7 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
         col()
             .w_full()
             .gap(6.)
-            .child(field("Sobre mim", boxed, k))
+            .child(extras::labeled("Sobre mim", boxed, k))
             .child(hint("Você pode usar links, emojis e Markdown.", k))
             .opacity(dimmed),
     );
@@ -1130,12 +1158,12 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
             .and_then(|now| STATUSES.iter().find(|one| **one == now));
         fields = fields
             .child(divider(k))
-            .child(field(
+            .child(extras::labeled(
                 "Status",
                 status_options(now.copied().unwrap_or("online"), k),
                 k,
             ))
-            .child(field(
+            .child(extras::labeled(
                 "Status personalizado",
                 input(
                     "custom",
@@ -1171,10 +1199,10 @@ pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
     let editor = if width >= 1024. {
         row()
             .w_full()
-            .gap((width * 0.03).clamp(32., 56.))
+            .gap(38.)
             .items_start()
-            .child(fields.grow(2.).min_w(0.))
-            .child(card.w((width * 0.21).min(300.)).shrink_by(0.))
+            .child(fields.grow(1.).min_w(0.))
+            .child(card.w((width * 0.24).min(300.)).shrink_by(0.))
     } else {
         col()
             .w_full()
@@ -1200,7 +1228,22 @@ pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
                 .iter()
                 .map(|c| SelectOption::new(c.id.clone(), name(&c.name))),
         );
-        let selector = Select::options("profile-type", options)
+        let faces: Vec<_> = directory
+            .communities
+            .iter()
+            .map(|c| {
+                let image = crate::avatars::community_asset(c)
+                    .and_then(|asset| s.avatars.get(&asset))
+                    .cloned();
+                (c.id.clone(), name(&c.name), image)
+            })
+            .collect();
+        let chosen = faces
+            .iter()
+            .find(|(id, ..)| Some(id) == form.scope.as_ref())
+            .map(|(_, name, image)| community_face(name, image.as_ref(), k));
+        let face_kit = k.clone();
+        let mut selector = Select::options("profile-type", options)
             .label("Tipo de perfil")
             .current(Some(form.scope.as_deref().unwrap_or("global")))
             .appearance(SelectAppearance::Field)
@@ -1212,10 +1255,15 @@ pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
             .on_choose(|s: &mut State, id, _| {
                 s.choose_profile((id != "global").then(|| id.to_owned()));
             })
-            .build(k, layer)
-            .h(44.)
-            .border(1., k.c.border_base);
-        page = page.child(field("Tipo de perfil", selector, k));
+            .option_leading(move |option| {
+                let (_, name, image) = faces.iter().find(|(id, ..)| id == option.id)?;
+                Some(community_face(name, image.as_ref(), &face_kit))
+            });
+        if let Some(face) = chosen {
+            selector = selector.leading(face);
+        }
+        let selector = selector.build(k, layer).h(44.).border(1., k.c.border_base);
+        page = page.child(extras::labeled("Tipo de perfil", selector, k));
         if form.scope.is_some() {
             page = page.child(
                 hint(
@@ -1225,18 +1273,24 @@ pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
                 .key("profile-scope-note"),
             );
         }
-        page = page.child(col().py(18.).w_full().child(divider(k)));
+        let below = if form.scope.is_some() { 7. } else { 13. };
+        page = page.child(col().pt(18.).pb(below).w_full().child(divider(k)));
     }
     let title = match community_name {
         Some(name) => format!("Personalização de perfil para {name}"),
         None => "Personalização do perfil".to_owned(),
     };
     page = page
-        .child(heading(&title, k))
-        .child(hint(
-            "Edite a aparência do seu perfil e veja uma prévia ao vivo",
-            k,
-        ))
+        .child(
+            col()
+                .w_full()
+                .gap(6.)
+                .child(linked_heading(&title, k))
+                .child(hint(
+                    "Edite a aparência do seu perfil e veja uma prévia ao vivo",
+                    k,
+                )),
+        )
         .child(editor);
     if form.scope.is_none() {
         page = page.child(divider(k)).child(extras::badges(
@@ -1245,7 +1299,31 @@ pub fn page(s: &State, k: &Kit, width: f32, layer: &mut Vec<El>) -> El {
             k,
         ));
     }
-    page
+    col().w_full().items_center().child(page.max_w(PAGE_WIDTH))
+}
+
+/// The picture of a community beside its name, or its initials.
+fn community_face(name: &str, image: Option<&Image>, k: &Kit) -> El {
+    let face = col()
+        .key("community-face")
+        .size(28., 28.)
+        .shrink_by(0.)
+        .radius(14.)
+        .clip_rounded(14.)
+        .center()
+        .a11y_hidden();
+    match image {
+        Some(image) => face.pixels_fit(image.pixels(), SurfaceFit::Fill),
+        None => face.fill(Color::srgb(0x38393d)).child(
+            text(
+                name.split_whitespace()
+                    .filter_map(|word| word.chars().next())
+                    .collect::<String>(),
+            )
+            .font(extras::type_of(k, 9., 9., 500.))
+            .color(Color::WHITE),
+        ),
+    }
 }
 
 /// The notification settings of one community. The list of communities opens over the window, in

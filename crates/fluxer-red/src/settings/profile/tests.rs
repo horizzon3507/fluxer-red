@@ -218,6 +218,17 @@ fn escape_closes_a_profile_dialog_before_the_settings() {
 }
 
 #[test]
+fn the_tools_of_a_field_sit_within_its_row() {
+    let rt = scene("settings-profile", TALL);
+    let at = |key: &str| rt.find(key).unwrap_or_else(|| panic!("{key} is drawn"));
+    let ((hex_x, hex_y), (swatch_x, swatch_y)) = (at("accent-hex"), at("accent-swatch"));
+    assert!((hex_y - swatch_y).abs() < 2. && swatch_x > hex_x);
+    let (bio, emoji, left) = (at("bio"), at("bio-emoji"), at("bio-left"));
+    assert!(emoji.0 > bio.0 && left.1 > emoji.1);
+    assert!((emoji.0 - left.0).abs() < 4., "{emoji:?} {left:?}");
+}
+
+#[test]
 fn an_emoji_goes_into_the_biography() {
     let mut rt = scene("settings-profile", TALL);
     press(&mut rt, "bio-emoji");

@@ -265,6 +265,11 @@ pub struct Preview {
     pub badges: Vec<Badge>,
 }
 
+/// The colour of a badge that has a caption in place of an image.
+pub fn caption_ink(k: &Kit) -> Color {
+    Color::srgb(if k.dark { 0xb0adff } else { 0x413cdd })
+}
+
 pub fn settings_preview(s: &State, preview: Preview, k: &Kit) -> El {
     let Session::SignedIn { account, .. } = &s.session else {
         return el();
@@ -331,7 +336,14 @@ pub fn settings_preview(s: &State, preview: Preview, k: &Kit) -> El {
                 .pixels_fit(upload.image.pixels(), SurfaceFit::Fill),
         );
     }
-    let mut badges = row().key("preview-badges").items_center().gap(6.);
+    let mut badges = row()
+        .key("preview-badges")
+        .items_center()
+        .gap(6.)
+        .px(4.)
+        .py(4.)
+        .radius(6.)
+        .fill(k.c.bg_deep.alpha(0.8));
     for badge in &preview.badges {
         let image = badge
             .image
@@ -339,12 +351,17 @@ pub fn settings_preview(s: &State, preview: Preview, k: &Kit) -> El {
             .and_then(|url| s.avatars.get(&Asset::Badge(url)));
         badges = badges.child(match image {
             Some(image) => el()
-                .size(20., 20.)
+                .size(24., 24.)
                 .label(badge.label.clone())
                 .pixels_fit(image.pixels(), SurfaceFit::Fit),
             None => text(badge.caption.clone().unwrap_or_else(|| badge.label.clone()))
-                .font(k.ty.small_medium)
-                .color(k.c.text_muted),
+                .font(TextStyle {
+                    size: 20.,
+                    line_height: 24.,
+                    weight: 700.,
+                    ..k.ty.ui
+                })
+                .color(caption_ink(k)),
         });
     }
     let mut under_banner = row().w_full().h(35.).px(12.).items_center();
@@ -368,7 +385,7 @@ pub fn settings_preview(s: &State, preview: Preview, k: &Kit) -> El {
     let status = (!preview.custom.is_empty()).then(|| {
         text(preview.custom)
             .key("preview-custom")
-            .font(k.ty.ui)
+            .font(k.ty.small)
             .color(k.c.text_muted)
             .wrap()
     });
