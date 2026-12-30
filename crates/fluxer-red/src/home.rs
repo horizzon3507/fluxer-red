@@ -16,10 +16,10 @@ use crate::{
     app::State,
     avatars, chat, glyphs, login, people,
     prefs::DmPreviewMode,
-    profile::ProfileSeed,
     session::Account,
-    settings::{self, loudness, profile::status_dot},
+    settings::{self, loudness},
     social,
+    status_menu::{status_dot, status_name},
 };
 
 /// A list that opened under a resting pointer would close with the press meant to open it.
@@ -237,7 +237,7 @@ pub fn view(
                         }),
                 ),
         )
-        .child(account_bar(s, account, community, online, k));
+        .child(account_bar(s, account, online, k));
     let mut heading = row().items_center().gap(8.).min_w(0.);
     if members_open {
         heading = heading.child(rune::icon(&glyphs::USERS, 22.).color(k.c.text_muted));
@@ -1329,23 +1329,7 @@ fn channels(
     })
 }
 
-fn account_bar(
-    s: &State,
-    account: &Account,
-    community: Option<&Community>,
-    online: bool,
-    k: &Kit,
-) -> El {
-    let own_seed = ProfileSeed {
-        user_id: account.user.id.clone(),
-        community: community.map(|c| c.id.clone()),
-        name: account.user.display_name().to_owned(),
-        username: Some(account.user.username.clone()),
-        avatar: avatars::account_asset(&account.user),
-        status: Some(if online { "online" } else { "offline" }.into()),
-        color: s.role_color(&account.user.id),
-        focus_return: Some("account-profile".into()),
-    };
+fn account_bar(s: &State, account: &Account, online: bool, k: &Kit) -> El {
     col().w_full().padding(6.).child(
         row()
             .key("account")
@@ -1367,8 +1351,11 @@ fn account_bar(
                     .radius(k.radius.sm)
                     .focusable(true)
                     .focus_ring(2.0, 0.0, k.c.border_focus)
-                    .label(format!("Abrir perfil de {}", account.user.display_name()))
-                    .on_press(move |s: &mut State, _: &mut Tx| s.open_profile(own_seed.clone()))
+                    .label(format!(
+                        "Abrir menu do usuário para {}",
+                        account.user.display_name()
+                    ))
+                    .on_press(|s: &mut State, _: &mut Tx| s.toggle_status_card())
                     .child(
                         avatars::face(
                             s,
@@ -1384,6 +1371,7 @@ fn account_bar(
                                 } else {
                                     "offline"
                                 },
+                                10.,
                                 k,
                             )
                             .pin(None, None, Some(0.), Some(0.)),
@@ -1402,7 +1390,7 @@ fn account_bar(
                             )
                             .child(
                                 text(if online {
-                                    settings::profile::status_name(s.status().unwrap_or("online"))
+                                    status_name(s.status().unwrap_or("online"))
                                 } else {
                                     "Offline"
                                 })

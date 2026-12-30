@@ -1,4 +1,4 @@
-//! The account's status, its profile and its name in each community.
+//! The account's profile and its name in each community.
 
 use fluxer_red_net::{
     Asset, BadgeChoice, BadgePreview, Change, CustomStatus, Directory, MemberEdit, NetError, Own,
@@ -34,7 +34,6 @@ use super::{
     loudness::{self, Picker},
 };
 
-const CUSTOM_LIMIT: usize = 128;
 /// The width of the page in the official client.
 const PAGE_WIDTH: f32 = 644.;
 const NAME_LIMIT: usize = 32;
@@ -50,8 +49,6 @@ fn bio_len(text: &str) -> usize {
 
 /// The ID of the option for direct messages. No community has it.
 const DIRECT: &str = "direct";
-
-const STATUSES: [&str; 4] = ["online", "idle", "dnd", "invisible"];
 
 /// What the account's plan allows on the profile on the screen.
 pub(super) struct Allowed {
@@ -75,7 +72,6 @@ fn global_look(flags: Option<u64>) -> MemberEdit {
 /// A text being changed, and the one the server has.
 #[derive(Debug, Default)]
 pub struct Form {
-    custom: Draft,
     global: Global,
     /// The community whose profile is on the screen, or the global one.
     scope: Option<String>,
@@ -93,8 +89,6 @@ pub struct Form {
     pub places: SelectState,
     profile_types: SelectState,
     pub loudness: Picker,
-    /// The status just chosen, until the server says it.
-    status: Option<String>,
     /// What the server didn't answer yet.
     sent: Vec<Change>,
     trouble: Option<String>,
@@ -111,10 +105,6 @@ impl Form {
     }
 
     pub fn sync(&mut self, own: &Own) {
-        if !self.sending_status() {
-            self.status = None;
-        }
-        self.custom.sync(&own.custom.text);
         self.global.sync(own);
         if let Some(community) = &self.scope {
             let nick = own.nicks.get(community).map_or("", String::as_str);
@@ -126,11 +116,6 @@ impl Form {
     #[cfg(test)]
     pub fn sent(&self) -> &[Change] {
         &self.sent
-    }
-
-    fn sending_status(&self) -> bool {
-        let mut sent = self.sent.iter();
-        sent.any(|change| matches!(change, Change::Status(_)))
     }
 
     fn open(&mut self, place: String) {
@@ -160,17 +145,14 @@ impl Form {
     fn dirty(&self) -> bool {
         match self.scope {
             Some(_) => self.member.changed(),
-            None => self.global.changed() || self.custom.changed(),
+            None => self.global.changed(),
         }
     }
 
     fn reset(&mut self) {
         match self.scope {
             Some(_) => self.member.reset(),
-            None => {
-                self.global.reset();
-                self.custom.reset();
-            }
+            None => self.global.reset(),
         }
         self.trouble = None;
     }
@@ -186,7 +168,7 @@ impl Form {
     }
 
     /// What the button would send.
-    fn changes(&self, own: &Own) -> Vec<Change> {
+    fn changes(&self) -> Vec<Change> {
         if let Some(community) = &self.scope {
             return self
                 .member
@@ -198,25 +180,11 @@ impl Form {
                 .into_iter()
                 .collect();
         }
-        let mut changes = vec![];
-        if self.custom.changed() {
-            let custom = match self.custom.words() {
-                "" => CustomStatus::default(),
-                text => CustomStatus {
-                    text: text.into(),
-                    // The server refuses a time that is over.
-                    until: Some(own.custom.until.clone())
-                        .filter(|until| until.parse().is_ok_and(|end| Timestamp::now() < end))
-                        .unwrap_or_default(),
-                    ..own.custom.clone()
-                },
-            };
-            changes.push(Change::Custom(custom));
-        }
-        if self.global.changed() {
-            changes.push(Change::Profile(Box::new(self.global.edit())));
-        }
-        changes
+        self.global
+            .changed()
+            .then(|| Change::Profile(Box::new(self.global.edit())))
+            .into_iter()
+            .collect()
     }
 }
 
@@ -228,6 +196,7 @@ impl State {
             account.user.avatar = Some(own.avatar.clone()).filter(|hash| !hash.is_empty());
         }
         self.settings.form.sync(&own);
+        self.status_menu.sync(&own);
         if self.own.as_ref().map_or_else(
             || own.rules.values().any(|r| !r.channels.is_empty()),
             |old| {
@@ -263,6 +232,10 @@ impl State {
         let form = &mut self.settings.form;
         if let Some(at) = form.sent.iter().position(|sent| sent == change) {
             form.sent.remove(at);
+        }
+        if matches!(change, Change::Status { .. } | Change::Custom(_)) {
+            self.status_changed(change, result);
+            return;
         }
         let mut reread = false;
         match change {
@@ -310,51 +283,17 @@ impl State {
                 compose::explain(error)
             });
         }
-        if let Change::Status(sent) = change {
-            let known = self.own.as_ref().is_some_and(|own| own.status == *sent);
-            match form.status.clone() {
-                Some(next) if next != *sent => self.change(Change::Status(next)),
-                _ if known || result.is_err() => form.status = None,
-                _ => {}
-            }
-        }
         if reread {
             self.read_member_profile();
         }
     }
 
-    /// The status to show: the one just chosen, or the one the server has.
-    pub fn status(&self) -> Option<&str> {
-        let own = self.own.as_ref()?;
-        let over = own
-            .status_until
-            .parse::<Timestamp>()
-            .is_ok_and(|end| end <= Timestamp::now());
-        let now = match own.status_after.as_str() {
-            _ if !over => &own.status,
-            "" => "online",
-            after => after,
-        };
-        Some(self.settings.form.status.as_deref().unwrap_or(now))
-    }
-
-    fn set_status(&mut self, status: &str) {
-        if self.status() != Some(status) {
-            let form = &mut self.settings.form;
-            form.status = Some(status.to_owned());
-            // Two at once could arrive in the other order. `on_changed` sends the last choice.
-            if !form.sending_status() {
-                self.change(Change::Status(status.to_owned()));
-            }
-        }
-    }
-
     pub fn save_profile(&mut self) {
         let form = &self.settings.form;
-        let Some(own) = self.own.as_ref().filter(|_| form.sent.is_empty()) else {
+        if self.own.is_none() || !form.sent.is_empty() {
             return;
-        };
-        for change in form.changes(own) {
+        }
+        for change in form.changes() {
             self.change(change);
         }
     }
@@ -667,81 +606,6 @@ impl State {
     }
 }
 
-pub fn status_name(status: &str) -> &'static str {
-    match status {
-        "idle" => "Inativo",
-        "dnd" => "Não perturbe",
-        "invisible" => "Invisível",
-        _ => "Online",
-    }
-}
-
-pub fn status_dot(status: &str, k: &Kit) -> El {
-    let dot = row().w(8.0).h(8.0).radius(4.0).shrink_by(0.0);
-    let filled = |color: Color| dot.fill(color);
-    match status {
-        "idle" => filled(k.c.warning.icon),
-        "dnd" => filled(crate::theme::badge_red(k)),
-        "invisible" | "offline" => row()
-            .w(8.0)
-            .h(8.0)
-            .radius(4.0)
-            .shrink_by(0.0)
-            .border(1.5, k.c.text_muted),
-        _ => filled(crate::theme::online(k)),
-    }
-    .a11y_hidden()
-}
-
-fn status_options(current: &str, k: &Kit) -> El {
-    let mut options = col().w_full().gap(6.);
-    for (i, pair) in STATUSES.chunks(2).enumerate() {
-        let mut line = row().w_full().gap(6.);
-        for (j, &status) in pair.iter().enumerate() {
-            let active = current == status;
-            let name = status_name(status);
-            let item = row()
-                .key(format!("status-{}", 2 * i + j))
-                .grow(1.)
-                .min_w(0.)
-                .px(10.)
-                .py(7.)
-                .items_center()
-                .gap(8.)
-                .radius(8.)
-                .focus_ring(2., -2., k.c.border_focus)
-                .border(
-                    1.,
-                    if active {
-                        k.c.bg_accent
-                    } else {
-                        k.c.border_base
-                    },
-                )
-                .fill(if active { k.c.layer_03 } else { k.c.layer_01 })
-                .hover(k.c.layer_02)
-                .child(status_dot(status, k))
-                .child(
-                    text(name)
-                        .font(k.ty.ui)
-                        .color(k.c.text_base)
-                        .grow(1.)
-                        .min_w(0.)
-                        .wrap(),
-                );
-            line = line.child(
-                rune_kit::headless::Button::new(item)
-                    .label(name)
-                    .pressed(active)
-                    .on_press(move |s: &mut State, _: &mut Tx| s.set_status(status))
-                    .build(),
-            );
-        }
-        options = options.child(line);
-    }
-    options
-}
-
 fn identity(s: &State, size: f32, k: &Kit) -> (El, String) {
     let (asset, name) = match &s.session {
         Session::SignedIn { account, .. } => (
@@ -763,14 +627,14 @@ pub fn shortcut(s: &State, active: bool, k: &Kit) -> El {
         .items_center()
         .radius(8.)
         .focus_ring(2., -2., k.c.border_focus)
-        .child(
-            face.child(status_dot(s.status().unwrap_or("online"), k).pin(
+        .child(face.child(
+            crate::status_menu::status_dot(s.status().unwrap_or("online"), 8., k).pin(
                 None,
                 None,
                 Some(0.),
                 Some(0.),
-            )),
-        )
+            ),
+        ))
         .child(
             col()
                 .grow(1.)
@@ -948,7 +812,9 @@ fn preview(s: &State, own: &Own, k: &Kit) -> El {
             ),
             community,
             joined_at: form.member.joined_at.clone(),
-            custom: form.custom.words().to_owned(),
+            custom: s
+                .custom_status()
+                .map_or_else(String::new, |status| status.text.clone()),
             timezone: form.global.timezone.now.clone(),
             badges: match &form.badges {
                 Some(Ok(badges)) => badges.shown.clone(),
@@ -1152,31 +1018,6 @@ fn fields(s: &State, own: &Own, k: &Kit) -> El {
             .child(hint("Você pode usar links, emojis e Markdown.", k))
             .opacity(dimmed),
     );
-    if community.is_none() {
-        let now = s
-            .status()
-            .and_then(|now| STATUSES.iter().find(|one| **one == now));
-        fields = fields
-            .child(divider(k))
-            .child(extras::labeled(
-                "Status",
-                status_options(now.copied().unwrap_or("online"), k),
-                k,
-            ))
-            .child(extras::labeled(
-                "Status personalizado",
-                input(
-                    "custom",
-                    "Status personalizado",
-                    &form.custom,
-                    "",
-                    CUSTOM_LIMIT,
-                    |s| &mut s.settings.form.custom.edit,
-                    k,
-                ),
-                k,
-            ));
-    }
     fields
 }
 

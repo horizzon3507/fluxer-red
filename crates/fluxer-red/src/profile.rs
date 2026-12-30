@@ -217,9 +217,7 @@ pub fn overlays(s: &State, k: &Kit, cx: &rune::Cx<State>, layer: &mut Vec<El>) {
     if let Some(target) = &card.seed.focus_return {
         panel = panel.focus_return(target.clone());
         if !card.expanded() && cx.window_width() >= 650. {
-            let side = if target == "account-profile" {
-                Side::Top
-            } else if target.starts_with("profile-author-") {
+            let side = if target.starts_with("profile-author-") {
                 Side::Right
             } else {
                 Side::Left
@@ -1166,7 +1164,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_profile_from_a_message_author_and_account_footer() {
+    fn opening_a_profile_from_a_message_author() {
         let mut rt = scene("chat");
         rt.update(|_, tx| {
             tx.instant();
@@ -1180,16 +1178,8 @@ mod tests {
         rt.update(|s, _| s.close_profile());
         rt.frame(1.0 / 60.0);
 
-        press(&mut rt, "account-profile");
-        assert_eq!(
-            rt.state.profile.as_ref().map(ProfileCard::user_id),
-            Some("1")
-        );
-        assert!(rt.find("profile-body").is_some());
-        assert!(rt.find("profile-dm").is_none());
-        press(&mut rt, "profile-edit");
+        assert!(rt.find("profile-body").is_none());
         assert!(rt.state.profile.is_none());
-        assert_eq!(rt.state.settings.open, Some(crate::settings::Tab::Profile));
     }
 
     #[test]

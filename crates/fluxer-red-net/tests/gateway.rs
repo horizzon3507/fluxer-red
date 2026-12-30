@@ -460,10 +460,31 @@ fn a_change_reaches_the_server_and_comes_back() {
     assert_eq!(first.fixed, ["11"]);
 
     let change = |change| instance.change(&secret, &change).unwrap();
-    change(Change::Status("dnd".into()));
+    change(Change::Status {
+        status: "dnd".into(),
+        resets_at: None,
+    });
     own(&bench, |own| own.status == "dnd");
     // Others only see it if the session says so.
     bench.wait_for(|mock| mock.shown_status().as_deref() == Some("dnd"));
+    let deadline = "2090-01-01T00:15:00Z";
+    change(Change::Status {
+        status: "idle".into(),
+        resets_at: Some(deadline.into()),
+    });
+    let timed = own(&bench, |own| own.status == "idle");
+    assert_eq!(timed.status_until, deadline);
+    assert_eq!(timed.status_after, "online");
+    assert_eq!(bench.mock.account_settings()["status_resets_at"], deadline);
+    change(Change::Status {
+        status: "online".into(),
+        resets_at: None,
+    });
+    own(&bench, |own| {
+        own.status == "online" && own.status_until.is_empty()
+    });
+    assert!(bench.mock.account_settings()["status_resets_at"].is_null());
+    assert!(bench.mock.account_settings()["status_resets_to"].is_null());
     let custom = CustomStatus {
         text: "Lendo".into(),
         emoji: "📚".into(),

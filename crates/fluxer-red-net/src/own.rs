@@ -13,7 +13,11 @@ use crate::{Instance, MemberEdit, NetError, ProfileEdit, Secret};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     /// `online`, `idle`, `dnd` or `invisible`.
-    Status(String),
+    Status {
+        status: String,
+        /// An RFC 3339 deadline, after which presence returns to online.
+        resets_at: Option<String>,
+    },
     Custom(CustomStatus),
     Profile(Box<ProfileEdit>),
     /// The profile the account has in one community.
@@ -67,10 +71,13 @@ impl Instance {
     /// The live connection tells every session about the change, this one too.
     pub fn change(&self, token: &Secret, change: &Change) -> Result<(), NetError> {
         let (path, body) = match change {
-            Change::Status(status) => (
+            Change::Status { status, resets_at } => (
                 "/users/@me/settings".to_owned(),
-                // Another client may have set a time to go back to the old one.
-                json!({ "status": status, "status_resets_at": null, "status_resets_to": null }),
+                json!({
+                    "status": status,
+                    "status_resets_at": resets_at,
+                    "status_resets_to": resets_at.as_ref().map(|_| "online"),
+                }),
             ),
             Change::Custom(custom) => (
                 "/users/@me/settings".to_owned(),

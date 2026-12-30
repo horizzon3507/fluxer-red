@@ -271,10 +271,15 @@ impl State {
             }
             out.len() < MAX_COUNT
         };
-        if let Session::SignedIn { account, .. } = &self.session
-            && let Some(asset) = account_asset(&account.user)
-        {
-            push(asset);
+        if let Session::SignedIn { account, .. } = &self.session {
+            if let Some(asset) = account_asset(&account.user) {
+                push(asset);
+            }
+            for asset in self.status_assets(&account.user) {
+                if !push(asset) {
+                    return (out, false);
+                }
+            }
         }
         for asset in self.profile_settings_assets() {
             if !push(asset) {

@@ -55,6 +55,7 @@ pub struct State {
     pub zone: TimeZone,
     pub prefs: Store,
     pub settings: Settings,
+    pub status_menu: crate::status_menu::StatusMenu,
     /// The avatar and banner hashes of the community profile being edited.
     pub member_images: (Option<String>, Option<String>),
     pub plans: Option<fluxer_red_net::Plans>,
@@ -98,6 +99,7 @@ impl State {
             zone: TimeZone::system(),
             prefs: Store::loaded(),
             settings: Settings::default(),
+            status_menu: crate::status_menu::StatusMenu::default(),
             member_images: (None, None),
             plans: None,
             own: None,
@@ -262,6 +264,7 @@ impl State {
             self.alerts.forget();
             self.avatars.forget();
             self.settings = Settings::default();
+            self.status_menu = crate::status_menu::StatusMenu::default();
             if self
                 .own
                 .take()
@@ -560,6 +563,7 @@ pub(crate) fn view(s: &State, cx: &mut Cx<State>) -> El {
         crate::favorites::overlay(s, &k, &mut layer);
         crate::discovery::overlay(s, &k, &mut layer);
         crate::members_page::overlay(s, &k, &mut layer);
+        crate::status_menu::overlay(s, &account.user, online, &k, cx, &mut layer);
         settings::overlay(s, &k, cx, &mut layer);
         profile::overlays(s, &k, cx, &mut layer);
         social::overlays(s, &k, cx.window_height(), &mut layer);
@@ -625,7 +629,8 @@ pub fn spec() -> AppSpec<State> {
             let highlight = s.poll_highlight(clock);
             let members = s.poll_members(clock, tx);
             let speech = s.settings.poll_sample(tx);
-            s.copied.poll(clock) || typing || people || highlight || members || speech
+            let status = s.poll_status(tx);
+            s.copied.poll(clock) || typing || people || highlight || members || speech || status
         }),
         scenes: &[
             ("signed-out", |_| {}),
@@ -974,6 +979,22 @@ pub fn spec() -> AppSpec<State> {
                 s.on_own(settings::profile::sample());
                 s.settings.open = Some(Tab::Profile);
             }),
+            ("footer-menu", |s| {
+                status_scene(s);
+                s.status_menu.sample(false, false);
+            }),
+            ("status-submenu", |s| {
+                status_scene(s);
+                s.status_menu.sample(true, false);
+            }),
+            ("status-duration", |s| {
+                status_scene(s);
+                s.status_menu.sample(true, true);
+            }),
+            ("custom-status", |s| {
+                status_scene(s);
+                s.edit_custom_status();
+            }),
             ("settings-profile-community", |s| {
                 in_channel(s);
                 s.chat = Some(sample_chat(chat::samples()));
@@ -1087,6 +1108,16 @@ fn sample_badges(s: &mut State) {
         shown: badges.clone(),
         own: badges,
     }));
+}
+
+fn status_scene(s: &mut State) {
+    signed_in(s, "Marina Costa", true, Link::Live(directory()));
+    crate::members_page::sample(s);
+    let mut own = settings::profile::sample();
+    own.name = "Marina Costa".into();
+    own.accent = Some(0xefae00);
+    own.custom = Default::default();
+    s.on_own(own);
 }
 
 fn in_channel(s: &mut State) {

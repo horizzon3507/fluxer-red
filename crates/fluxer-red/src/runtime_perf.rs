@@ -29,6 +29,7 @@ mod service;
 mod session;
 mod settings;
 mod social;
+mod status_menu;
 mod theme;
 mod twemoji;
 

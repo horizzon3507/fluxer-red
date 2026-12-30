@@ -103,6 +103,7 @@ impl State {
     }
 
     pub fn open_tab(&mut self, tab: Tab) {
+        self.status_menu.close_card();
         if self.settings.open == Some(Tab::Accessibility) && tab != Tab::Accessibility {
             self.settings.stop_sample();
         }
@@ -446,7 +447,7 @@ fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
     };
     let mut found = matches(
         Tab::Profile,
-        "tipo de perfil editar seu perfil personalização do perfil status personalizado nome de exibição pronomes sobre biografia avatar banner cor de destaque horário local fuso insígnias nome de usuário apelido na comunidade",
+        "tipo de perfil editar seu perfil personalização do perfil nome de exibição pronomes sobre biografia avatar banner cor de destaque horário local fuso insígnias nome de usuário apelido na comunidade",
     );
     if found {
         nav = nav.child(profile::shortcut(s, current == Tab::Profile, k));
