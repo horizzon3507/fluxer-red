@@ -1404,7 +1404,7 @@ fn custom_unicode_choice(query: &str, standard: &[usize]) -> Option<String> {
     Some(q.to_owned())
 }
 
-pub(super) fn normalize(s: &str) -> String {
+pub(crate) fn normalize(s: &str) -> String {
     s.to_lowercase()
         .chars()
         .map(|c| match c {

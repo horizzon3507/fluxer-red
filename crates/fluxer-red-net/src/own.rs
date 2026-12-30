@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 
 use fluxer_red_core::{CustomStatus, Volume};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use ureq::http::Method;
 
-use crate::{Instance, NetError, Secret};
+use crate::{Instance, MemberEdit, NetError, ProfileEdit, Secret};
 
 /// Something to change about the account. An empty text takes the old one away.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,14 +15,20 @@ pub enum Change {
     /// `online`, `idle`, `dnd` or `invisible`.
     Status(String),
     Custom(CustomStatus),
-    Profile {
-        name: String,
-        pronouns: String,
-        bio: String,
-    },
-    Nick {
+    Profile(Box<ProfileEdit>),
+    /// The profile the account has in one community.
+    Member {
         community: String,
-        nick: String,
+        edit: Box<MemberEdit>,
+    },
+    /// Needs the password again, and the authenticator code where there is one.
+    Username {
+        username: String,
+        discriminator: String,
+        password: Secret,
+        code: String,
+        /// From `sudo_email_code`, when `code` came by email.
+        ticket: String,
     },
     /// How loud a community is, or direct messages with an empty ID. The two `no` fields are
     /// whether `@everyone`/`@here` and role mentions count as mentions of the account there.
@@ -41,7 +48,22 @@ pub enum Change {
     },
 }
 
+#[derive(Deserialize)]
+struct EmailCode {
+    ticket: String,
+}
+
 impl Instance {
+    /// Emails a code that confirms an account without a password or a second factor.
+    /// Returns the ticket that goes with it.
+    pub fn sudo_email_code(&self, token: &Secret) -> Result<String, NetError> {
+        let url = self.url("/users/@me/sudo/email-code");
+        let sent: EmailCode = self
+            .http
+            .json(Method::POST, &url, Some(token), Some(&json!({})))?;
+        Ok(sent.ticket)
+    }
+
     /// The live connection tells every session about the change, this one too.
     pub fn change(&self, token: &Secret, change: &Change) -> Result<(), NetError> {
         let (path, body) = match change {
@@ -54,18 +76,34 @@ impl Instance {
                 "/users/@me/settings".to_owned(),
                 json!({ "custom_status": custom_status(custom) }),
             ),
-            Change::Profile {
-                name,
-                pronouns,
-                bio,
-            } => (
-                "/users/@me".to_owned(),
-                json!({ "global_name": filled(name), "pronouns": filled(pronouns), "bio": filled(bio) }),
-            ),
-            Change::Nick { community, nick } => (
-                format!("/guilds/{community}/members/@me"),
-                json!({ "nick": filled(nick) }),
-            ),
+            Change::Profile(edit) => ("/users/@me".to_owned(), edit.body()),
+            Change::Member { community, edit } => {
+                (format!("/guilds/{community}/members/@me"), edit.body())
+            }
+            Change::Username {
+                username,
+                discriminator,
+                password,
+                code,
+                ticket,
+            } => {
+                let mut body = json!({ "username": username });
+                if !password.expose().is_empty() {
+                    body["password"] = json!(password.expose());
+                }
+                if !discriminator.is_empty() {
+                    body["discriminator"] = json!(discriminator);
+                }
+                if !ticket.is_empty() {
+                    body["mfa_method"] = json!("email_code");
+                    body["email_code_ticket"] = json!(ticket);
+                    body["email_code"] = json!(code);
+                } else if !code.is_empty() {
+                    body["mfa_method"] = json!("totp");
+                    body["mfa_code"] = json!(code);
+                }
+                ("/users/@me".to_owned(), body)
+            }
             Change::Volume {
                 community,
                 volume,
@@ -97,8 +135,14 @@ impl Instance {
                 )
             }
         };
-        self.http
-            .empty(Method::PATCH, &self.url(&path), Some(token), Some(&body))
+        let url = self.url(&path);
+        if matches!(change, Change::Profile(_) | Change::Member { .. }) {
+            self.http
+                .empty_slow(Method::PATCH, &url, Some(token), &body)
+        } else {
+            self.http
+                .empty(Method::PATCH, &url, Some(token), Some(&body))
+        }
     }
 }
 
@@ -133,7 +177,7 @@ fn channel(volume: &Volume) -> Value {
     body
 }
 
-fn filled(text: &str) -> Option<&str> {
+pub(crate) fn filled(text: &str) -> Option<&str> {
     (!text.is_empty()).then_some(text)
 }
 

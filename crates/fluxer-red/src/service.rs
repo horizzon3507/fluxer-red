@@ -14,9 +14,9 @@ use std::{
 };
 
 use fluxer_red_net::{
-    Ask, Asset, Attachment, Change, Draft, Emoji, End, Focus, Handoff, HandoffStatus, Instance,
-    InviteAccepted, InviteInfo, Message, NetError, News, Notice, Pace, Person, Profile, RoomNews,
-    Secret, Transfer, Watch,
+    Ask, Asset, Attachment, BadgeChoice, Change, Draft, Emoji, End, Focus, Handoff, HandoffStatus,
+    Instance, InviteAccepted, InviteInfo, Message, NetError, News, Notice, Pace, Person, Profile,
+    RoomNews, Secret, Transfer, Watch,
 };
 use rune::{
     credentials::Credentials,
@@ -64,6 +64,11 @@ pub enum FileNews {
     Asset {
         asset: Asset,
         image: Option<Image>,
+    },
+    /// The image of this machine chosen for the profile.
+    Chosen {
+        picture: crate::settings::profile::Slot,
+        result: Result<crate::settings::profile::Upload, crate::settings::profile::Refused>,
     },
     /// Files of this machine, for a message to this channel, and why some aren't there.
     Read {
@@ -625,6 +630,46 @@ impl Service {
         });
     }
 
+    /// Reads an image of this machine for the profile.
+    pub fn read_picture(&self, picture: crate::settings::profile::Slot, path: PathBuf) {
+        let report = self.files.clone();
+        let cache = self.preview_cache();
+        spawn("read picture", move || {
+            report(FileNews::Chosen {
+                picture,
+                result: crate::settings::profile::Upload::read(&path, &cache),
+            });
+        });
+    }
+
+    pub fn member_profile(
+        &mut self,
+        attempt: Attempt,
+        token: Secret,
+        me: String,
+        community: String,
+    ) {
+        let (work, report) = (self.work.clone(), self.report.clone());
+        self.keep(spawn("member-profile", move || {
+            let result = work.call(|instance| instance.profile(&token, &me, Some(&community)));
+            report(
+                attempt,
+                Answer::MemberProfile {
+                    community,
+                    result: Box::new(result),
+                },
+            );
+        }));
+    }
+
+    pub fn badges(&mut self, attempt: Attempt, token: Secret, choice: BadgeChoice) {
+        let (work, report) = (self.work.clone(), self.report.clone());
+        self.keep(spawn("badges", move || {
+            let result = work.call(|instance| instance.badges(&token, &choice));
+            report(attempt, Answer::Badges(choice, result));
+        }));
+    }
+
     /// Reports after the open channel knows about the change.
     pub fn write(&mut self, token: Secret, channel: String, write: Write) {
         let (work, writes) = (self.work.clone(), self.writes.clone());
@@ -646,6 +691,14 @@ impl Service {
         self.keep(spawn("favorite-channels", move || {
             let result = work.call(|instance| instance.favorite_channels(&token, edit.as_ref()));
             report(attempt, Answer::FavoriteChannels(result));
+        }));
+    }
+
+    pub fn email_code(&mut self, attempt: Attempt, token: Secret) {
+        let (work, report) = (self.work.clone(), self.report.clone());
+        self.keep(spawn("email-code", move || {
+            let result = work.call(|instance| instance.sudo_email_code(&token));
+            report(attempt, Answer::EmailCode(result));
         }));
     }
 
@@ -1143,12 +1196,17 @@ impl Work {
         notify: &dyn Fn(Notice),
     ) -> Option<Answer> {
         let mut discovery_enabled = true;
+        let mut plans = None;
         loop {
             match self.instance() {
                 Ok(instance) => {
                     if discovery_enabled != instance.discovery_enabled {
                         discovery_enabled = instance.discovery_enabled;
                         show(Answer::DiscoveryEnabled(discovery_enabled));
+                    }
+                    if plans.as_ref() != Some(&instance.plans) {
+                        plans = Some(instance.plans.clone());
+                        show(Answer::Plans(instance.plans.clone()));
                     }
                     let mut tell = |news| match news {
                         News::Live(directory) => show(Answer::Live(directory)),

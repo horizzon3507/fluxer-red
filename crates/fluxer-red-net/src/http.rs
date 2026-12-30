@@ -101,6 +101,18 @@ impl Http {
         parse(self.send(method, url, token, body.into(), TIMEOUT)?)
     }
 
+    /// A request whose answer doesn't matter, with a body that can carry images.
+    pub fn empty_slow(
+        &self,
+        method: Method,
+        url: &str,
+        token: Option<&Secret>,
+        body: &Value,
+    ) -> Result<(), NetError> {
+        self.send(method, url, token, Some(body).into(), FILE_TIMEOUT)
+            .map(drop)
+    }
+
     pub fn upload<T: DeserializeOwned>(
         &self,
         url: &str,

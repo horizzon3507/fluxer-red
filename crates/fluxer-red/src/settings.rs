@@ -115,6 +115,9 @@ impl State {
         if tab == Tab::Community {
             self.default_place();
         }
+        if tab == Tab::Profile {
+            self.refresh_profile();
+        }
     }
 
     pub fn dismiss_settings(&mut self) {
@@ -297,7 +300,7 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
         .px(16.)
         .items_center()
         .shrink_by(0.)
-        .child(if tab.sections().is_empty() {
+        .child(if tab.sections().is_empty() && tab != Tab::Profile {
             heading(tab.name(), k).grow(1.)
         } else {
             linked_heading(tab.name(), k).grow(1.)
@@ -377,6 +380,9 @@ pub fn overlay(s: &State, k: &Kit, cx: &Cx<State>, layer: &mut Vec<El>) {
         .content(panel)
         .build(layer);
     layer.append(&mut popups);
+    if tab == Tab::Profile {
+        profile::overlay(s, k, layer);
+    }
 }
 
 // Phosphor Icons (MIT, see assets/LICENSE-Phosphor.txt).
@@ -440,7 +446,7 @@ fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
     };
     let mut found = matches(
         Tab::Profile,
-        "tipo de perfil editar seu perfil personalização do perfil status personalizado nome de exibição pronomes sobre biografia",
+        "tipo de perfil editar seu perfil personalização do perfil status personalizado nome de exibição pronomes sobre biografia avatar banner cor de destaque horário local fuso insígnias nome de usuário apelido na comunidade",
     );
     if found {
         nav = nav.child(profile::shortcut(s, current == Tab::Profile, k));
@@ -448,7 +454,7 @@ fn sidebar(s: &State, current: Tab, k: &Kit) -> El {
     let groups = [
         (
             "Sua conta",
-            [(Tab::Community, "apelido na comunidade canal ou categoria silenciar notificações nível de notificação todas as mensagens apenas menções nada")].as_slice(),
+            [(Tab::Community, "canal ou categoria silenciar notificações nível de notificação todas as mensagens apenas menções nada")].as_slice(),
         ),
         (
             "Configurações do aplicativo",
@@ -640,7 +646,7 @@ fn section_menu(s: &State, tab: Tab, k: &Kit) -> El {
         }))
 }
 
-fn linked_heading(label: &'static str, k: &Kit) -> El {
+fn linked_heading(label: &str, k: &Kit) -> El {
     row()
         .items_center()
         .gap(12.)
@@ -652,9 +658,9 @@ fn linked_heading(label: &'static str, k: &Kit) -> El {
         )
 }
 
-fn heading(label: &'static str, k: &Kit) -> El {
+fn heading(label: &str, k: &Kit) -> El {
     let scale = k.ty.ui.size / 14.;
-    text(label)
+    text(label.to_owned())
         .font(TextStyle {
             size: 18. * scale,
             line_height: 24. * scale,

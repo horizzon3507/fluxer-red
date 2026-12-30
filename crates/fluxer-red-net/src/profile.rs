@@ -48,6 +48,11 @@ pub struct GuildMemberProfile {
     pub roles: Vec<String>,
     #[serde(default)]
     pub joined_at: Option<String>,
+    #[serde(default)]
+    pub banner: Option<String>,
+    /// `AVATAR_UNSET` and `BANNER_UNSET`.
+    #[serde(default)]
+    pub profile_flags: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]

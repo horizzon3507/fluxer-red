@@ -1,6 +1,9 @@
 //! Who is signed in, and how the app gets there.
 
-use fluxer_red_net::{Change, Directory, Members, NetError, Own, Secret, User};
+use fluxer_red_net::{
+    BadgeChoice, BadgePreview, Change, Directory, Members, NetError, Own, Plans, Profile, Secret,
+    User,
+};
 use rune::machine::{Attempt, Effects, Seq};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +80,7 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     DiscoveryEnabled(bool),
+    Plans(Plans),
     NothingSaved,
     Unconfirmed,
     Code {
@@ -94,6 +98,14 @@ pub enum Answer {
     Changed(Change, Result<(), NetError>),
     Down,
     Outdated,
+    /// The profile of the account in this community.
+    MemberProfile {
+        community: String,
+        result: Box<Result<Profile, NetError>>,
+    },
+    Badges(BadgeChoice, Result<BadgePreview, NetError>),
+    /// The ticket of a code sent to confirm a change to the account.
+    EmailCode(Result<String, NetError>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,12 +203,16 @@ impl Session {
             },
             // These only come once signed in.
             Answer::DiscoveryEnabled(_)
+            | Answer::Plans(_)
             | Answer::Live(_)
             | Answer::Members(_)
             | Answer::RefreshFavorites
             | Answer::FavoriteChannels(_)
             | Answer::Own(_)
             | Answer::Changed(..)
+            | Answer::MemberProfile { .. }
+            | Answer::Badges(..)
+            | Answer::EmailCode(..)
             | Answer::Down
             | Answer::Outdated => {
                 return effects;

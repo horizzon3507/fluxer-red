@@ -82,10 +82,14 @@ impl Bench {
     }
 
     fn any(&self) -> Answer {
-        self.answers
-            .recv_timeout(Duration::from_secs(10))
-            .expect("an answer")
-            .1
+        loop {
+            let answer = self.answers.recv_timeout(Duration::from_secs(10));
+            match answer.expect("an answer").1 {
+                // Told once per connection, before anything else.
+                Answer::Plans(_) => {}
+                answer => return answer,
+            }
+        }
     }
 
     pub(super) fn room(&self) -> (Attempt, RoomNews) {

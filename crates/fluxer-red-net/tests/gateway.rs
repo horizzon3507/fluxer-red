@@ -6,7 +6,8 @@ use std::{
 
 use fluxer_red_mock::Mock;
 use fluxer_red_net::{
-    Change, CustomStatus, Directory, End, Focus, Instance, News, Own, Pace, Secret, Volume, Watch,
+    AVATAR_UNSET, BadgeChoice, Change, CustomStatus, Directory, End, Focus, Instance, MemberEdit,
+    News, Own, Pace, ProfileEdit, Secret, Volume, Watch,
 };
 use serde_json::json;
 
@@ -476,16 +477,20 @@ fn a_change_reaches_the_server_and_comes_back() {
     change(Change::Custom(CustomStatus::default()));
     own(&bench, |own| own.custom == CustomStatus::default());
     assert!(bench.mock.account_settings()["custom_status"].is_null());
-    change(Change::Profile {
-        name: "Mari".into(),
-        pronouns: "ela".into(),
-        bio: String::new(),
-    });
+    change(Change::Profile(Box::new(ProfileEdit {
+        name: Some("Mari".into()),
+        pronouns: Some("ela".into()),
+        bio: Some(String::new()),
+        ..ProfileEdit::default()
+    })));
     own(&bench, |own| own.name == "Mari" && own.pronouns == "ela");
     assert!(bench.mock.account()["bio"].is_null());
-    change(Change::Nick {
+    change(Change::Member {
         community: "10".into(),
-        nick: "Nina".into(),
+        edit: Box::new(MemberEdit {
+            nick: Some("Nina".into()),
+            ..MemberEdit::default()
+        }),
     });
     own(&bench, |own| own.nicks["10"] == "Nina");
     assert_eq!(bench.mock.nick("10").as_deref(), Some("Nina"));
@@ -595,4 +600,68 @@ fn the_mention_preference_reaches_the_server_and_comes_back() {
     instance.change(&secret, &Change::Mention(6)).unwrap();
     own(&bench, |own| own.mention == 6);
     assert_eq!(bench.mock.account()["mention_reply_flags"], 6);
+}
+
+#[test]
+fn the_look_of_the_profile_is_saved_for_everywhere_and_for_one_community() {
+    let mock = Mock::start();
+    let token = mock.sign_in();
+    let instance = Instance::discover(mock.address()).unwrap();
+    let secret = Secret::new(token.clone());
+    let bench = Bench::new(mock, token);
+    let badges = BadgeChoice {
+        hidden: vec!["visionary".into()],
+        date_hidden: true,
+        ..BadgeChoice::default()
+    };
+    let change = |change| instance.change(&secret, &change).unwrap();
+    change(Change::Profile(Box::new(ProfileEdit {
+        accent: Some(Some(0x123456)),
+        banner: Some("data:image/png;base64,AAAA".into()),
+        timezone: Some("America/Sao_Paulo".into()),
+        timezone_flags: Some(2),
+        badges: Some(badges.clone()),
+        ..ProfileEdit::default()
+    })));
+    let saved = own(&bench, |own| !own.timezone.is_empty());
+    assert_eq!(saved.accent, Some(0x123456));
+    assert!(saved.banner.starts_with("new-banner"));
+    assert_eq!(saved.timezone_flags, 2);
+    assert_eq!(saved.hidden_badges, ["visionary"]);
+    assert!(saved.badge_date_hidden);
+    // What wasn't sent stays.
+    assert_eq!(saved.name, "Marina");
+    let listed = instance.badges(&secret, &badges).unwrap();
+    assert!(listed.own.iter().any(|b| b.key == "visionary" && b.hidden));
+    assert!(!listed.shown.iter().any(|b| b.key == "visionary"));
+
+    change(Change::Member {
+        community: "10".into(),
+        edit: Box::new(MemberEdit {
+            pronouns: Some("elu".into()),
+            bio: Some("Só aqui".into()),
+            accent: Some(Some(0xABCDEF)),
+            avatar: Some(String::new()),
+            flags: Some(AVATAR_UNSET),
+            ..MemberEdit::default()
+        }),
+    });
+    let profile = instance.profile(&secret, "1", Some("10")).unwrap();
+    assert_eq!(profile.pronouns(), "elu");
+    assert_eq!(profile.bio(), "Só aqui");
+    assert_eq!(profile.accent_color(), Some(0xABCDEF));
+    let member = profile.guild_member.unwrap();
+    assert_eq!(member.profile_flags, Some(AVATAR_UNSET));
+    assert_eq!(member.avatar, None);
+
+    let rename = |password: &str| Change::Username {
+        username: "mari".into(),
+        discriminator: String::new(),
+        password: Secret::new(password),
+        code: String::new(),
+        ticket: String::new(),
+    };
+    change(rename("senha"));
+    own(&bench, |own| own.username == "mari");
+    assert!(bench.mock.account()["password"].is_null());
 }

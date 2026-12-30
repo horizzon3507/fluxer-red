@@ -1,3 +1,4 @@
+use crate::limits::{Limits, Plans};
 use serde::Deserialize;
 use ureq::http::{Method, Uri};
 
@@ -11,17 +12,22 @@ pub struct Instance {
     pub(crate) address: String,
     /// Has the version, and no slash at the end.
     pub(crate) api: String,
+    pub plans: Plans,
     pub discovery_enabled: bool,
     gateway: String,
     pub(crate) webapp: String,
     /// Where community icons and user avatars are served, if announced.
     media: Option<String>,
+    /// Where badge images are, if announced.
+    pub(crate) static_cdn: Option<String>,
 }
 
 /// A media asset served from the instance's media CDN.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Asset {
     Gif(String),
+    /// The whole address of a profile badge.
+    Badge(String),
     CommunityBanner {
         community: String,
         hash: String,
@@ -64,11 +70,22 @@ struct Discovery {
     features: Features,
     #[serde(default)]
     community: CommunityOptions,
+    #[serde(default)]
+    limits: Limits,
+    #[serde(default)]
+    policy: Policy,
+}
+
+#[derive(Default, Deserialize)]
+struct Policy {
+    premium_mode: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
 struct Features {
     discovery_enabled: Option<bool>,
+    #[serde(default)]
+    self_hosted: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -84,6 +101,8 @@ struct Endpoints {
     webapp: String,
     #[serde(default)]
     media: Option<String>,
+    #[serde(default)]
+    static_cdn: Option<String>,
 }
 
 impl Instance {
@@ -99,6 +118,8 @@ impl Instance {
             endpoints,
             features,
             community,
+            limits,
+            policy,
         } = http.json(
             Method::GET,
             &format!("{address}/.well-known/fluxer"),
@@ -112,12 +133,24 @@ impl Instance {
             .map(|m| checked(m, "https", local))
             .transpose()?;
         Ok(Self {
+            plans: Plans {
+                limits,
+                premium_sold: !features.self_hosted
+                    || policy.premium_mode.as_deref() == Some("mirror"),
+                self_hosted: features.self_hosted,
+            },
             discovery_enabled: features.discovery_enabled != Some(false)
                 && !community.single_community,
             api: format!("{}/v1", checked(&endpoints.api_public, "https", local)?),
             gateway: checked(&endpoints.gateway, "wss", local)?,
             webapp: checked(&endpoints.webapp, "https", local)?,
             media,
+            static_cdn: endpoints
+                .static_cdn
+                .as_deref()
+                .filter(|m| !m.is_empty())
+                .map(|m| checked(m, "https", local))
+                .transpose()?,
             address: address.to_owned(),
             http,
         })
@@ -143,7 +176,7 @@ impl Instance {
 
     /// The CDN address of a media asset, or `None` when none can be built.
     pub fn asset_url(&self, asset: &Asset) -> Option<String> {
-        if let Asset::Gif(url) = asset {
+        if let Asset::Gif(url) | Asset::Badge(url) = asset {
             return url.starts_with("https://").then(|| url.clone());
         }
         let base = self.media.as_deref()?;
@@ -257,6 +290,7 @@ mod tests {
     #[test]
     fn asset_urls_follow_the_media_cdn_layout() {
         let instance = Instance {
+            plans: Default::default(),
             discovery_enabled: true,
             http: Http::new(true),
             address: "https://fluxer.com".into(),
@@ -264,6 +298,7 @@ mod tests {
             gateway: "wss://gateway.fluxer.com".into(),
             webapp: "https://fluxer.com".into(),
             media: Some("https://fluxerusercontent.com".into()),
+            static_cdn: None,
         };
         assert_eq!(
             instance.asset_url(&Asset::Icon {
